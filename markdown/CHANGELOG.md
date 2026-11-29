@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Six example notebooks in the Python documentation, grouped by topic on the
+  examples page: a Stim repetition code under amplitude damping, compared with
+  its Pauli twirl; training in PennyLane and running in Qiskit; VQE with adjoint
+  gradients; QAOA for MaxCut; MPS dynamics on a 50-qubit chain, checked against
+  the exact solution; and T1, Ramsey and echo experiments under slow frequency
+  drift.
+
 ## [0.3.16] - 2026-11-27
 
 ### Added
