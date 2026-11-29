@@ -1635,14 +1635,19 @@ class ImmediateCompositeSimulator : public ISimulator
             const size_t count = std::min(capacity, shots - done);
             if constexpr (!Many)
                 std::fill_n(joint.begin(), count, Key{0});
-            for (const auto &[id, group] : selected)
-                simulators.at(id)->ForEachAerSample(group.qubits, count, [&](size_t row, const std::vector<bool> &local) {
+            for (const auto &entry : selected)
+            {
+                // Lambdas cannot capture structured bindings before C++20; the
+                // Xcode 16.2 clang of the macOS wheels rejects it under OpenMP.
+                const auto &group = entry.second;
+                simulators.at(entry.first)->ForEachAerSample(group.qubits, count, [&](size_t row, const std::vector<bool> &local) {
                     for (size_t bit = 0; bit < local.size(); ++bit)
                         if constexpr (Many)
                             joint[row][group.positions[bit]] = local[bit];
                         else
                             joint[row] |= Key(local[bit]) << group.positions[bit];
                 });
+            }
             for (size_t row = 0; row < count; ++row)
                 ++result[joint[row]];
             done += count;
