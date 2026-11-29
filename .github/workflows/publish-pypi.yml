@@ -219,8 +219,12 @@ jobs:
             ./b2 -j$(nproc) --with-program_options --with-json --with-container --with-serialization install
 
           # ccache reuses the Python-independent objects across CPython versions.
+          # The runner has 4 vCPUs and 16 GB. Ninja's default of 6 compile jobs
+          # had the 0.3.16 build killed (exit 137) on the template-heavy units,
+          # so compile 3 at a time.
           CIBW_ENVIRONMENT_LINUX: >-
             AER_INCLUDE_DIR=/tmp/qiskit-aer/src
+            CMAKE_BUILD_PARALLEL_LEVEL=3
             CMAKE_C_COMPILER_LAUNCHER=ccache
             CMAKE_CXX_COMPILER_LAUNCHER=ccache
             CCACHE_DIR=/tmp/ccache
