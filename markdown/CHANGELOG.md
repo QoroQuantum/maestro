@@ -310,15 +310,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cache alone: an upper bound on what overlaps, so two realizations report
   1. A noisy fidelity still runs its
   realizations one after another and reports 1.
-- QCSim is pinned to QoroQuantum/QCSim 049bff4 (including the merged real-gate
-  kernels and channel/path-integral updates). On its density matrix, a
-  one-qubit gate that is not diagonal is applied as its 4x4 superoperator in
-  one pass over the matrix instead of two, from 11 qubits for dense gates
-  (1.5-1.9x per gate) and from 5 for antidiagonal ones such as X and Y
-  (1.1-2x). Smaller registers and two-qubit gates keep the two passes, which
-  are faster there. With gate fusion, which hands the density matrix fused
-  two-qubit blocks, run times do not change; with `gate_fusion` off they
-  were 5-15% shorter (random 13 qubits: 45.7 s -> 39.1 s).
+- QCSim is pinned to QoroQuantum/QCSim 92d269b (including the merged real-gate
+  kernels, channel/path-integral updates and dense Kraus kernels). On its
+  density matrix, a one-qubit gate that is not diagonal is applied as its 4x4
+  superoperator in one pass over the matrix instead of two, from 11 qubits
+  for dense gates (1.5-1.9x per gate) and from 5 for antidiagonal ones such
+  as X and Y (1.1-2x). Smaller registers and two-qubit gates keep the two
+  passes, which are faster there. With gate fusion, which hands the density
+  matrix fused two-qubit blocks, run times do not change; with `gate_fusion`
+  off they were 5-15% shorter (random 13 qubits: 45.7 s -> 39.1 s).
+  Dense two-qubit Kraus channels are faster too. In QCSim's own single-thread
+  timings (18-qubit statevector, 9-qubit density matrix), sampling one on a
+  statevector ran 1.85-2.2x faster and applying one to a density matrix
+  1.8-3.3x faster. Dense two- and three-qubit density-matrix gates ran
+  1.2-1.5x faster on adjacent qubits and at the same speed on qubits far
+  apart.
 - Qiskit Aer is pinned to QoroQuantum/qiskit-aer 0acd866, and the wheel
   builds and `build.sh` check out that revision too, where they cloned Aer's
   default branch. It fixes the MPS SVD (`csvd`) looping forever on a zero
