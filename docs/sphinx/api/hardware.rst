@@ -19,3 +19,19 @@ GPU and QuEST
 .. autofunction:: select_gpu_device
 .. autofunction:: is_quest_available
 .. autofunction:: init_quest
+
+Distributed GPU (Linux only)
+----------------------------
+
+.. py:function:: is_distributed_gpu_available() -> bool
+
+   Check whether a distributed GPU plugin (``libmaestro_gpu_distributed.so`` or
+   ``libmaestro_gpu_distributed_mpi.so``) and CUDA devices are available without
+   allocating any state. Present in Linux builds only; see
+   :doc:`/user-guide/scaling`.
+
+.. py:function:: finalize_distributed_mpi_gpu() -> None
+
+   Shut down the distributed MPI GPU backend after all distributed simulators
+   are destroyed and before ``MPI_Finalize``. Present in Linux builds only; see
+   :ref:`py_dist_gpu_mpi`.

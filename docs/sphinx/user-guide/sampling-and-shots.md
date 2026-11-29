@@ -100,55 +100,22 @@ print(rows["samples"], rows["sampling_strategy"])
 | `mixed_v1` | Some noise realizations sampled from one prepared state, others (such as one-shot realizations of an uneven split) executed shot by shot |
 
 Rows keep each shot's record together. Frames and direct dynamic trajectories
-keep shot order. Terminal sampling, including eligible mixed-state checkpoint
-suffixes, and network histogram sampling shuffle complete records within each
-noise realization, so those rows are exchangeable rather than chronological.
-Dynamic raw sampling reuses deterministic prefixes while retaining the complete
-per-shot measurement history. Nested circuits are inlined first, so one that
-ends in measurements counts as terminal.
+keep shot order; terminal sampling and network histogram sampling shuffle
+complete records within each noise realization, so rows are exchangeable rather
+than chronological.
 
-MPS and MPO use quantum-wire and classical-bit dependencies to share gates
-across shots. An early measurement can be part of a joint terminal readout
-even if its qubit was entangled. Later gates must leave that qubit alone, and
-feedback that reads its result must wait for the measurement. A sampled
-channel or a reset on an entangled pure-state qubit draws a branch per shot.
-Independent gates on other wires can still share a preparation.
-
-A finite bond dimension or singular-value cutoff can make the approximation
-depend on the gate, channel and measurement order chosen by the planner.
-For example, moving a gate before a measurement on another qubit can
-temporarily increase the bond dimension needed to represent the state.
-If the cap discards terms there, the two schedules can yield different
-probabilities. Increasing the cap or decreasing the cutoff lets you check
-convergence. In exact arithmetic the two legal schedules give the same
-distribution. Their seeded shot sequences can still differ.
-
-Every backend accepts `SimulatorConfig(measurement_order="written")` for
-counts and shot records. A measurement before a later gate stays in place,
-even when the gate uses a different qubit. A circuit ending in measurements
-can still prepare its state once and sample the whole terminal block in
-bulk. Classical results follow the circuit's writes, including repeated reads
-of a qubit and overwrites of a destination. Work after a genuine mid-circuit
-measurement can depend on the sampled branch and may run per shot.
-
-The default, `"auto"`, uses the backend's usual scheduler. For example, the
-QCSim Pauli propagator can also move an early measurement into the terminal
-block when qubit and classical-bit dependencies allow it. Under tight
-pruning the two schedules can produce different correlations. Loosening the
-pruning limit lets you check convergence. Both modes can use the backend's
-joint distribution for a terminal block. On a truncated simulator this can
-differ from measuring and truncating the state again after each final read.
-
-Use `optimize_circuit=False` to keep gates that Maestro's circuit simplifier
-would cancel, such as two successive X gates on one wire. It defaults to
-`True`. To inspect the effects of individual gates on a backend with gate
-fusion, you can also set `gate_fusion=False`. Both controls are independent of
-`measurement_order`.
+To keep measurements in their written position relative to later gates on other
+wires (for example, when studying truncation sensitivity on MPS/MPO or Pauli
+propagation), set `measurement_order="written"` and optionally
+`optimize_circuit=False` or `gate_fusion=False`:
 
 ```python
 config = maestro.SimulatorConfig(measurement_order="written", optimize_circuit=False)
 result = circuit.execute(config=config, shots=5000)
 ```
+
+For full details on shot scheduling, MPS/MPO wire-dependency planning, and
+truncation order effects, see {ref}`py_exec_scheduling`.
 
 (py_reference_frame_sampler)=
 ### Reusing compiled reference frames
@@ -202,14 +169,12 @@ sequences may change between versions. `"legacy"` is an algorithm override,
 not a guarantee of historical output. Ordered shot output uses a sampling path
 that preserves shot ordering and readout semantics.
 
-`sampling_policy` selects the lower-level statevector, density-matrix and
-path-integral sampler, and `trajectory_policy` the random streams of dynamic
+`SimulatorConfig.trajectory_policy` selects the random streams of dynamic
 circuits (`"shot_v1"`, the default, gives counts independent of the worker
-count; `"block_v1"` schedules fixed logical blocks). The default applies to
-supported statevector, density-matrix, path-integral, stabilizer,
-extended-stabilizer, MPS and MPO trajectories. Explicitly setting the
-lower-level `sampling_policy="reproducible_v1"` also permits adaptive counts;
-`sampling_policy="legacy"` explicitly selects the ordinary low-level sampler.
+count; `"block_v1"` schedules fixed logical blocks). The lower-level
+`sampling_policy` option (`"reproducible_v1"` or `"legacy"`) is available via
+C++ `SimulatorConfig::native_options` and `Simulator.Configure("sampling_policy", ...)`,
+not as a Python `SimulatorConfig` field; see {ref}`py_exec_scheduling`.
 
 (py_circuit_measure)=
 ## Measurement

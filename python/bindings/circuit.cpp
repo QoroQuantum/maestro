@@ -285,13 +285,19 @@ void bind_circuit(nb::module_ &m)
     // --- Circuits Submodule ---
     auto circuits = m.def_submodule("circuits", "Quantum circuits submodule");
 
-    nb::class_<Circuits::Circuit<double>>(circuits, "QuantumCircuit")
+    nb::class_<Circuits::Circuit<double>>(circuits, "QuantumCircuit",
+                                          "A quantum circuit built gate by gate. Qubits and classical bits are numbered from 0 "
+                                          "with no upfront register declaration required.")
         .def(nb::init<>())
-        .def_prop_ro("num_qubits", [](const Circuits::Circuit<double> &c) { return c.GetMaxQubitIndex() + 1; })
+        .def_prop_ro("num_qubits", [](const Circuits::Circuit<double> &c) { return c.GetMaxQubitIndex() + 1; },
+                     "Number of qubits spanned by the circuit (highest used qubit index plus one).")
         // Standard Gates
-        .def("x", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::XGate<>>(q)); })
-        .def("y", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::YGate<>>(q)); })
-        .def("z", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::ZGate<>>(q)); })
+        .def("x", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::XGate<>>(q)); },
+             "Apply a Pauli-X (NOT) gate to qubit.")
+        .def("y", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::YGate<>>(q)); },
+             "Apply a Pauli-Y gate to qubit.")
+        .def("z", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::ZGate<>>(q)); },
+             "Apply a Pauli-Z gate to qubit.")
         // h, s and sdg are the basis changes of non-Z measurements and resets;
         // noiseless=True keeps noise models from treating them as gates.
         .def(
@@ -325,19 +331,29 @@ void bind_circuit(nb::module_ &m)
             "qubit"_a, "noiseless"_a = false,
             "Apply an S-dagger gate. With noiseless=True, noise models add no "
             "gate noise after it (for basis changes of a measurement or reset).")
-        .def("t", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::TGate<>>(q)); })
-        .def("tdg", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::TdgGate<>>(q)); })
-        .def("sx", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::SxGate<>>(q)); })
-        .def("sxdg", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::SxDagGate<>>(q)); })
-        .def("k", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::KGate<>>(q)); })
+        .def("t", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::TGate<>>(q)); },
+             "Apply a T (pi/8 phase) gate: diag(1, exp(i*pi/4)).")
+        .def("tdg", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::TdgGate<>>(q)); },
+             "Apply a T-dagger gate: diag(1, exp(-i*pi/4)).")
+        .def("sx", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::SxGate<>>(q)); },
+             "Apply a sqrt(X) gate: [[1+i, 1-i], [1-i, 1+i]] / 2.")
+        .def("sxdg", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::SxDagGate<>>(q)); },
+             "Apply a sqrt(X)-dagger gate.")
+        .def("k", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::KGate<>>(q)); },
+             "Apply a K (H_YZ) Clifford gate: (Y + Z) / sqrt(2) = [[1, -i], [i, -1]] / sqrt(2).")
 
         // Single Qubit Gates (Parametric)
-        .def("p", [](Circuits::Circuit<double> &s, Types::qubit_t q, double lambda) { s.AddOperation(std::make_shared<Circuits::PhaseGate<>>(q, lambda)); })
-        .def("rx", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RxGate<>>(q, theta)); })
-        .def("ry", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RyGate<>>(q, theta)); })
-        .def("rz", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RzGate<>>(q, theta)); })
+        .def("p", [](Circuits::Circuit<double> &s, Types::qubit_t q, double lambda) { s.AddOperation(std::make_shared<Circuits::PhaseGate<>>(q, lambda)); },
+             "Apply a phase gate diag(1, exp(i*lambda)) with angle in radians.")
+        .def("rx", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RxGate<>>(q, theta)); },
+             "Apply an X-axis rotation exp(-i * theta * X / 2) with theta in radians.")
+        .def("ry", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RyGate<>>(q, theta)); },
+             "Apply a Y-axis rotation exp(-i * theta * Y / 2) with theta in radians.")
+        .def("rz", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RzGate<>>(q, theta)); },
+             "Apply a Z-axis rotation exp(-i * theta * Z / 2) with theta in radians.")
         .def("u", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta, double phi,
-                     double lambda) { s.AddOperation(std::make_shared<Circuits::UGate<>>(q, theta, phi, lambda)); })
+                     double lambda) { s.AddOperation(std::make_shared<Circuits::UGate<>>(q, theta, phi, lambda)); },
+             "Apply a general single-qubit unitary U(theta, phi, lambda) using the OpenQASM/Qiskit Euler convention (radians).")
         .def(
             "delay", [](Circuits::Circuit<double> &s, Types::qubit_t q, double duration) { s.Delay(q, duration); }, "qubit"_a, "duration"_a,
             "Append a delay idle operation on a qubit for a given duration in seconds.")
@@ -358,30 +374,40 @@ void bind_circuit(nb::module_ &m)
         .def("cz", &AddTwoQubitGate<Circuits::CZGate<>>, "control_qubit"_a, "target_qubit"_a, "noiseless"_a = false,
              "Apply a controlled-Z gate. With noiseless=True, noise models add "
              "no gate noise after it (for the leading gates of a decomposed gate).")
-        .def("ch", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CHGate<>>(c, t)); })
-        .def("csx", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CSxGate<>>(c, t)); })
-        .def("csxdg", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CSxDagGate<>>(c, t)); })
+        .def("ch", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CHGate<>>(c, t)); },
+             "Apply a controlled-Hadamard gate with control c and target t.")
+        .def("csx", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CSxGate<>>(c, t)); },
+             "Apply a controlled-sqrt(X) gate with control c and target t.")
+        .def("csxdg", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CSxDagGate<>>(c, t)); },
+             "Apply a controlled-sqrt(X)-dagger gate with control c and target t.")
         .def("swap", &AddTwoQubitGate<Circuits::SwapGate<>>, "qubit1"_a, "qubit2"_a, "noiseless"_a = false,
              "Apply a SWAP gate. With noiseless=True, noise models add no gate "
              "noise after it (for the leading gates of a decomposed gate).")
 
         // Controlled Parametric Gates
         .def("cp", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t,
-                      double lambda) { s.AddOperation(std::make_shared<Circuits::CPGate<>>(c, t, lambda)); })
+                      double lambda) { s.AddOperation(std::make_shared<Circuits::CPGate<>>(c, t, lambda)); },
+             "Apply a controlled-phase gate with angle lambda (radians).")
         .def("crx", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t,
-                       double theta) { s.AddOperation(std::make_shared<Circuits::CRxGate<>>(c, t, theta)); })
+                       double theta) { s.AddOperation(std::make_shared<Circuits::CRxGate<>>(c, t, theta)); },
+             "Apply a controlled-Rx(theta) rotation (radians).")
         .def("cry", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t,
-                       double theta) { s.AddOperation(std::make_shared<Circuits::CRyGate<>>(c, t, theta)); })
+                       double theta) { s.AddOperation(std::make_shared<Circuits::CRyGate<>>(c, t, theta)); },
+             "Apply a controlled-Ry(theta) rotation (radians).")
         .def("crz", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t,
-                       double theta) { s.AddOperation(std::make_shared<Circuits::CRzGate<>>(c, t, theta)); })
+                       double theta) { s.AddOperation(std::make_shared<Circuits::CRzGate<>>(c, t, theta)); },
+             "Apply a controlled-Rz(theta) rotation (radians).")
         .def("cu", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t, double theta, double phi, double lambda,
-                      double gamma) { s.AddOperation(std::make_shared<Circuits::CUGate<>>(c, t, theta, phi, lambda, gamma)); })
+                      double gamma) { s.AddOperation(std::make_shared<Circuits::CUGate<>>(c, t, theta, phi, lambda, gamma)); },
+             "Apply a controlled-U gate exp(i*gamma)*U(theta, phi, lambda) to target when control is |1> (radians).")
 
         // Three Qubit Gates
         .def("ccx", [](Circuits::Circuit<double> &s, Types::qubit_t c1, Types::qubit_t c2,
-                       Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CCXGate<>>(c1, c2, t)); })
+                       Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CCXGate<>>(c1, c2, t)); },
+             "Apply a Toffoli (CCX) gate with controls c1, c2 and target t.")
         .def("cswap", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t a,
-                         Types::qubit_t b) { s.AddOperation(std::make_shared<Circuits::CSwapGate<>>(c, a, b)); })
+                         Types::qubit_t b) { s.AddOperation(std::make_shared<Circuits::CSwapGate<>>(c, a, b)); },
+             "Apply a Fredkin (controlled-SWAP) gate with control c and targets a, b.")
         // Measurement
         .def(
             "measure",
@@ -405,7 +431,8 @@ void bind_circuit(nb::module_ &m)
                  for (size_t i = 0; i < n; ++i)
                      pairs.emplace_back(static_cast<Types::qubit_t>(i), i);
                  s.AddOperation(std::make_shared<Circuits::MeasurementOperation<>>(pairs));
-             })
+             },
+             "Measure every qubit 0..num_qubits-1 into the classical bit of the same index.")
         // Reset
         .def(
             "reset", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::Reset<>>(Types::qubits_vector{q})); },
@@ -458,7 +485,9 @@ void bind_circuit(nb::module_ &m)
              "Create a new circuit holding shared pointers to the original operations, with terminal measurements removed.")
 
         // ---- Bound Methods for Direct Execution ----
-        .def("execute", &execute_core, "config"_a = SimulatorConfig{}, "shots"_a = 1024, "return_samples"_a = false)
+        .def("execute", &execute_core, "config"_a = SimulatorConfig{}, "shots"_a = 1024, "return_samples"_a = false,
+             "Execute the circuit for the requested number of shots and return a result dictionary "
+             "containing 'counts' (or 'samples' when return_samples=True), 'time_taken', 'simulator', and 'method'.")
         .def(
             "estimate",
             [](std::shared_ptr<Circuits::Circuit<double>> self, const nb::object &observables,

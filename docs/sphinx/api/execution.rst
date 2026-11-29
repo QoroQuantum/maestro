@@ -11,4 +11,3 @@ Execution and estimation
 .. autofunction:: inner_product
 .. autofunction:: mirror_fidelity
 .. autofunction:: incremental_evolve
-.. autoclass:: Probabilities

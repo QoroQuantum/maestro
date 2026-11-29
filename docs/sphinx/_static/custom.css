@@ -14,3 +14,17 @@
 .page:has(.sd-row .highlight) .toc-drawer {
   display: none;
 }
+
+/* Executed notebook matplotlib figures use a light card background; give them
+   rounded corners and a subtle border so they sit cleanly on Furo's dark theme. */
+body[data-theme="dark"] .cell_output img {
+  border-radius: 6px;
+  border: 1px solid #2e2e2e;
+}
+
+@media (prefers-color-scheme: dark) {
+  body[data-theme="auto"] .cell_output img {
+    border-radius: 6px;
+    border: 1px solid #2e2e2e;
+  }
+}

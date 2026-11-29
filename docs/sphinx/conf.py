@@ -1,13 +1,15 @@
 """Sphinx configuration for the Maestro Python documentation.
 
-Build from the repository root:
+Build from the repository root (use ``python -P`` so the uncompiled checkout
+``maestro/`` directory is not imported ahead of the installed wheel):
 
     pip install -r docs/sphinx/requirements.txt
-    sphinx-build -W --keep-going -b html docs/sphinx docs/sphinx/_build/html
-    sphinx-build -b linkcheck docs/sphinx docs/sphinx/_build/linkcheck
+    python -P -m sphinx -W --keep-going -b html docs/sphinx docs/sphinx/_build/html
+    python -P -m sphinx -b linkcheck docs/sphinx docs/sphinx/_build/linkcheck
 
-``maestro`` must be importable, either from an installed wheel or from a local
-build on ``PYTHONPATH``. The API reference and the executed pages run against it.
+``maestro`` must be importable with its compiled extension, either from an
+installed wheel or from a local build on ``PYTHONPATH``. The API reference and
+the executed pages run against it.
 """
 
 import importlib.util
@@ -36,7 +38,7 @@ extensions = [
     "sphinx_reredirects",
 ]
 
-exclude_patterns = ["_build", "jupyter_execute", "requirements.txt"]
+exclude_patterns = ["_build", "jupyter_execute", "requirements.txt", "**/client.log"]
 
 # MyST and notebook execution. Pages with code cells run at build time, so a
 # broken example fails the build instead of shipping.
@@ -205,7 +207,25 @@ def _drop_internal_aliases(app, env):
         del objects[name]
 
 
+def _verify_compiled_maestro(app):
+    try:
+        import maestro
+    except Exception as exc:
+        raise RuntimeError(
+            "Failed to import maestro with its compiled extension. "
+            "Build docs with `python -P -m sphinx ...` from an environment where "
+            "`qoro-maestro` is installed (or point PYTHONPATH at a compiled build)."
+        ) from exc
+    if not hasattr(maestro, "SimulatorConfig"):
+        raise RuntimeError(
+            f"Imported uncompiled maestro package from {getattr(maestro, '__file__', maestro)!r}. "
+            "Run `python -P -m sphinx ...` so the source tree does not shadow the installed wheel."
+        )
+
+
 def setup(app):
+    # Fail loudly if autodoc would silently emit empty API pages.
+    app.connect("builder-inited", _verify_compiled_maestro)
     # Connect with lower priority than default (500) so Napoleon (at 500) runs
     # after _clean_docstring has formatted Examples as code blocks.
     app.connect("autodoc-process-docstring", _clean_docstring, priority=400)

@@ -26,7 +26,12 @@ The noise model combines two layers that act during `delay` instructions:
 `set_correlated_ou` describes the process per gate time: `alpha` is the
 correlation time in gate times, and the process is a phase per gate time. The
 helper below converts a drift given as an rms frequency and a correlation time
-into those parameters.
+into those parameters. Note that here `T2 = 100 µs > T1 = 80 µs`: Maestro's
+default CPU statevector samples thermal relaxation channels directly, so it
+preserves `T1 < T2 ≤ 2·T1` faithfully instead of clamping `T2` to `T1` (see
+{ref}`py_noise_thermal`). By default `set_correlated_ou` also injects a tiny
+phase kick after 1-qubit gates (`after_1q=True`, negligible here at 50 ns
+versus 60 µs delays; pass `after_1q=False` to isolate pure idle drift).
 
 ```{code-cell} python
 import math
@@ -118,7 +123,10 @@ p0_echo = probability_of_zero(echo, delays, qubit)
 An excited qubit survives a wait τ with probability e^(−τ/T1). The echo's
 signal 2P(0) − 1 decays almost as e^(−τ/T2), because the X pulse halfway
 through reverses the phase that the detuning and the drift add, so the second
-half cancels the first. Both are straight lines on a log scale:
+half cancels the first. Over `delays` up to 60 µs < T2, both signals stay well
+above their asymptotes so a log-linear fit works cleanly (for longer delays or
+fewer shots where `2P(0) - 1` can dip below zero, fit the exponential directly
+with `scipy.optimize.curve_fit`):
 
 ```{code-cell} python
 t1_fit = -1 / np.polyfit(delays, np.log(p1_t1), 1)[0]

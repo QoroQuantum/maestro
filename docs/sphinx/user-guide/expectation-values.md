@@ -103,8 +103,11 @@ for key in ["expectation_values", "auto_reduced", "qubits_before", "qubits_after
 ```
 
 `qubits_after` reports the largest group, and `cluster_methods` lists each
-group's `SimulationType`. The source circuit is unchanged. Turn the
-reductions off with the matching config fields:
+group's `SimulationType`. After remapping each group to compact qubits
+`0..k-1`, Maestro merges groups whose reduced unitary circuits are identical
+(so two identical Bell pairs run once and report `clusters_count = 1`), and
+resolves observables that simplify to constants before simulation. The source
+circuit is unchanged. Turn the reductions off with the matching config fields:
 
 ```{code-cell} python
 config = maestro.SimulatorConfig(
@@ -115,11 +118,6 @@ config = maestro.SimulatorConfig(
 result = pairs.estimate(["XXII", "IIXX"], config=config)
 print(result["qubits_after"], result["clusters_count"])
 ```
-
-% TODO(engineering): clusters_count is 1 (largest_cluster_qubits 2) in two cases
-% where the text above implies 2: Z-only observables ["ZZII", "IIZZ"], and
-% ["XXII", "IIXX"] on two identical Bell pairs (h/cx on both). Explain how
-% diagonal observables and identical groups are counted, then document it here.
 
 (py_circuits_cluster_budget)=
 ### Bounding group size
@@ -177,6 +175,39 @@ channels, classical control and distributed GPU layouts fall back to full
 execution.
 ```
 
+(py_statevectors_probs)=
+## Statevectors and probabilities
+
+When you need amplitudes or exact outcome probabilities instead of Pauli
+expectation values, Maestro provides three helpers:
+
+- `qc.get_statevector(config)` / `maestro.get_statevector(qc, config)` returns
+  the complex amplitude vector (qubit 0 is the least significant bit of the
+  index; see {doc}`conventions`). Untouched qubits are omitted from the vector.
+- `maestro.get_probabilities(qc, config)` returns the full probability
+  distribution of the final state on any method (including mixed states on
+  `DensityMatrix` and `MatrixProductOperator`).
+- `qc.prob(bitstring)` / `maestro.state_probability(qc, bitstring)` computes a
+  single bitstring's complex amplitude and probability using `PathIntegral` by
+  default, without allocating a full 2ⁿ statevector.
+
+```{code-cell} python
+import numpy as np
+
+bell = QuantumCircuit()
+bell.h(0)
+bell.cx(0, 1)
+
+print("statevector: ", np.round(bell.get_statevector(), 6))
+print("all probs:   ", np.round(maestro.get_probabilities(bell), 6))
+single = bell.prob("11")
+print("single P(11):", round(single["probability"], 6), "amplitude:", single["amplitude"])
+```
+
+If a circuit already ends with measurements and you want its pre-measurement
+state or expectation values, call `qc.remove_end_measurements()` to get a copy
+without trailing measurements.
+
 (py_sweeps)=
 ## Parameter sweeps and gradients
 
@@ -187,8 +218,6 @@ the angles of the `p`, `rx`, `ry`, `rz`, `cp`, `crx`, `cry`, `crz`, `u` and
 computed with the adjoint method on the CPU statevector.
 
 ```{code-cell} python
-import numpy as np
-
 ansatz = QuantumCircuit()
 ansatz.ry(0, 0.0)  # parameter 0
 ansatz.cx(0, 1)
@@ -208,13 +237,56 @@ for theta, (zi, xx), dzi in zip(thetas, values, grads[:, 0, 0]):
     print(f"theta={theta:.2f}  <ZI>={zi:+.3f}  <XX>={xx:+.3f}  d<ZI>/dtheta={dzi:+.3f}")
 ```
 
-Call `expectation_values` instead of `jacobian` when you only need values, or
-`vjp` to backpropagate a loss through the circuit. `maestro.adjoint_jacobian`
-does the same in one call without keeping a compiled program.
+Observables passed to `AdjointProgram` can be Pauli strings, weighted
+Hamiltonians `[(coeff, pauli), ...]`, or `maestro.Probabilities(qubits)` to
+differentiate marginal basis-state probabilities directly (useful for
+cross-entropy losses and quantum generative models). Use `vjp` to backpropagate
+a scalar loss's cotangents `(points, outputs)` without materialising the full
+Jacobian, or `maestro.adjoint_jacobian` for a one-off call:
 
-When only the end of a circuit changes between runs,
-{py:class}`maestro.PrefixCheckpointedSimulator` simulates the shared prefix once
-and runs each suffix from that saved state.
+```{code-cell} python
+point = np.array([[0.7, 0.2]])
+
+# Exact marginal probabilities and their derivatives on qubits [0, 1]
+prob_res = program.jacobian([maestro.Probabilities([0, 1])], point)
+print("probs:", np.round(prob_res["expectation_values"][0], 4),
+      "jacobian shape:", prob_res["jacobian"].shape)
+
+# Vector-Jacobian product for a loss L = 1.0 * <ZI> - 0.5 * <XX>
+cotangents = np.array([[1.0, -0.5]])
+vjp_res = program.vjp(["ZI", "XX"], cotangents, point)
+print("dL/dparams:", np.round(vjp_res["vjp"][0], 4))
+```
+
+Because `jacobian` returns both the value and gradient in one sweep, it plugs
+directly into gradient-based optimizers such as
+`scipy.optimize.minimize(fn, x0, method="L-BFGS-B", jac=True)`.
+
+(py_checkpointing)=
+## Prefix checkpointing
+
+When many circuits share the same state-preparation prefix and differ only in
+their trailing gates or measurement bases (for example, Pauli-basis sweeps,
+classical shadows, or suffix benchmarking), {py:class}`maestro.PrefixCheckpointedSimulator`
+simulates the prefix once and replays only each suffix from the saved state:
+
+```{code-cell} python
+prefix = QuantumCircuit()
+prefix.h(0)
+prefix.cx(0, 1)
+
+checkpoint = maestro.PrefixCheckpointedSimulator(
+    prefix, num_qubits=2, config=maestro.SimulatorConfig(seed=7)
+)
+for basis, rotate_x in [("Z basis", False), ("X basis", True)]:
+    suffix = QuantumCircuit()
+    if rotate_x:
+        suffix.h(0)
+        suffix.h(1)
+    suffix.measure([(0, 0), (1, 1)])
+    counts = checkpoint.execute_suffix(suffix, shots=1000)["counts"]
+    print(f"{basis}: {counts}")
+```
 
 (py_mirror)=
 ## Mirror fidelity

@@ -43,6 +43,8 @@ were built.
 | Clifford gates only, any number of qubits; shots | `Stabilizer` | CPU | Raises an error on any non-Clifford gate. {ref}`Measured <evidence-stabilizer>`. |
 | Mostly Clifford with a few T gates; shots | `ExtendedStabilizer` | CPU | Exact on QCSim by default (optional pruning via `extended_stabilizer_*`); approximate on Qiskit Aer. Cost grows with non-Clifford gates. {ref}`Measured <evidence-extended-stabilizer>`. |
 | Expectation values on circuits too wide for a statevector; no shots | `PauliPropagator` | CPU; GPU¹ | Truncation is set by the `pp_*` options. {ref}`Measured <evidence-pauli-propagation>`. |
+| Moderate-depth circuits contracted as a tensor network (non-1D connectivity, exact or bond-capped) | `TensorNetwork` | CPU; GPU¹ | Contraction cost depends on circuit treewidth, not just qubit count. {ref}`Measured <evidence-tensor-network>`. |
+| Single bitstring amplitudes/probabilities on shallow or sparse-branching circuits without storing 2ⁿ amplitudes | `PathIntegral` | CPU | Cost grows with branching gates (`H`, `Rx`, `Ry`); optional pruning via `path_integral_threshold`. {ref}`Measured <evidence-path-integral>`. |
 | The exact mixed state under noise, with no sampling error, for any channel (amplitude damping, Kraus channels); about 10 qubits or fewer | `DensityMatrix`, or `MatrixProductOperator` for more qubits | CPU; GPU¹ | Density-matrix cost grows steeply with qubit count. `Statevector` and `MatrixProductState` sample the same channels, one trajectory per shot (see {ref}`py_noise_sampled_channels`). {ref}`Measured <evidence-density-matrix>`. |
 | Error-correction circuits written in Stim, decoded with Sinter | `maestro.sinter` samplers | CPU | Clifford circuits with Pauli noise use native reference frames; other circuits and noise models run as trajectories. {ref}`Measured <evidence-qec>`. |
 
@@ -51,10 +53,8 @@ method follows the {ref}`compatibility table <py_backend_table>`.
 
 % The GPU column comes from Simulators/Core/FactoryGpu.cpp (the methods Maestro
 % routes to the GPU plugin), not from a run: the docs build has no GPU.
-% TODO(engineering): rows removed for lack of a runnable measurement:
-% DistributedGpu/DistributedMpiGpu (statevectors larger than one GPU), QuEST
-% (checked by hand against a local libmaestroquest build, but the docs build has
-% no plugin), TensorNetwork and PathIntegral. Add each back with a measured example.
+% TODO(engineering): DistributedGpu/DistributedMpiGpu and QuEST need plugins not
+% present in the CPU docs build. Add measured rows once plugin runners exist.
 
 (py_key_options)=
 ## The options you'll actually set
@@ -197,6 +197,44 @@ for method in ["PauliPropagator", "MatrixProductState"]:
     print(f"{method}: {[round(v, 6) for v in values]} in {seconds:.3f} s")
 ```
 
+(evidence-tensor-network)=
+### Tensor network
+
+`TensorNetwork` contracts the circuit graph directly rather than maintaining a
+1D MPS chain, which helps on shallow circuits with non-1D connectivity. Here it
+matches the statevector on a 10-qubit brickwork circuit:
+
+```{code-cell} python
+circuit = brickwork(10, 4)
+observables = ["Z" + "I" * 9, "IIIIZZIIII"]
+for method in ["TensorNetwork", "Statevector"]:
+    config = maestro.SimulatorConfig(simulation_type=getattr(maestro.SimulationType, method), fixed_backend=True)
+    values, seconds = timed(lambda: circuit.estimate(observables, config=config)["expectation_values"])
+    print(f"{method}: {[round(v, 6) for v in values]} in {seconds:.3f} s")
+```
+
+(evidence-path-integral)=
+### Path integral
+
+`PathIntegral` sums Feynman paths to compute individual bitstring amplitudes
+without allocating a full 2ⁿ statevector, and is the default engine behind
+`qc.prob()` and `maestro.state_probability()`. Set `path_integral_threshold` to
+prune small-weight paths:
+
+```{code-cell} python
+shallow = QuantumCircuit()
+for q in range(16):
+    shallow.ry(q, 0.3)
+for q in range(0, 15, 2):
+    shallow.cx(q, q + 1)
+for q in range(1, 15, 2):
+    shallow.cx(q, q + 1)
+
+pi_res, seconds = timed(lambda: shallow.prob("0" * 16))
+sv_prob = abs(shallow.get_statevector()[0]) ** 2
+print(f"PathIntegral: P(0..0) = {pi_res['probability']:.6f} in {seconds:.3f} s (statevector: {sv_prob:.6f})")
+```
+
 (evidence-density-matrix)=
 ### Density matrix
 
@@ -269,7 +307,8 @@ all singular values above the numerical rank cutoff. The simulator's
 `GetConfiguration` reports the effective threshold.
 Automatic backend selection preserves each backend's own default; an explicit
 threshold follows the selection. Reconfiguring a handle with `None` restores the
-backend default unless `native_options` supplies a threshold.
+backend default unless a threshold was set via `Simulator.Configure` (or C++
+`SimulatorConfig::native_options`).
 
 `singular_value_threshold` is read according to `truncation_mode`:
 
@@ -413,8 +452,11 @@ while its handle is alive.
 | Category | Methods |
 |----------|---------|
 | Lifecycle | `AllocateQubits`, `GetNumberOfQubits`, `InitializeSimulator`, `ResetSimulator`, `ClearSimulator`, `FlushSimulator` |
-| Configuration | `ConfigureSimulator`, `GetConfiguration`, `GetSimulatorType`, `GetSimulationType`, `SetMultithreading`, `GetMultithreading`, `IsQcsim` |
-| Measurement and state queries | `Measure`, `MeasureNoCollapse`, `ApplyReset`, `Probability`, `Amplitude`, `AllProbabilities`, `Probabilities`, `MarginalProbabilities`, `SampleCounts` |
+| Configuration and fusion | `ConfigureSimulator`, `GetConfiguration`, `GetSimulatorType`, `GetSimulationType`, `SetMultithreading`, `GetMultithreading`, `IsQcsim`, `set_seed`, `IsGateFusionEnabled`, `GetGateFusionMaxQubits`, `GetGateFusionStatistics` |
+| Measurement and state queries | `Measure`, `MeasureMany`, `MeasureNoCollapse`, `MeasureNoCollapseMany`, `ApplyReset`, `Probability`, `probability_bits`, `Amplitude`, `AllProbabilities`, `Probabilities`, `MarginalProbabilities`, `GetStateVector` / `get_statevector`, `SampleCounts`, `SampleCountsMany` |
+| Expectation values | `ExpectationValues` / `expectation_values`, `expectation_value_complex`, `ExpectationValuesComplex` / `expectation_values_complex`, `ExpectationValueOperators` / `expectation_value_operators`, `apply_operator` |
+| Density matrix and MPS diagnostics | `get_density_matrix`, `density_matrix_element_bits`, `partial_trace`, `density_matrix_trace`, `density_matrix_purity`, `density_matrix_trace_of_square`, `density_matrix_overlap`, `density_matrix_hermiticity_residual`, `is_density_matrix_hermitian`, `fidelity_with_statevector`, `restore_density_matrix_trace`, `hermitize_density_matrix`, `trim`, `recanonicalize`, `move_at_beginning_of_chain` |
+| Channels and generic gates | `ApplyQuantumChannel` / `apply_channel`, `SupportsQuantumChannels`, `SamplesQuantumChannels`, `ApplyGenericOneQubitGate`, `ApplyGenericTwoQubitGate`, `ApplyGenericThreeQubitGate` |
 | Saved state | `SaveState`, `RestoreState`, `SaveStateToInternalDestructive`, `RestoreInternalDestructiveSavedState` |
 | Single-qubit gates | `ApplyX`, `ApplyY`, `ApplyZ`, `ApplyH`, `ApplyS`, `ApplySDG`, `ApplyT`, `ApplyTDG`, `ApplySX`, `ApplySXDG`, `ApplyK`, `ApplyP`, `ApplyRx`, `ApplyRy`, `ApplyRz`, `ApplyU` |
 | Controlled gates | `ApplyCX`, `ApplyCY`, `ApplyCZ`, `ApplyCH`, `ApplyCSX`, `ApplyCSXDG`, `ApplyCP`, `ApplyCRx`, `ApplyCRy`, `ApplyCRz`, `ApplyCU`, `ApplyCCX` |

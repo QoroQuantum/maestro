@@ -33,7 +33,8 @@ instead, see {doc}`expectation-values`.
 (py_circuit_gates)=
 ## Available gates
 
-Angles are in radians.
+Angles are in radians. For exact matrix definitions (including `k`, `sx`, `u`
+and `cu`) and qubit/bit ordering, see {doc}`conventions`.
 
 | Gate | Method | Parameters |
 |------|--------|------------|
@@ -115,14 +116,20 @@ detuning for the duration; see {ref}`py_noise_idle`.
 
 ## From OpenQASM
 
-To run an existing OpenQASM 2.0 program, pass the string to
-`maestro.simple_execute` or `maestro.simple_estimate`; see
-{ref}`py_quick`. OpenQASM is also the way to write classical feed-forward
-(`if (c==1) x q[1];`), which `QuantumCircuit` has no method for; see
-{ref}`py_mid_circuit`.
+To run an existing OpenQASM program, pass the string to
+`maestro.simple_execute` or `maestro.simple_estimate`; see {ref}`py_quick`.
+OpenQASM is also the way to write classical feed-forward (`if (c==1) x q[1];`),
+which `QuantumCircuit` has no method for; see {ref}`py_mid_circuit`.
 
-In OpenQASM 3, `gphase(angle)` multiplies every amplitude by
-`exp(i * angle)`. It contributes to statevectors and complex inner products.
-Counts and expectation values are invariant under this phase. A classically
-guarded or quantum-controlled `gphase` raises a parse error. Use OpenQASM 3
-when exporting a circuit that carries a global phase.
+Maestro parses the **static-circuit subset** of OpenQASM 2.0 and OpenQASM 3.0:
+
+- Supported OpenQASM 3 additions include `qubit`/`bit` declarations, `phase`,
+  `cphase`, and `gphase(angle)`.
+- `gphase(angle)` multiplies every amplitude by `exp(i * angle)`. It contributes
+  to statevectors and complex inner products (counts and expectation values are
+  invariant under a global phase). A classically guarded or quantum-controlled
+  `gphase` raises a parse error. Use OpenQASM 3 when exporting a circuit that
+  carries a global phase.
+- Dynamic and programmatic OpenQASM 3 constructs (`for`, `while`, `def`, `let`,
+  `box`, `duration`, `array`, `output`, `const`, `extern`, `stretch`, `pragma`,
+  and `defcal`) are not supported and raise a parse error.
