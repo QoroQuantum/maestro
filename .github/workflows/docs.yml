@@ -19,6 +19,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      DOXYGEN_VERSION: "1.16.1"
+      # sha256 of doxygen-1.16.1.linux.bin.tar.gz, the same file on doxygen.nl
+      # and on GitHub.
+      DOXYGEN_SHA256: a56f885d37e3aae08a99f638d17bbb381224c03a878d9e2dda4f9fa4baf1d8bd
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v5
@@ -39,6 +44,27 @@ jobs:
       - name: Build the Python docs
         run: python -P -m sphinx -b html docs/sphinx site
 
+      # Only the doxygen binary is kept, so later runs skip the 100 MB download.
+      - name: Cache Doxygen
+        id: doxygen-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/doxygen
+          key: doxygen-${{ env.DOXYGEN_VERSION }}-${{ runner.os }}
+
+      # doxygen.nl once answered a runner with something other than the
+      # tarball, so fetch GitHub's copy with retries and check its checksum.
+      - name: Download Doxygen
+        if: steps.doxygen-cache.outputs.cache-hit != 'true'
+        run: |
+          archive="doxygen-${DOXYGEN_VERSION}.linux.bin.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors -o "$archive" \
+            "https://github.com/doxygen/doxygen/releases/download/Release_${DOXYGEN_VERSION//./_}/$archive"
+          echo "${DOXYGEN_SHA256}  $archive" | sha256sum -c -
+          mkdir -p ~/doxygen
+          tar xzf "$archive" -C ~/doxygen --strip-components=1 "doxygen-${DOXYGEN_VERSION}/bin/doxygen"
+          rm "$archive"
+
       - name: Install Doxygen
         env:
           NEEDRESTART_SUSPEND: 1
@@ -46,9 +72,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y graphviz
-          wget -q https://www.doxygen.nl/files/doxygen-1.16.1.linux.bin.tar.gz
-          tar xzf doxygen-1.16.1.linux.bin.tar.gz
-          sudo cp doxygen-1.16.1/bin/doxygen /usr/local/bin/
+          sudo cp ~/doxygen/bin/doxygen /usr/local/bin/
           doxygen --version
 
       - name: Build the C++ reference
