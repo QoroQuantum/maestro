@@ -1333,6 +1333,72 @@ void DefaultThreshold()
     }
 }
 
+void DenseOperationBatches()
+{
+    for (auto method : {Method::kStatevector, Method::kDensityMatrix})
+    {
+        const bool mixed = method == Method::kDensityMatrix;
+        const size_t n = mixed ? 11 : 22, high = n - 1;
+        auto sim = Make(method, true, Backend::kQCSim, n);
+        sim->SetMultithreading(true);
+        sim->ApplyX(high);
+        sim->ApplyH(0);
+        sim->ApplyCX(0, 1);
+        sim->ApplyS(1);
+        for (size_t q : {4, 5, 6})
+            sim->ApplyX(q);
+        if (mixed)
+        {
+            const auto damp = QuantumChannel::TwoQubitDepolarizing(0.).Then(QuantumChannel::AmplitudeDamping(.25), {0});
+            sim->ApplyQuantumChannel({high, 6}, damp);
+        }
+        sim->SaveState(); // materialize the gate and channel batch together
+        const size_t low = 0x70, both = low | (size_t{1} << high);
+        const double kept = mixed ? .375 : .5;
+        Check(std::abs(sim->Probability(both) - kept) < 1e-12 && std::abs(sim->Probability(both | 3) - kept) < 1e-12, "dense batch gate target order");
+        if (mixed)
+            Check(std::abs(sim->Probability(low) - .125) < 1e-12 && std::abs(sim->Probability(low | 3) - .125) < 1e-12, "dense batch channel target order");
+        else
+        {
+            Check(std::abs(sim->Amplitude(both | 3) - std::complex<double>(0., std::sqrt(.5))) < 1e-12, "dense batch relative phase");
+            Check(sim->SampleCounts({high}, 16).at(1) == 16, "dense batch statevector sampling support");
+        }
+
+        // Moving along the chain forces gates out of the three-qubit fusion
+        // cache before the read or restore. Some are now in the native batch.
+        const auto chain = [&] {
+            sim->ApplyX(high);
+            sim->ApplyCX(high, 1);
+            sim->ApplyCX(1, 2);
+            sim->ApplyCX(2, 3);
+        };
+        chain();
+        sim->RestoreState();
+        Check(std::abs(sim->Probability(both) - kept) < 1e-12, "restored state replayed a discarded dense batch");
+        if (!mixed)
+        {
+            sim->Reset();
+            chain();
+            std::string z(n, 'I');
+            z[high] = 'Z';
+            std::vector<double> prefix;
+            Check(sim->TryPrefixExpectations({z}, prefix) && std::abs(prefix.at(0) + 1.) < 1e-12, "prefix read missed an emitted gate");
+            Check(sim->Measure({1, 2, 3, high}) == 15, "dense batch before measurement");
+
+            sim->Reset();
+            chain();
+            sim->ApplyQuantumChannel({high}, QuantumChannel::AmplitudeDamping(1.));
+            sim->ApplyCX(high, 0);
+            sim->ApplyCX(0, 4);
+            sim->ApplyCX(4, 5); // exceeds the trajectory block width and resolves the channel
+            Eigen::Matrix2cd projector = Eigen::Matrix2cd::Zero();
+            projector(1, 1) = 1.;
+            sim->ApplyGenericOneQubitGate(1, projector); // non-unitary gates run immediately
+            Check(std::abs(sim->Amplitude(14) - 1.) < 1e-12, "trajectory or non-unitary gate missed an emitted gate");
+        }
+    }
+}
+
 void CircuitBoundaries()
 {
     using CF = Circuits::CircuitFactory<>;
@@ -1761,6 +1827,7 @@ int main(int argc, char **argv)
         }
         Capabilities();
         DefaultThreshold();
+        DenseOperationBatches();
         CircuitBoundaries();
         SamplingAndObservers();
         std::cout << "configuration, circuit boundaries, sampling, observers passed\n";

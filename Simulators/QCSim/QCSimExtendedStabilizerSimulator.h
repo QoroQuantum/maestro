@@ -293,23 +293,23 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
                          "number of bits in the Types::qubit_t type, the outcome will be "
                          "undefined"
                       << std::endl;
-        {
-            auto sampler = extendedStabilizer->CloneWithSeed(rng());
-            Types::qubit_t result = 0;
-            for (size_t qubit = 0; qubit < nrQubits; ++qubit)
-                if (sampler->Measure(qubit))
-                    result |= Types::BitAt(qubit);
-            return result;
-        }
+        const auto bits = MeasureNoCollapseMany();
+        Types::qubit_t result = 0;
+        for (size_t qubit = 0; qubit < std::min<size_t>(bits.size(), std::numeric_limits<Types::qubit_t>::digits); ++qubit)
+            if (bits[qubit])
+                result |= Types::BitAt(qubit);
+        return result;
     }
 
     std::vector<bool> MeasureNoCollapseMany() override
     {
+        if (nrQubits == 0)
+            return {};
+        std::vector<size_t> qubits(nrQubits);
+        std::iota(qubits.begin(), qubits.end(), size_t{0});
+        // Keep sampling on its own seeded stream, including when a snapshot exists.
         auto sampler = extendedStabilizer->CloneWithSeed(rng());
-        std::vector<bool> res(nrQubits);
-        for (size_t i = 0; i < nrQubits; ++i)
-            res[i] = sampler->Measure(i);
-        return res;
+        return sampler->SampleCountsMany(qubits, 1).begin()->first;
     }
 
     void ApplyP(Types::qubit_t qubit, double lambda) override

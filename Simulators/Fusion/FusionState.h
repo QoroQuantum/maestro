@@ -1,4 +1,5 @@
 #pragma once
+#include "BackendOperationBatch.h"
 #include "FusionGate.h"
 #include <limits>
 #include <map>
@@ -14,7 +15,8 @@ namespace Simulators::Private
 class FusionState : public ISimulator
 {
   public:
-    explicit FusionState(std::shared_ptr<ISimulator> immediate) : immediate_(std::move(immediate)), cache_(3)
+    explicit FusionState(std::shared_ptr<ISimulator> immediate)
+        : immediate_(std::move(immediate)), batch_(dynamic_cast<BackendOperationBatch *>(immediate_.get())), cache_(3)
     {
         const auto seed = immediate_->GetConfiguration("sampling_seed");
         if (!seed.empty())
@@ -125,6 +127,7 @@ class FusionState : public ISimulator
         for (const auto &block : channelBlocks_)
             EmitChannelBlock(block);
         channelBlocks_.clear();
+        FlushBackendBatch();
         if (!trajectoryBlocks_.empty())
         {
             // Each is resolved from the state as the ones before it left it.
@@ -627,6 +630,7 @@ class FusionState : public ISimulator
                 immediate_rows.push_back(i);
         }
         values.assign(paulis.size(), 1.);
+        FlushBackendBatch(); // the reduced states below must include gates already emitted by the cache
         for (size_t row : immediate_rows)
             values[row] = immediate_->ExpectationValue(paulis[row]) / stateNormSq_;
         for (const auto &[support, rows] : groups)
@@ -967,6 +971,7 @@ class FusionState : public ISimulator
     {
         Flush();
         copy.immediate_ = executionSeed ? immediate_->CloneForExecution(*executionSeed) : immediate_->Clone();
+        copy.batch_ = dynamic_cast<BackendOperationBatch *>(copy.immediate_.get());
         copy.requested_ = requested_;
         copy.stats_ = stats_;
         copy.ready_ = ready_;
@@ -1188,7 +1193,7 @@ class FusionState : public ISimulator
         // the rest without the plan's lookahead.
         if (planValid_)
             InvalidatePlan();
-        immediate_->ApplySuperoperator(block.targets, block.superoperator);
+        BackendOperationBatch::Submit(batch_, [&] { immediate_->ApplySuperoperator(block.targets, block.superoperator); });
         ++stats_.backendGates;
         if (block.operations > 1)
             ++stats_.fusedBlocks;
@@ -1524,6 +1529,7 @@ class FusionState : public ISimulator
     // (ResolveWithoutReading).
     void ResolveTrajectoryBlock(const TrajectoryBlock &block)
     {
+        FlushBackendBatch();
         if (planValid_)
             InvalidatePlan();
         if (ResolveWithoutReading(block))
@@ -1777,6 +1783,8 @@ class FusionState : public ISimulator
 
     void Discard()
     {
+        if (batch_)
+            batch_->DiscardBatch();
         cache_.Clear();
         channelBlocks_.clear();
         trajectoryBlocks_.clear();
@@ -1868,14 +1876,16 @@ class FusionState : public ISimulator
             else
                 immediate_->SetGatesCounter(routingPlan_->planned[planIndex_].routingIndex);
         }
-        if (block.IsSingle())
-            block.original.Apply(*immediate_);
-        else if (block.targets.size() == 1)
-            immediate_->ApplyGenericOneQubitGate(block.targets[0], block.matrix);
-        else if (block.targets.size() == 2)
-            immediate_->ApplyGenericTwoQubitGate(block.targets[0], block.targets[1], block.matrix);
-        else
-            immediate_->ApplyGenericThreeQubitGate(block.targets[0], block.targets[1], block.targets[2], block.matrix);
+        BackendOperationBatch::Submit(batch_, [&] {
+            if (block.IsSingle())
+                block.original.Apply(*immediate_);
+            else if (block.targets.size() == 1)
+                immediate_->ApplyGenericOneQubitGate(block.targets[0], block.matrix);
+            else if (block.targets.size() == 2)
+                immediate_->ApplyGenericTwoQubitGate(block.targets[0], block.targets[1], block.matrix);
+            else
+                immediate_->ApplyGenericThreeQubitGate(block.targets[0], block.targets[1], block.targets[2], block.matrix);
+        });
         ++stats_.backendGates;
         if (!block.IsSingle())
             ++stats_.fusedBlocks;
@@ -1883,6 +1893,13 @@ class FusionState : public ISimulator
             ++planIndex_;
     }
 
+    void FlushBackendBatch()
+    {
+        if (batch_)
+            batch_->FlushBatch();
+    }
+
+    BackendOperationBatch *batch_;
     GateFusionStatistics stats_;
 
     const char *RequestedSetting() const

@@ -511,166 +511,14 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     std::unordered_map<Types::qubit_t, Types::qubit_t> SampleCounts(const Types::qubits_vector &qubits, size_t shots = 1000) override
     {
-        if (qubits.empty() || shots == 0)
-            return {};
-        if (qubits.size() > sizeof(size_t) * 8)
-            std::cerr << "Warning: The number of qubits to measure is larger than the "
-                         "number of bits in the size_t type, the outcome will be undefined"
-                      << std::endl;
-        std::unordered_map<Types::qubit_t, Types::qubit_t> result;
-        const bool probabilities = UseProbabilitySampling();
-        if (probabilities && TrySingleQubitCounts<false>(qubits, shots, result))
-            return result;
-        DontNotify();
-        {
-            bool normal = true;
-            if (probabilities)
-            {
-                const std::set<Eigen::Index> qset(qubits.begin(), qubits.end());
-                if (qset.size() == GetNumberOfQubits())
-                {
-                    normal = false;
-                    for (size_t shot = 0; shot < shots; ++shot)
-                    {
-                        const size_t measRaw = MeasureNoCollapse();
-                        size_t meas = 0;
-                        size_t mask = 1ULL;
-                        for (auto q : qubits)
-                        {
-                            const size_t qubitMask = Types::BitAt(q);
-                            if (measRaw & qubitMask)
-                                meas |= mask;
-                            mask <<= 1ULL;
-                        }
-                        ++result[meas];
-                    }
-                }
-                else if (qset.size() > 1)
-                {
-                    mpsSimulator->MoveAtBeginningOfChain(qset);
-                    InvalidateDummyHistory();
-                    normal = false;
-                    for (size_t shot = 0; shot < shots; ++shot)
-                    {
-                        const auto measRaw = mpsSimulator->MeasureNoCollapse(qset);
-                        size_t meas = 0;
-                        size_t mask = 1ULL;
-                        for (auto q : qubits)
-                        {
-                            if (measRaw.at(q))
-                                meas |= mask;
-                            mask <<= 1ULL;
-                        }
-                        ++result[meas];
-                    }
-                }
-                else if (qset.size() == 1)
-                {
-                    normal = false;
-                    const auto prob0 = mpsSimulator->GetProbability(qubits[0]);
-                    for (size_t shot = 0; shot < shots; ++shot)
-                    {
-                        const size_t meas = uniformZeroOne(rng) < prob0 ? 0ULL : 1ULL;
-                        size_t m = meas;
-                        for (size_t i = 1; i < qubits.size(); ++i)
-                        {
-                            m <<= 1ULL;
-                            m |= meas;
-                        }
-                        ++result[m];
-                    }
-                }
-            }
-            if (normal)
-            {
-                auto savedState = mpsSimulator->getState();
-                const auto savedHistory = CaptureDummyHistory();
-                const auto savedRanks = liveSiteRank; // each measurement below marks its qubits as collapsed
-                for (size_t shot = 0; shot < shots; ++shot)
-                {
-                    const size_t meas = Measure(qubits);
-                    ++result[meas];
-                    mpsSimulator->setState(savedState);
-                }
-                liveSiteRank = savedRanks;
-                RestoreDummyHistory(savedHistory);
-            }
-        }
-        Notify();
-        NotifyObservers(qubits);
-        return result;
+        if (qubits.size() > std::numeric_limits<Types::qubit_t>::digits)
+            std::cerr << "Warning: SampleCounts drops bits above the packed outcome width; use SampleCountsMany for wide results" << std::endl;
+        return SampleMPSCounts<false>(qubits, shots);
     }
 
     std::unordered_map<std::vector<bool>, Types::qubit_t> SampleCountsMany(const Types::qubits_vector &qubits, size_t shots = 1000) override
     {
-        if (qubits.empty() || shots == 0)
-            return {};
-        std::unordered_map<std::vector<bool>, Types::qubit_t> result;
-        const bool probabilities = UseProbabilitySampling();
-        if (probabilities && TrySingleQubitCounts<true>(qubits, shots, result))
-            return result;
-        DontNotify();
-        {
-            bool normal = true;
-            if (probabilities)
-            {
-                const std::set<Eigen::Index> qset(qubits.begin(), qubits.end());
-                if (qset.size() == GetNumberOfQubits())
-                {
-                    normal = false;
-                    for (size_t shot = 0; shot < shots; ++shot)
-                    {
-                        const auto meas = MeasureNoCollapseMany();
-                        std::vector<bool> measVec(qubits.size());
-                        for (size_t i = 0; i < qubits.size(); ++i)
-                            measVec[i] = meas[qubits[i]];
-                        ++result[measVec];
-                    }
-                }
-                else if (qset.size() > 1)
-                {
-                    mpsSimulator->MoveAtBeginningOfChain(qset);
-                    InvalidateDummyHistory();
-                    normal = false;
-                    for (size_t shot = 0; shot < shots; ++shot)
-                    {
-                        const auto meas = mpsSimulator->MeasureNoCollapse(qset);
-                        std::vector<bool> measVec(qubits.size());
-                        for (size_t i = 0; i < qubits.size(); ++i)
-                            measVec[i] = meas.at(qubits[i]);
-                        ++result[measVec];
-                    }
-                }
-                else if (qset.size() == 1)
-                {
-                    normal = false;
-                    const auto prob0 = mpsSimulator->GetProbability(qubits[0]);
-                    for (size_t shot = 0; shot < shots; ++shot)
-                    {
-                        const size_t meas = uniformZeroOne(rng) < prob0 ? 0ULL : 1ULL;
-                        const std::vector<bool> m(qubits.size(), meas);
-                        ++result[m];
-                    }
-                }
-            }
-            if (normal)
-            {
-                auto savedState = mpsSimulator->getState();
-                const auto savedHistory = CaptureDummyHistory();
-                const auto savedRanks = liveSiteRank; // each measurement below marks its qubits as collapsed
-                for (size_t shot = 0; shot < shots; ++shot)
-                {
-                    const auto meas = MeasureMany(qubits);
-                    ++result[meas];
-                    mpsSimulator->setState(savedState);
-                }
-                liveSiteRank = savedRanks;
-                RestoreDummyHistory(savedHistory);
-            }
-        }
-        Notify();
-        NotifyObservers(qubits);
-        return result;
+        return SampleMPSCounts<true>(qubits, shots);
     }
 
     std::vector<double> ExpectationValues(const std::vector<std::string> &paulis) override
@@ -1158,6 +1006,59 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
     }
 
   protected:
+    template <bool Many> Utils::Sampling::Counts<Many> SampleMPSCounts(const Types::qubits_vector &qubits, size_t shots)
+    {
+        Utils::Sampling::Counts<Many> result;
+        if (qubits.empty() || !shots)
+            return result;
+        for (auto q : qubits)
+            if (q >= nrQubits)
+                throw std::invalid_argument("Qubit index out of bounds");
+        if (UseProbabilitySampling())
+        {
+            if (TrySingleQubitCounts<Many>(qubits, shots, result))
+                return result;
+            if (nrQubits > 1 && std::all_of(qubits.begin(), qubits.end(), [&](auto q) { return q == qubits.front(); }))
+            {
+                // The single-site sampler draws from Maestro's existing stream.
+                const double prob0 = mpsSimulator->GetProbability(qubits.front());
+                size_t zeros = 0;
+                for (size_t shot = 0; shot < shots; ++shot)
+                    zeros += uniformZeroOne(rng) < prob0;
+                StoreSingleQubitCounts<Many>(qubits.size(), shots, zeros, result);
+            }
+            else
+            {
+                // The sampler follows the current logical-to-physical map. Moving a
+                // subset to the front would split bonds and could truncate a read.
+                result = NativeTensorCounts<Many>(*mpsSimulator, qubits, shots);
+            }
+        }
+        else
+        {
+            // An explicit collapse sampler measures a temporary state per shot.
+            // Calling QCSim directly leaves Maestro's live routing history untouched.
+            const std::set<Eigen::Index> selected(qubits.begin(), qubits.end());
+            const auto savedState = mpsSimulator->getState();
+            try
+            {
+                for (size_t shot = 0; shot < shots; ++shot)
+                {
+                    const auto measured = mpsSimulator->MeasureQubits(selected);
+                    mpsSimulator->setState(savedState);
+                    ++result[Utils::Sampling::Outcome<Many>(qubits.size(), [&](size_t i) { return measured.at(static_cast<Eigen::Index>(qubits[i])); })];
+                }
+            }
+            catch (...)
+            {
+                mpsSimulator->setState(savedState);
+                throw;
+            }
+        }
+        NotifyObservers(qubits);
+        return result;
+    }
+
     // The bits of a basis state, qubit q as element q. QCSim's size_t overloads take the index as a size_t, which
     // on a 32-bit build cuts a 64-bit index (2^32 on 33 qubits read as 0); the bits never cut it.
     std::vector<bool> BasisStateBits(Types::qubit_t outcome) const

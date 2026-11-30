@@ -833,6 +833,39 @@ BOOST_AUTO_TEST_CASE(sampling_matches_marginals_and_does_not_collapse)
         BOOST_TEST(std::abs(after[outcome] - before[outcome]) < 1e-9);
 }
 
+BOOST_AUTO_TEST_CASE(nondestructive_readout_preserves_seeded_measurement_order)
+{
+    constexpr size_t width = 70;
+    constexpr uint64_t seed = 9327;
+    const auto method = Simulators::SimulationType::kExtendedStabilizer;
+    auto sim = CreateQCSimInterfaceSimulator(method, width);
+    auto reference = CreateQCSimInterfaceSimulator(method, width);
+    for (const auto &state : {sim, reference})
+    {
+        state->SetSeed(seed);
+        state->ApplyRy(0, 0.71);
+        state->ApplyCX(0, 68);
+        state->ApplyH(61);
+        state->SaveState();
+    }
+    Types::qubits_vector qubits(width);
+    std::iota(qubits.begin(), qubits.end(), size_t{0});
+    std::mt19937_64 samplingSeeds(seed);
+    for (size_t shot = 0; shot < 6; ++shot)
+    {
+        reference->RestoreState();
+        reference->SetSeed(samplingSeeds());
+        const auto expected = reference->MeasureMany(qubits);
+        if (shot % 2 == 0)
+            BOOST_CHECK(sim->MeasureNoCollapseMany() == expected);
+        else
+            BOOST_CHECK_EQUAL(sim->MeasureNoCollapse(), Types::BitAt(0) * expected[0] + Types::BitAt(61) * expected[61]);
+    }
+    reference->RestoreState();
+    reference->SetSeed(seed);
+    BOOST_CHECK(sim->MeasureMany(qubits) == reference->MeasureMany(qubits));
+}
+
 BOOST_AUTO_TEST_CASE(measurement_reset_snapshots_and_clone)
 {
     auto extended = CreateQCSimInterfaceSimulator(Simulators::SimulationType::kExtendedStabilizer, 2);

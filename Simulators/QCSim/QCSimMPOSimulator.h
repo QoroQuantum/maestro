@@ -665,82 +665,14 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
 
     std::unordered_map<Types::qubit_t, Types::qubit_t> SampleCounts(const Types::qubits_vector &qubits, size_t shots = 1000) override
     {
-        if (mpoSimulator && qubits.size() > sizeof(Types::qubit_t) * 8)
+        if (qubits.size() > std::numeric_limits<Types::qubit_t>::digits)
             throw std::invalid_argument("Use SampleCountsMany for more than 64 measured qubits");
-        if (mpoSimulator)
-            for (auto q : qubits)
-                if (q >= nrQubits)
-                    throw std::out_of_range("MPO sampled qubit is out of range");
-        if (qubits.empty() || shots == 0)
-            return {};
-        if (qubits.size() > sizeof(size_t) * 8)
-            std::cerr << "Warning: The number of qubits to measure is larger than the "
-                         "number of bits in the size_t type, the outcome will be undefined"
-                      << std::endl;
-        std::unordered_map<Types::qubit_t, Types::qubit_t> result;
-        if (TrySingleQubitCounts<false>(qubits, shots, result))
-            return result;
-        DontNotify();
-        {
-            const std::set<Eigen::Index> qubitsSet(qubits.begin(), qubits.end());
-            for (size_t shot = 0; shot < shots; ++shot)
-            {
-                const auto measured = mpoSimulator->MeasureNoCollapse(qubitsSet);
-                Types::qubit_t packed = 0;
-                for (size_t i = 0; i < qubits.size(); ++i)
-                    if (measured.at(static_cast<Eigen::Index>(qubits[i])))
-                        packed |= Types::BitAt(i);
-                ++result[packed];
-            }
-        }
-        Notify();
-        NotifyObservers(qubits);
-        return result;
+        return SampleMPOCounts<false>(qubits, shots);
     }
 
     std::unordered_map<std::vector<bool>, Types::qubit_t> SampleCountsMany(const Types::qubits_vector &qubits, size_t shots = 1000) override
     {
-        // Accumulate narrow outcomes as integers and materialize each distinct
-        // bit vector once. Native MPO sampling keeps the same per-shot RNG
-        // sequence, without allocating/hashing a bit vector for every draw.
-        if (qubits.size() <= sizeof(Types::qubit_t) * 8)
-        {
-            const auto packedCounts = SampleCounts(qubits, shots);
-            std::unordered_map<std::vector<bool>, Types::qubit_t> result;
-            result.reserve(packedCounts.size());
-            for (const auto &[outcome, count] : packedCounts)
-            {
-                std::vector<bool> bits(qubits.size());
-                for (size_t i = 0; i < qubits.size(); ++i)
-                    bits[i] = (outcome & Types::BitAt(i)) != 0;
-                result.emplace(std::move(bits), count);
-            }
-            return result;
-        }
-        if (mpoSimulator)
-            for (auto q : qubits)
-                if (q >= nrQubits)
-                    throw std::out_of_range("MPO sampled qubit is out of range");
-        if (qubits.empty() || shots == 0)
-            return {};
-        std::unordered_map<std::vector<bool>, Types::qubit_t> result;
-        if (TrySingleQubitCounts<true>(qubits, shots, result))
-            return result;
-        DontNotify();
-        {
-            const std::set<Eigen::Index> qubitsSet(qubits.begin(), qubits.end());
-            std::vector<bool> packed(qubits.size(), false);
-            for (size_t shot = 0; shot < shots; ++shot)
-            {
-                const auto measured = mpoSimulator->MeasureNoCollapse(qubitsSet);
-                for (size_t i = 0; i < qubits.size(); ++i)
-                    packed[i] = measured.at(static_cast<Eigen::Index>(qubits[i]));
-                ++result[packed];
-            }
-        }
-        Notify();
-        NotifyObservers(qubits);
-        return result;
+        return SampleMPOCounts<true>(qubits, shots);
     }
 
     std::vector<double> ExpectationValues(const std::vector<std::string> &paulis) override
@@ -1123,6 +1055,19 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
     }
 
   protected:
+    template <bool Many> Utils::Sampling::Counts<Many> SampleMPOCounts(const Types::qubits_vector &qubits, size_t shots)
+    {
+        for (auto q : qubits)
+            if (q >= nrQubits)
+                throw std::out_of_range("MPO sampled qubit is out of range");
+        Utils::Sampling::Counts<Many> result;
+        if (qubits.empty() || !shots || TrySingleQubitCounts<Many>(qubits, shots, result))
+            return result;
+        result = NativeTensorCounts<Many>(*mpoSimulator, qubits, shots);
+        NotifyObservers(qubits);
+        return result;
+    }
+
     // P(q = 0) = Tr(rho P0_q) / Tr(rho): two traced chain contractions, O(n chi^2)
     // with one chi x chi site matrix of scratch at a time. The native sampler
     // conditions every shot along the chain up to the measured site instead.

@@ -180,7 +180,7 @@ jobs:
         run: |
           echo "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
           echo "BOOST_ROOT=$env:WINDOWS_BOOST_ROOT" >> $env:GITHUB_ENV
-          echo "CMAKE_ARGS=-DBLAS_LIBRARIES=$($env:WINDOWS_OPENBLAS_ROOT -replace '\\','/')/lib/libopenblas.lib -DMAESTRO_BUILD_REQUEST_TESTS=ON -DAER_INCLUDE_DIR=C:/qiskit-aer/src" >> $env:GITHUB_ENV
+          echo "CMAKE_ARGS=-DBLAS_LIBRARIES=$($env:WINDOWS_OPENBLAS_ROOT -replace '\\','/')/lib/libopenblas.lib -DQCSIM_USE_LAPACKE=ON -DMAESTRO_BUILD_REQUEST_TESTS=ON -DAER_INCLUDE_DIR=C:/qiskit-aer/src" >> $env:GITHUB_ENV
 
       # The revision CMakeLists.txt pins, as on Linux and macOS below: the
       # wheels ship the Qiskit Aer that CI tests, not its moving default branch.
@@ -209,7 +209,7 @@ jobs:
 
           # ---- Linux ----
           CIBW_BEFORE_ALL_LINUX: >-
-            (which yum >/dev/null 2>&1 && yum install -y openblas-devel || which dnf >/dev/null 2>&1 && dnf install -y openblas-devel || (apt-get update && apt-get install -y libopenblas-dev)) &&
+            (which yum >/dev/null 2>&1 && yum install -y openblas-devel lapack-devel || which dnf >/dev/null 2>&1 && dnf install -y openblas-devel lapack-devel || (apt-get update && apt-get install -y libopenblas-dev liblapacke-dev)) &&
             dnf install -y epel-release && dnf install -y ccache &&
             bash {project}/.github/scripts/fetch_pinned_aer.sh /tmp/qiskit-aer &&
             curl -L https://archives.boost.io/release/1.90.0/source/boost_1_90_0.tar.gz -o /tmp/boost.tgz &&
@@ -224,6 +224,7 @@ jobs:
           # so compile 3 at a time.
           CIBW_ENVIRONMENT_LINUX: >-
             AER_INCLUDE_DIR=/tmp/qiskit-aer/src
+            CMAKE_ARGS="-DQCSIM_USE_LAPACKE=ON"
             CMAKE_BUILD_PARALLEL_LEVEL=3
             CMAKE_C_COMPILER_LAUNCHER=ccache
             CMAKE_CXX_COMPILER_LAUNCHER=ccache
@@ -255,7 +256,7 @@ jobs:
           CIBW_ENVIRONMENT_MACOS: >-
             MACOSX_DEPLOYMENT_TARGET=15.0
             AER_INCLUDE_DIR=/tmp/qiskit-aer/src
-            CMAKE_ARGS="-DOpenMP_ROOT=$(brew --prefix libomp) -DOpenBLAS_ROOT=$(brew --prefix openblas) -DCMAKE_PREFIX_PATH=$(brew --prefix openblas)"
+            CMAKE_ARGS="-DOpenMP_ROOT=$(brew --prefix libomp) -DOpenBLAS_ROOT=$(brew --prefix openblas) -DCMAKE_PREFIX_PATH=$(brew --prefix openblas) -DQCSIM_USE_LAPACKE=ON"
             DYLD_FALLBACK_LIBRARY_PATH=${{ env.MACOS_DYLD_PATH }}
             CMAKE_C_COMPILER_LAUNCHER=ccache
             CMAKE_CXX_COMPILER_LAUNCHER=ccache

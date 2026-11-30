@@ -297,6 +297,40 @@ class QCSimPauliPropagatorSimulator : public ImmediateQCSimSimulator
         return pp->ExpectationValue(pauliString);
     }
 
+    std::vector<double> ExpectationValues(const std::vector<std::string> &paulis) override
+    {
+        std::vector<std::string> selected;
+        std::vector<size_t> indices;
+        std::vector<double> values(paulis.size(), 1.);
+        selected.reserve(paulis.size());
+        indices.reserve(paulis.size());
+        for (size_t i = 0; i < paulis.size(); ++i)
+        {
+            if (paulis[i].empty())
+                continue;
+            auto word = paulis[i];
+            if (!RestrictPauliToRegister(word, GetNumberOfQubits()))
+            {
+                values[i] = 0.;
+                continue;
+            }
+            if (!word.empty())
+            {
+                selected.push_back(std::move(word));
+                indices.push_back(i);
+            }
+        }
+        if (!selected.empty())
+        {
+            auto batch = pp->ExpectationValues(selected);
+            if (selected.size() == paulis.size())
+                return batch;
+            for (size_t i = 0; i < indices.size(); ++i)
+                values[indices[i]] = batch[i];
+        }
+        return values;
+    }
+
     SimulationType GetSimulationType() const override
     {
         return SimulationType::kPauliPropagator;

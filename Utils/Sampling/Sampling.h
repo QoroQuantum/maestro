@@ -669,23 +669,28 @@ template <class Probability> class Prepared
 
 template <bool Many> using Counts = std::unordered_map<std::conditional_t<Many, std::vector<bool>, Types::qubit_t>, Types::qubit_t>;
 
-template <bool Many, class Bit> Counts<Many> Single(size_t bits, const Bit &bit)
+template <bool Many, class Bit> auto Outcome(size_t bits, const Bit &bit)
 {
     if constexpr (Many)
     {
         std::vector<bool> outcome(bits);
         for (size_t i = 0; i < bits; ++i)
             outcome[i] = bit(i);
-        return {{std::move(outcome), 1}};
+        return outcome;
     }
     else
     {
         Types::qubit_t outcome = 0;
-        for (size_t i = 0; i < bits; ++i)
+        for (size_t i = 0; i < std::min<size_t>(bits, std::numeric_limits<Types::qubit_t>::digits); ++i)
             if (bit(i))
                 outcome |= Types::qubit_t{1} << i;
-        return {{outcome, 1}};
+        return outcome;
     }
+}
+
+template <bool Many, class Bit> Counts<Many> Single(size_t bits, const Bit &bit)
+{
+    return {{Outcome<Many>(bits, bit), 1}};
 }
 
 template <class Qubits> void ValidateQubits(const Qubits &qubits, size_t width, bool many)

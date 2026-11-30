@@ -134,6 +134,65 @@ void SeededBatchSampling(SimulationType method, bool legacy = false)
     }
 }
 
+void TensorChainBatchSampling(SimulationType method)
+{
+    auto sim = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, method);
+    sim->AllocateQubits(6);
+    sim->Initialize();
+    sim->SetInitialQubitsMap({4, 1, 0, 5, 3, 2});
+    sim->ApplyH(2);
+    sim->ApplyCX(2, 4);
+    sim->ApplyX(1);
+    const Types::qubits_vector subset{4, 1, 2, 4};
+    Types::qubits_vector wide(69, 2);
+    wide[0] = 1;
+    wide[64] = 0;
+    wide[68] = 4;
+
+    constexpr size_t shots = 257;
+    for (const auto &selected : {subset, wide})
+    {
+        sim->SetSeed(213);
+        const auto batch = sim->SampleCountsMany(selected, shots);
+        const auto next = sim->MeasureNoCollapseMany();
+        sim->SetSeed(213);
+        Utils::Sampling::Counts<true> scalar;
+        for (size_t i = 0; i < shots; ++i)
+            ++scalar[sim->SampleCountsMany(selected, 1).begin()->first];
+        Require(scalar == batch && sim->MeasureNoCollapseMany() == next, "tensor-chain batch changed the seeded shot stream");
+        Require(batch.size() == 2, "tensor-chain batch lost a Bell outcome");
+        for (const auto &[bits, count] : batch)
+            for (size_t i = 0; i < selected.size(); ++i)
+                Require(bits[i] == (selected[i] == 1 || ((selected[i] == 2 || selected[i] == 4) && bits.back())), "tensor-chain bit order changed");
+    }
+
+    sim->SetSeed(213);
+    const auto packed = sim->SampleCounts(subset, shots);
+    sim->SetSeed(213);
+    const auto many = sim->SampleCountsMany(subset, shots);
+    Require(packed.at(2) == many.at({false, true, false, false}) && packed.at(15) == many.at({true, true, true, true}), "tensor-chain count formats disagree");
+    Require(std::abs(sim->ExpectationValue("IIXIXI") - 1.) < 1e-10, "tensor-chain sampling collapsed the Bell pair");
+}
+
+// Moving sites 0 and 2 together would cut across both Bell pairs and require
+// bond dimension 4. Sampling from the existing layout needs only dimension 2.
+void MPSSubsetPreservesTruncatedState()
+{
+    auto sim = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
+    sim->Configure("matrix_product_state_max_bond_dimension", "2");
+    sim->AllocateQubits(4);
+    sim->Initialize();
+    for (auto q : {0, 2})
+    {
+        sim->ApplyH(q);
+        sim->ApplyCX(q, q + 1);
+    }
+    const auto probabilities = sim->AllProbabilities();
+    sim->SetSeed(71);
+    const auto counts = sim->SampleCounts({0, 2}, 1024);
+    Require(counts.size() == 4 && sim->AllProbabilities() == probabilities, "sampling separated Bell pairs truncated the MPS");
+}
+
 void PathIntegralWideSampling()
 {
     for (const size_t width : {40, 64, 70, 130, 1024})
@@ -1524,6 +1583,9 @@ int main(int argc, char **argv)
         for (const auto method : {SimulationType::kStatevector, SimulationType::kDensityMatrix, SimulationType::kPathIntegral,
                                   SimulationType::kMatrixProductState, SimulationType::kMatrixProductOperator})
             run("QCSim multinomial counts " + std::to_string(int(method)), [&] { MultinomialBackendCounts(method); });
+        for (const auto method : {SimulationType::kMatrixProductState, SimulationType::kMatrixProductOperator})
+            run("QCSim tensor-chain batch sampling " + std::to_string(int(method)), [&] { TensorChainBatchSampling(method); });
+        run("QCSim MPS subset keeps capped state", MPSSubsetPreservesTruncatedState);
         run("QCSim single-site MPS multinomial sampling", SingleSiteMPSMultinomial);
         run("QCSim multinomial statevector span", StatevectorSpanCounts);
         run("QCSim gathered statevector marginal", StatevectorGatheredMarginal);

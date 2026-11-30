@@ -27,7 +27,7 @@ build=/tmp/maestro-build
 stage="/tmp/stage/${name}"
 
 echo "::group::Install OpenBLAS, CMake, Ninja and Boost ${boost_version}"
-dnf install -y openblas-devel
+dnf install -y openblas-devel lapack-devel
 pipx install cmake
 pipx install ninja
 export PATH="$HOME/.local/bin:/opt/_internal/pipx/venvs/cmake/bin:$PATH"

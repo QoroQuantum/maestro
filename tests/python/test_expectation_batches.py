@@ -84,6 +84,23 @@ def test_complex_batches(backend):
         assert sim.expectation_values_complex(paulis) == pytest.approx([1, -1, 1, 1])
 
 
+def test_pauli_batch_preserves_scalar_width_and_worker_semantics():
+    with simulator(maestro.SimulationType.PauliPropagator, (maestro.SimulatorType.QCSim, "double")) as sim:
+        sim.Configure("pauli_propagator_workers", "4")
+        sim.SetMultithreading(True)
+        for _ in range(60):
+            sim.ApplyH(0)
+            sim.ApplyH(0)
+        sim.ApplyH(0)
+        sim.ApplyCX(0, 1)
+        paulis = ["", "z", "YY", "xyZ", "IIx", "IIY", "iiZZ", "YY"] * 16
+        expected = [1, 0, -1, 0, 0, 0, 1, -1] * 16
+        assert sim.expectation_values(paulis) == pytest.approx(expected)
+        with pytest.raises(ValueError, match="Invalid Pauli"):
+            sim.expectation_values([*paulis, "IIXA"])
+        assert sim.expectation_values([]) == []
+
+
 def test_complex_unsupported_backend(backend):
     with simulator(maestro.SimulationType.Statevector, backend) as sim:
         with pytest.raises(RuntimeError, match="ExpectationValueComplex"):

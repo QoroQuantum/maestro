@@ -164,7 +164,7 @@ if(NOT DEFINED QCSIM_INCLUDE_DIR)
         FetchContent_Declare(
             qcsim
             GIT_REPOSITORY https://github.com/QoroQuantum/QCSim.git
-            GIT_TAG 92d269bccf4e2c877b82186ed1a6450d7752622a
+            GIT_TAG 396e11184c29f3cf4abf3ce2cec1da6ccc58ee84
         )
         FetchContent_GetProperties(qcsim)
         if(NOT qcsim_POPULATED)
@@ -456,6 +456,8 @@ set(MAESTROEXESRC maestroexe/MaestroExe.cpp)
 
 # Define core library and executable
 add_library(maestro SHARED ${MAESTROSRC})
+include(cmake/QCSimLapacke.cmake)
+target_link_libraries(maestro PUBLIC maestro_qcsim_lapacke)
 if(MAESTRO_ENABLE_COMPOSER)
     target_link_libraries(maestro PUBLIC maestro_composer)
 endif()
@@ -819,7 +821,7 @@ if(COMPILE_TESTS)
     # registers two destructors for the same object and aborts at process exit.
     # Link the shared estimation implementation without inheriting Maestro's
     # blanket Boost DLL macros: Tests.cpp supplies Boost.Test inside this exe.
-    target_link_libraries(tests PRIVATE "$<TARGET_LINKER_FILE:maestro>" Boost::serialization)
+    target_link_libraries(tests PRIVATE "$<TARGET_LINKER_FILE:maestro>" maestro_qcsim_lapacke Boost::serialization)
     add_dependencies(tests maestro)
     # Check the process exit status, after Boost.Test reports its assertions.
     add_test(NAME tests_shutdown COMMAND tests --run_test=main_tests)
