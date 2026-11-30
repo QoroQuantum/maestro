@@ -89,7 +89,10 @@ jobs:
     # 4. BUILD WITH CCACHE + NINJA
     - name: Run CMake
       run: |
-        apt-get update && apt-get install -y --no-install-recommends liblapacke-dev
+        # Older cached CI images predate the LAPACKE development package.
+        if [ ! -f /usr/include/lapacke.h ]; then
+          apt-get update && apt-get install -y --no-install-recommends liblapacke-dev
+        fi
         export QCSIM_INCLUDE_DIR=$PWD/QCSim/QCSim/
         export JSON_INCLUDE_DIR=$PWD/json/single_include
         export AER_INCLUDE_DIR=$PWD/qiskit-aer/src/

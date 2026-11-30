@@ -161,8 +161,8 @@ offer the same rows and compiled frames; see
 | `"multinomial_v1"` | Draw eligible terminal histograms directly, including for seeded calls. The backend chooses from the measured shot count and support size. |
 
 `"auto"` counts can use multinomial sampling on QCSim statevectors,
-density matrices, path integrals, a single measured MPS qubit or MPO qubit without truncation limits, and small
-extended-stabilizer marginals. The speedup is largest when many shots repeat
+density matrices, path integrals, single-site or small sparse MPS marginals,
+single-site marginals of exact MPO states, and small extended-stabilizer marginals. The speedup is largest when many shots repeat
 the same outcomes. Repeating a request with the same seed and configuration
 reproduces its histogram within the same Maestro version. Algorithms and seeded
 sequences may change between versions. `"legacy"` is an algorithm override,

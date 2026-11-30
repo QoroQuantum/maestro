@@ -1018,6 +1018,11 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         {
             if (TrySingleQubitCounts<Many>(qubits, shots, result))
                 return result;
+            if (TrySparseMarginalCounts<Many>(qubits, shots, result))
+            {
+                NotifyObservers(qubits);
+                return result;
+            }
             if (nrQubits > 1 && std::all_of(qubits.begin(), qubits.end(), [&](auto q) { return q == qubits.front(); }))
             {
                 // The single-site sampler draws from Maestro's existing stream.
@@ -1079,6 +1084,73 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
     template <bool Many> bool TrySingleQubitCounts(const Types::qubits_vector &qubits, size_t shots, Utils::Sampling::Counts<Many> &result)
     {
         return SingleQubitCounts<Many>(qubits, shots, result, [&](Types::qubit_t q) { return std::optional<double>(mpsSimulator->GetProbability(q)); });
+    }
+
+    // A small subset late in the physical chain can otherwise visit many unmeasured sites on every shot. Contract
+    // projectors over the measured interval and draw from that joint marginal without moving or splitting a bond.
+    template <bool Many> bool TrySparseMarginalCounts(const Types::qubits_vector &qubits, size_t shots, Utils::Sampling::Counts<Many> &result)
+    {
+        if (nrQubits < 16 || !Utils::Sampling::PreferMultinomial(shots, 4) || !AllowMultinomialCounts())
+            return false;
+        constexpr size_t maxSites = 8; // at most 256 projector contractions, independently of register width
+        Types::qubits_vector sites;
+        const auto &map = mpsSimulator->getQubitsMap();
+        size_t first = nrQubits, last = 0;
+        for (const auto q : qubits)
+            if (std::find(sites.begin(), sites.end(), q) == sites.end())
+            {
+                if (sites.size() == maxSites)
+                    return false;
+                sites.push_back(q);
+                const size_t physical = static_cast<size_t>(map[q]);
+                first = std::min(first, physical);
+                last = std::max(last, physical);
+            }
+        const size_t outcomes = size_t{1} << sites.size();
+        const size_t cachedPrefix = static_cast<size_t>(std::ilogb(static_cast<double>(shots)));
+        if (sites.size() < 2 || last + 1 <= std::max(cachedPrefix, sites.size() * 2) || !Utils::Sampling::PreferMultinomialRows(shots, outcomes))
+            return false;
+        // A projector contracts two bond indices, while a native sample carries one vector. Only pay the extra
+        // factor in bond dimension if it amortizes over the uncached part of the prefix. Bound workspace too.
+        const double interval = static_cast<double>(last - first + 1), bond = static_cast<double>(curMaxBondDim);
+        auto options = SamplingOptions();
+        if (outcomes * interval * bond > static_cast<double>(shots) * (last + 1 - cachedPrefix) ||
+            6 * sizeof(std::complex<double>) * bond * bond + interval * sizeof(Eigen::Matrix2cd) + qubits.size() + outcomes * sizeof(double) >
+                options.memoryBytes)
+            return false;
+
+        static const QC::Operators::ZeroProjection<> zero;
+        static const QC::Operators::OneProjection<> one;
+        std::vector<double> probabilities(outcomes);
+        std::vector<QC::Gates::AppliedGate<>> projectors;
+        projectors.reserve(sites.size());
+        double total = 0.;
+        for (size_t row = 0; row < outcomes; ++row)
+        {
+            projectors.clear();
+            for (size_t i = 0; i < sites.size(); ++i)
+                projectors.emplace_back((row & Types::BitAt(i)) ? one.getRawOperatorMatrix() : zero.getRawOperatorMatrix(), sites[i]);
+            const auto weight = mpsSimulator->ExpectationValue(projectors);
+            if (!std::isfinite(weight.real()) || !std::isfinite(weight.imag()) || weight.real() < -kNormDeviationTolerance ||
+                std::abs(weight.imag()) > kNormDeviationTolerance)
+                return false;
+            probabilities[row] = std::max(0., weight.real());
+            total += probabilities[row];
+        }
+        // Leave abnormal states to QCSim's conditional sampler. No draws have been consumed.
+        if (std::abs(total - 1.) > kNormDeviationTolerance)
+            return false;
+        const size_t bits = Many ? qubits.size() : std::min<size_t>(qubits.size(), std::numeric_limits<Types::qubit_t>::digits);
+        std::vector<uint8_t> positions(bits);
+        for (size_t i = 0; i < bits; ++i)
+            positions[i] = static_cast<uint8_t>(std::find(sites.begin(), sites.end(), qubits[i]) - sites.begin());
+        options.family = Utils::Sampling::Family::Multinomial;
+        const Utils::Sampling::Prepared plan(
+            outcomes, shots, [&](size_t row) { return probabilities[row]; }, options);
+        result = Utils::Sampling::Count<Many>(
+            plan, shots, bits, [&](size_t row, size_t bit) { return (row & Types::BitAt(positions[bit])) != 0; },
+            [&] { return Utils::RandomStream::Uniform(rng); });
+        return true;
     }
 
     std::vector<double> CurrentBondDimensions() const override

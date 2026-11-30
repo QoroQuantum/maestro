@@ -193,6 +193,45 @@ void MPSSubsetPreservesTruncatedState()
     Require(counts.size() == 4 && sim->AllProbabilities() == probabilities, "sampling separated Bell pairs truncated the MPS");
 }
 
+void MPSSparseMarginalCounts()
+{
+    auto sim = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
+    sim->AllocateQubits(96);
+    sim->Initialize();
+    std::vector<long long> map(96);
+    std::iota(map.begin(), map.end(), 0LL);
+    std::swap(map[0], map[93]);
+    std::swap(map[12], map[94]);
+    sim->SetInitialQubitsMap(map);
+    sim->ApplyRy(0, 2 * std::asin(.5));
+    sim->ApplyCX(0, 12);
+    sim->ApplyX(12);
+    const Types::qubits_vector selected{0, 12, 0};
+    constexpr size_t shots = 4096;
+    sim->SetSeed(413);
+    const auto counts = sim->SampleCounts(selected, shots);
+    Require(counts.size() == 2 && counts.at(2) + counts.at(5) == shots && std::abs(double(counts.at(5)) - shots / 4.) < 7 * std::sqrt(shots * .1875),
+            "sparse marginal lost anticorrelation or the asymmetric Born weights");
+    Types::qubits_vector wide(72, 0);
+    wide[1] = 12;
+    std::vector<bool> low(72, false), high(72, true);
+    low[1] = true;
+    high[1] = false;
+    sim->Configure("counts_policy", "multinomial_v1");
+    sim->SetSeed(413);
+    const auto many = sim->SampleCountsMany(wide, shots);
+    Require(many.size() == 2 && many.at(low) == counts.at(2) && many.at(high) == counts.at(5), "sparse marginal changed the seeded wide outcomes");
+    Require(std::abs(sim->ExpectationValue("XIIIIIIIIIIIX") - std::sqrt(.75)) < 1e-10, "sparse marginal destroyed the coherence");
+    sim->Configure("counts_policy", "legacy");
+    sim->SetSeed(413);
+    const auto legacy = sim->SampleCounts(selected, 256);
+    sim->SetSeed(413);
+    Utils::Sampling::Counts<false> scalar;
+    for (size_t i = 0; i < 256; ++i)
+        ++scalar[sim->SampleCounts(selected, 1).begin()->first];
+    Require(scalar == legacy, "legacy sparse sampling left the native shot stream");
+}
+
 void PathIntegralWideSampling()
 {
     for (const size_t width : {40, 64, 70, 130, 1024})
@@ -240,7 +279,7 @@ void MultinomialBackendCounts(SimulationType method)
         sim->Configure("matrix_product_operator_truncation_threshold", "0");
     sim->ApplyRy(1, 2. * std::asin(.5));
     sim->ApplyCX(1, 2);
-    // Tensor chains split counts for one distinct measured qubit only.
+    // This three-site tensor-chain fixture exercises the single-site count policy.
     const bool mps = method == SimulationType::kMatrixProductState || method == SimulationType::kMatrixProductOperator;
     const Types::qubits_vector qubits = mps ? Types::qubits_vector{1, 1, 1} : Types::qubits_vector{2, 1, 2};
     const auto draw = [&] {
@@ -1586,6 +1625,7 @@ int main(int argc, char **argv)
         for (const auto method : {SimulationType::kMatrixProductState, SimulationType::kMatrixProductOperator})
             run("QCSim tensor-chain batch sampling " + std::to_string(int(method)), [&] { TensorChainBatchSampling(method); });
         run("QCSim MPS subset keeps capped state", MPSSubsetPreservesTruncatedState);
+        run("QCSim wide sparse MPS marginal", MPSSparseMarginalCounts);
         run("QCSim single-site MPS multinomial sampling", SingleSiteMPSMultinomial);
         run("QCSim multinomial statevector span", StatevectorSpanCounts);
         run("QCSim gathered statevector marginal", StatevectorGatheredMarginal);

@@ -5,7 +5,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates ccache cmake curl git ninja-build zstd \
-        libopenblas-dev libopenmpi-dev openmpi-bin \
+        libopenblas-dev liblapacke-dev libopenmpi-dev openmpi-bin \
         python3 python3-dev python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
