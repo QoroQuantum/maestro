@@ -28,6 +28,7 @@ WORKLOADS = {
     "mps-sparse": ("MatrixProductState", 16),
     "mps-sparse-wide": ("MatrixProductState", 96),
     "stabilizer": ("Stabilizer", 2048),
+    "stabilizer-measure": ("Stabilizer", 2048),
     "extended-stabilizer": ("ExtendedStabilizer", 1024),
     "pauli-propagator": ("PauliPropagator", 128),
     "path-integral": ("PathIntegral", 18),
@@ -113,7 +114,8 @@ def tensor(maestro, sim, measure):
     def check(counts):
         if sum(counts.values()) != shots or any(n <= 0 for n in counts.values()):
             raise ValueError("Incorrect shot total or nonpositive count")
-        packed = sorted((int(k, 2) if isinstance(k, str) else k, n) for k, n in counts.items())
+        # Circuit count strings list classical bit zero first and can include unused trailing bits.
+        packed = sorted((int(k[::-1], 2) if isinstance(k, str) else k, n) for k, n in counts.items())
         if any(not 0 <= k < (1 << len(selected)) for k, _ in packed):
             raise ValueError("Outcome exceeds the requested subset width")
         return packed
@@ -123,6 +125,38 @@ def tensor(maestro, sim, measure):
                 before=lambda: sim.set_seed(771), entry="direct-counts", **params)
     time_trials(measure, lambda: maestro.simple_execute(circuit, config=config, shots=shots)["counts"],
                 check, entry="circuit-counts", **params)
+
+
+def stabilizer_measure(sim, measure):
+    # Twelve independent GHZ states interleaved across the register. Measuring
+    # one end of each group leaves all its other qubits in the same basis state.
+    width, groups = measure["qubits"], 12
+    for q in range(groups):
+        sim.ApplyH(q)
+    for q in range(groups, width):
+        sim.ApplyCX(q % groups, q)
+    sim.SaveState()
+
+    ends = list(range(width - groups, width))
+    roots = [q % groups for q in ends]
+    selected = ends + roots
+    # A third site in each group is deliberately absent from the measurement.
+    witnesses = ["I" * (groups + q) + "Z" for q in roots]
+    if sim.expectation_values(witnesses) != [0.] * groups:
+        raise ValueError("Expected equiprobable GHZ outcomes before measurement")
+
+    def restore_and_measure():
+        sim.RestoreState()
+        return sim.MeasureMany(selected)
+
+    def check(bits):
+        if len(bits) != len(selected) or bits[:groups] != bits[groups:]:
+            raise ValueError("Measured GHZ ends disagree")
+        if sim.expectation_values(witnesses) != [(-1. if bit else 1.) for bit in bits[:groups]]:
+            raise ValueError("Measurement did not collapse the unmeasured GHZ sites")
+        return bits
+
+    time_trials(measure, restore_and_measure, check, entry="restore-and-measure", measured=selected)
 
 
 def other(sim, measure):
@@ -207,6 +241,8 @@ def run(name, repeats):
             tensor(maestro, sim, measure)
         elif method in ("Statevector", "DensityMatrix"):
             dense(maestro, sim, measure)
+        elif name == "stabilizer-measure":
+            stabilizer_measure(sim, measure)
         else:
             other(sim, measure)
     finally:
