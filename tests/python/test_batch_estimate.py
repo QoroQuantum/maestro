@@ -1,0 +1,243 @@
+"""Independent circuit batches preserve ordering, backend semantics and accuracy."""
+import math
+
+import maestro
+import pytest
+
+
+def qaoa_ring(n, gamma, beta):
+    lines = [f'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[{n}];\ncreg c[{n}];\n']
+    lines += [f"h q[{i}];\n" for i in range(n)]
+    lines += [f"rzz({gamma}) q[{i}],q[{(i + 1) % n}];\n" for i in range(n)]
+    lines += [f"rx({beta}) q[{i}];\n" for i in range(n)]
+    lines += ["measure q -> c;\n"]
+    return "".join(lines)
+
+
+def zz(n, a, b):
+    pauli = ["I"] * n
+    pauli[a] = pauli[b] = "Z"
+    return "".join(pauli)
+
+
+def statevector():
+    return maestro.SimulatorConfig(simulator_type=maestro.SimulatorType.QCSim, simulation_type=maestro.SimulationType.Statevector)
+
+
+def test_matches_simple_estimate_per_circuit():
+    n = 10
+    circuits = [qaoa_ring(n, 0.7, 0.9), qaoa_ring(n, 0.2, 1.3)]
+    terms = [zz(n, i, (i + 1) % n) for i in range(n)] + ["X" + "I" * (n - 1), "I" * 3 + "Y" + "I" * (n - 4)]
+    result = maestro.batch_estimate(circuits, terms, statevector())
+    for circuit, values in zip(circuits, result["expectation_values"]):
+        assert values == pytest.approx(maestro.simple_estimate(circuit, terms, statevector())["expectation_values"], abs=1e-10)
+    assert result["backend"] == "cpu_batched"
+    assert result["batched_jobs"] == len(circuits) * len(terms)
+    assert result["fallback_circuits"] == 0
+
+
+def test_per_circuit_observables_keep_their_order():
+    n = 6
+    circuits = [qaoa_ring(n, 0.5, 0.4), qaoa_ring(n, 1.1, 0.8)]
+    observables = [[zz(n, 0, 1), "Z" + "I" * (n - 1)], ["I" * (n - 1) + "X"]]
+    result = maestro.batch_estimate(circuits, observables)
+    assert [len(values) for values in result["expectation_values"]] == [2, 1]
+    for circuit, terms, values in zip(circuits, observables, result["expectation_values"]):
+        assert values == pytest.approx(maestro.simple_estimate(circuit, terms)["expectation_values"], abs=1e-10)
+
+
+def test_far_apart_ring_term_reduces_to_four_qubits():
+    n = 100
+    circuit = qaoa_ring(n, 0.7, 0.9)
+    result = maestro.batch_estimate([circuit], [zz(n, 0, n - 1), zz(n, 40, 41)], statevector())
+    assert result["max_cone_qubits"] == 4
+    assert result["expectation_values"][0][0] == pytest.approx(result["expectation_values"][0][1], abs=1e-10)
+
+
+def test_simple_estimate_reduces_a_far_apart_ring_term():
+    n = 100
+    config = maestro.SimulatorConfig(simulation_type=maestro.SimulationType.Statevector, enable_causal_cone_reduction=True)
+    values = maestro.simple_estimate(qaoa_ring(n, 0.7, 0.9), [zz(n, 0, n - 1)], config)["expectation_values"]
+    reference = maestro.simple_estimate(qaoa_ring(n, 0.7, 0.9), [zz(n, 40, 41)], config)["expectation_values"]
+    assert values == pytest.approx(reference, abs=1e-10)
+
+
+def test_clustered_wide_ring_matches_full_statevector():
+    config = maestro.SimulatorConfig(
+        simulation_type=maestro.SimulationType.Statevector,
+        enable_causal_cone_reduction=True,
+        enable_observable_clustering=True,
+        max_cluster_qubits=8,
+    )
+    terms = [zz(100, q, (q + 1) % 100) for q in range(100)]
+    values = maestro.simple_estimate(qaoa_ring(100, 0.7, 0.9), terms, config)[
+        "expectation_values"
+    ]
+    reference_config = maestro.SimulatorConfig(
+        simulation_type=maestro.SimulationType.Statevector,
+        enable_causal_cone_reduction=False,
+    )
+    reference = maestro.simple_estimate(
+        qaoa_ring(8, 0.7, 0.9), [zz(8, 0, 1)], reference_config
+    )["expectation_values"][0]
+    assert values == pytest.approx([reference] * 100, abs=1e-10)
+
+
+def test_empty_and_identity():
+    assert maestro.batch_estimate([], [])["expectation_values"] == []
+    result = maestro.batch_estimate([qaoa_ring(4, 0.3, 0.3)], ["IIII"])
+    assert result["expectation_values"] == [[1.0]]
+    assert result["batched_jobs"] == 0
+
+
+def test_invalid_inputs_are_rejected():
+    circuit = qaoa_ring(3, 0.3, 0.3)
+    with pytest.raises(ValueError, match="Invalid Pauli"):
+        maestro.batch_estimate([circuit], ["ZIA"])
+    with pytest.raises(ValueError, match="one list of Pauli strings per circuit"):
+        maestro.batch_estimate([circuit, circuit], [["ZII"]])
+    with pytest.raises(ValueError, match="Failed to parse"):
+        maestro.batch_estimate(["not qasm"], ["Z"])
+
+
+TEMPLATE = """OPENQASM 3.0;
+input float[64] theta;
+qubit[3] q;
+ry(theta) q[0];
+cx q[0], q[1];
+cx q[1], q[2];
+"""
+
+
+def test_parameter_sweep_and_bound_circuits_agree():
+    rows = [{"theta": value} for value in (0.1, 1.7, -0.4, 0.1)]
+    terms = [["XXX", "YXY", "Z", "III"], [], ["ZZ", "XXX"], ["XXX", "XXX"]]
+    config = statevector()
+    sweep = maestro.batch_estimate(TEMPLATE, terms, config, parameter_sets=rows, execution_mode="whole", max_workers=2)
+    parser = maestro.QasmToCirc()
+    bound = [parser.parse_and_translate(TEMPLATE, params=row) for row in rows]
+    result = maestro.batch_estimate(bound, terms, config, execution_mode="whole", max_workers=2)
+    assert sweep["expectation_values"] == result["expectation_values"]
+    assert sweep["expectation_values"][0] == pytest.approx(
+        [math.sin(0.1), -math.sin(0.1), math.cos(0.1), 1], abs=1e-10
+    )
+    assert sweep["expectation_values"][1] == []
+    assert sweep["batched_jobs"] == 0
+    assert sweep["fallback_workers"] <= 2
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"execution_mode": "invalid"}, {"max_workers": 1025}, {"memory_budget_mb": 0},
+])
+def test_invalid_batch_options(kwargs):
+    with pytest.raises(ValueError):
+        maestro.batch_estimate([], [], **kwargs)
+
+
+def test_invalid_parameter_sweep():
+    with pytest.raises(ValueError, match="template"):
+        maestro.batch_estimate([TEMPLATE], ["ZZZ"], parameter_sets=[{"theta": 0.3}])
+    with pytest.raises(ValueError, match="Failed to parse"):
+        maestro.batch_estimate(TEMPLATE, ["ZZZ"], parameter_sets=[{}])
+    assert maestro.batch_estimate(TEMPLATE, ["ZZZ"], parameter_sets=[])["expectation_values"] == []
+
+
+def test_mixed_circuit_and_qasm_inputs_keep_order_and_error_indices():
+    parser = maestro.QasmToCirc()
+    bound = parser.parse_and_translate(TEMPLATE, params={"theta": 0.3})
+    literal = TEMPLATE.replace("input float[64] theta;", "").replace("theta", "0.8")
+    actual = maestro.batch_estimate([bound, literal, bound], ["XXX"], execution_mode="whole", max_workers=2)
+    assert [row[0] for row in actual["expectation_values"]] == pytest.approx(
+        [math.sin(0.3), math.sin(0.8), math.sin(0.3)], abs=1e-10
+    )
+    with pytest.raises(ValueError, match="batch index 1"):
+        maestro.batch_estimate([bound, "invalid qasm"], ["XXX"])
+
+
+def test_mps_sweep_runs_whole_at_100_qubits():
+    n = 100
+    template = f"OPENQASM 3.0; input float theta; qubit[{n}] q; ry(theta) q[0];\n"
+    template += "\n".join(f"cx q[{q-1}],q[{q}];" for q in range(1, n))
+    rows = [{"theta": value} for value in (0.2, 0.7, 1.1)]
+    config = maestro.SimulatorConfig(
+        simulator_type=maestro.SimulatorType.QCSim,
+        simulation_type=maestro.SimulationType.MatrixProductState,
+        max_bond_dimension=2,
+        auto_reduce=False,
+        enable_causal_cone_reduction=False,
+    )
+    result = maestro.batch_estimate(template, ["X" * n, "Z"], config,
+                                    parameter_sets=rows, execution_mode="whole", max_workers=2)
+    assert result["batched_jobs"] == 0
+    assert result["fallback_circuits"] == len(rows)
+    for row, values in zip(rows, result["expectation_values"]):
+        assert values == pytest.approx([math.sin(row["theta"]), math.cos(row["theta"])], abs=1e-10)
+
+
+def grid_qaoa(side):
+    n = side * side
+    edges = [(r * side + c, r * side + c + 1)
+             for r in range(side) for c in range(side - 1)]
+    edges += [(r * side + c, (r + 1) * side + c)
+              for r in range(side - 1) for c in range(side)]
+    source = f'OPENQASM 2.0; include "qelib1.inc"; qreg q[{n}];\n'
+    source += "\n".join(f"h q[{q}];" for q in range(n))
+    source += "\n" + "\n".join(f"rzz(0.7) q[{a}],q[{b}];" for a, b in edges)
+    source += "\n" + "\n".join(f"rx(0.9) q[{q}];" for q in range(n))
+    return source, [zz(n, a, b) for a, b in edges]
+
+
+def test_automatic_mps_grid_selects_exact_cpu_cones():
+    source, terms = grid_qaoa(6)
+    config = maestro.SimulatorConfig(
+        simulation_type=maestro.SimulationType.MatrixProductState,
+        max_bond_dimension=64,
+    )
+    actual = maestro.batch_estimate([source], terms, config)
+    exact = maestro.batch_estimate([source], terms, statevector(), execution_mode="cones")
+    assert actual["fallback_circuits"] == 0
+    assert actual["batched_jobs"] == len(terms)
+    assert actual["expectation_values"][0] == pytest.approx(
+        exact["expectation_values"][0], abs=1e-10
+    )
+
+
+def test_fixed_mps_keeps_ordinary_estimation_semantics():
+    source, terms = grid_qaoa(3)
+    config = maestro.SimulatorConfig(
+        simulation_type=maestro.SimulationType.MatrixProductState,
+        max_bond_dimension=2, fixed_backend=True, auto_reduce=False,
+    )
+    actual = maestro.batch_estimate([source], terms, config)
+    expected = maestro.simple_estimate(source, terms, config)["expectation_values"]
+    assert actual["batched_jobs"] == 0
+    assert actual["fallback_circuits"] == 1
+    assert actual["expectation_values"][0] == pytest.approx(expected, abs=1e-10)
+
+
+def test_impossible_whole_statevector_is_rejected_before_allocation():
+    with pytest.raises(ValueError, match="exceeds memory_budget_mb"):
+        maestro.batch_estimate(
+            [qaoa_ring(100, 0.2, 0.4)], ["X" * 100], statevector(),
+            execution_mode="whole", memory_budget_mb=64,
+        )
+
+
+@pytest.mark.parametrize("mode", ["auto", "whole", "cones"])
+def test_wide_identity_needs_no_state_allocation(mode):
+    source = 'OPENQASM 2.0; include "qelib1.inc"; qreg q[100]; h q[99];'
+    actual = maestro.batch_estimate(
+        [source], ["I" * 100], statevector(),
+        execution_mode=mode, memory_budget_mb=1,
+    )
+    assert actual["expectation_values"] == [[1.0]]
+    assert actual["fallback_circuits"] == 0
+
+
+def test_resolved_identity_padding_does_not_expand_fallback_state():
+    source = 'OPENQASM 2.0; include "qelib1.inc"; qreg q[2]; ry(0.7) q[0]; h q[1];'
+    actual = maestro.batch_estimate(
+        [source], ["ZI", "I" * 100], statevector(),
+        execution_mode="whole", memory_budget_mb=1,
+    )
+    assert actual["expectation_values"][0] == pytest.approx([math.cos(0.7), 1.0], abs=1e-10)

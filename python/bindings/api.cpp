@@ -2,11 +2,56 @@
 #include "Execution/ReferenceFrameSampler.h"
 #include "core.h"
 #include "module.h"
+#include "qasm/BatchParsing.h"
 #include "qasm/QasmCirc.h"
 #include "samples.h"
 
 namespace maestro_bindings
 {
+namespace
+{
+CircuitPtr ParseQasmCircuit(const std::string &source)
+{
+    nb::gil_scoped_release release;
+    return qasm::ParseCircuit(source);
+}
+
+std::vector<CircuitPtr> ParseBatchCircuits(const nb::object &circuits, const nb::object &parameter_sets, size_t max_workers)
+{
+    if (!parameter_sets.is_none())
+    {
+        if (!nb::isinstance<nb::str>(circuits))
+            throw nb::value_error("parameter_sets requires one QASM template string.");
+        const auto source = nb::cast<std::string>(circuits);
+        const auto rows = nb::cast<std::vector<qasm::ParameterBindings>>(parameter_sets);
+        nb::gil_scoped_release release;
+        return qasm::ParseCircuits(source, rows, max_workers);
+    }
+    if (!nb::isinstance<nb::list>(circuits))
+        throw nb::value_error("circuits must be a list, or a QASM template with parameter_sets.");
+    const auto inputs = nb::borrow<nb::list>(circuits);
+    std::vector<CircuitPtr> parsed(inputs.size());
+    std::vector<std::string> sources;
+    std::vector<size_t> positions;
+    size_t i = 0;
+    for (const auto &item : inputs)
+    {
+        if (nb::isinstance<nb::str>(item))
+        {
+            sources.push_back(nb::cast<std::string>(item));
+            positions.push_back(i);
+        }
+        else
+            parsed[i] = nb::cast<CircuitPtr>(item);
+        ++i;
+    }
+    nb::gil_scoped_release release;
+    auto translated = qasm::ParseCircuits(sources, max_workers, positions);
+    for (size_t row = 0; row < positions.size(); ++row)
+        parsed[positions[row]] = std::move(translated[row]);
+    return parsed;
+}
+} // namespace
 
 void bind_api(nb::module_ &m)
 {
@@ -249,13 +294,7 @@ void bind_api(nb::module_ &m)
     m.def(
         "simple_execute",
         [](const std::string &qasm, const SimulatorConfig &config, int shots, bool return_samples) {
-            qasm::QasmToCirc<> parser;
-            auto circuit = parser.ParseAndTranslate(qasm);
-            if (parser.Failed() || !circuit)
-            {
-                // IMPROVEMENT: Throw error instead of silent failure
-                throw nb::value_error("Failed to parse QASM string.");
-            }
+            auto circuit = ParseQasmCircuit(qasm);
             return execute_core(circuit, config, shots, return_samples);
         },
         "qasm_circuit"_a, "config"_a = SimulatorConfig{}, "shots"_a = 1024, "return_samples"_a = false);
@@ -273,15 +312,64 @@ void bind_api(nb::module_ &m)
     m.def(
         "simple_estimate",
         [](const std::string &qasm, const nb::object &obs, const SimulatorConfig &config) {
-            qasm::QasmToCirc<> parser;
-            auto circuit = parser.ParseAndTranslate(qasm);
-            if (parser.Failed() || !circuit)
-            {
-                throw nb::value_error("Failed to parse QASM string.");
-            }
+            auto circuit = ParseQasmCircuit(qasm);
             return estimate_core(circuit, ParseObservables(obs), config);
         },
         "qasm_circuit"_a, "observables"_a, "config"_a = SimulatorConfig{});
+
+    // 2b. batch_estimate
+    m.def(
+        "batch_estimate",
+        [](const nb::object &circuits, const nb::object &observables, const SimulatorConfig &config, const std::string &execution_mode, size_t max_workers,
+           size_t memory_budget_mb, const nb::object &parameter_sets) {
+            auto parsed = ParseBatchCircuits(circuits, parameter_sets, max_workers);
+            std::vector<std::vector<std::string>> terms;
+            const bool per_circuit =
+                nb::isinstance<nb::list>(observables) && nb::len(observables) > 0 && !nb::isinstance<nb::str>(nb::borrow<nb::list>(observables)[0]);
+            if (per_circuit)
+            {
+                for (const auto &entry : nb::borrow<nb::list>(observables))
+                    terms.push_back(ParseObservables(nb::borrow<nb::object>(entry)));
+                if (terms.size() != parsed.size())
+                    throw nb::value_error("observables needs one list of Pauli strings per circuit.");
+            }
+            else
+                terms.assign(parsed.size(), ParseObservables(observables));
+
+            MaestroExecution::BatchEstimationResult result;
+            {
+                nb::gil_scoped_release release;
+                result = MaestroExecution::EstimateCircuitBatch(parsed, terms, config, {execution_mode, max_workers, memory_budget_mb});
+            }
+            nb::dict out;
+            out["expectation_values"] = nb::cast(result.values);
+            out["time_taken"] = result.time_taken;
+            out["batched_jobs"] = result.batched_jobs;
+            out["fallback_circuits"] = result.fallback_circuits;
+            out["max_cone_qubits"] = result.max_cone_qubits;
+            out["fallback_workers"] = result.fallback_workers;
+            out["backend"] = result.backend;
+            return out;
+        },
+        "circuits"_a, "observables"_a, "config"_a = SimulatorConfig{}, nb::kw_only(), "execution_mode"_a = "auto", "max_workers"_a = 0,
+        "memory_budget_mb"_a = 1024, "parameter_sets"_a = nb::none(),
+        "Expectation values of independent circuits, returned in input order.\n\n"
+        "Eligible QCSim CPU circuits share a pool of exact statevector cone jobs. "
+        "Other work uses the ordinary estimator with bounded concurrency and its configured accuracy. "
+        "Automatic mode preserves a fixed MPS method; cones explicitly permits exact statevector decomposition.\n\n"
+        "Args:\n"
+        "    circuits: List of QASM strings or circuits; or a QASM3 input template with parameter_sets.\n"
+        "    observables: Shared Pauli strings (list or ';'-separated), or one list per circuit.\n"
+        "    config: SimulatorConfig, including causal-cone and method settings.\n"
+        "    execution_mode: auto, whole (disable cones), or cones (permit per-term decomposition).\n"
+        "    max_workers: Worker cap; zero selects CPU concurrency and serial non-CPU fallback.\n"
+        "    memory_budget_mb: Estimated aggregate state/workspace admission budget in MiB. "
+        "One ordinary fallback worker may exceed the estimate; this is not a process memory limit.\n"
+        "    parameter_sets: Dictionaries binding QASM3 input names, in result order.\n\n"
+        "Returns:\n"
+        "    dict with expectation_values (one list per circuit), time_taken (native estimation seconds), "
+        "batched_jobs (cone count), fallback_circuits, fallback_workers, max_cone_qubits, "
+        "and backend ('cpu_batched' or 'per_circuit').");
 
     // 3. incremental_evolve
     // Runs time evolution incrementally: executes init_circuit once, then
@@ -433,10 +521,7 @@ void bind_api(nb::module_ &m)
             if (target_state.empty())
                 throw nb::value_error("target_state must be a non-empty bitstring.");
 
-            qasm::QasmToCirc<> parser;
-            auto circuit = parser.ParseAndTranslate(qasm);
-            if (parser.Failed() || !circuit)
-                throw nb::value_error("Failed to parse QASM string.");
+            auto circuit = ParseQasmCircuit(qasm);
 
             return state_probability_core(circuit, target_state);
         },

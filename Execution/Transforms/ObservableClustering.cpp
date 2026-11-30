@@ -1,4 +1,5 @@
 #include "ObservableClustering.h"
+#include "CausalConeTransform.h"
 #include "ConeAnalysis.h"
 #include "PauliCone.h"
 #include <cctype>
@@ -170,22 +171,29 @@ std::vector<std::vector<size_t>> ClusterObservables(const std::shared_ptr<Circui
     if (!circuit || count <= 1 || !CanTraceCone(circuit, observables, ensemble, marginalize_resets))
         return single;
 
-    const auto &operations = circuit->GetOperations();
-    std::vector<std::vector<size_t>> op_qubits;
-    op_qubits.reserve(operations.size());
-    for (const auto &operation : operations)
-    {
-        const auto affected = operation->AffectedQubits();
-        if (affected.size() > 1)
-            op_qubits.emplace_back(affected.begin(), affected.end());
-    }
-
     size_t width = circuit->GetMaxQubitIndex() + 1;
     for (const auto &pauli : observables)
-    {
-        if (pauli.find_first_not_of("IXYZixyz") != std::string::npos)
-            return single;
         width = std::max(width, pauli.size());
+
+    // Plan with the same diagonal ZZ normalization as cone execution. Tracing
+    // decomposed CX/RZ/CX gates can otherwise inflate every individual cone,
+    // causing bounded packing to merge a wide register into one dense state.
+    ConeSource source;
+    if (tighten_paulis)
+        source = PrepareConeSource(circuit, width);
+    else
+        source.circuit = circuit;
+    const auto &operations = source.circuit->GetOperations();
+    std::vector<std::vector<size_t>> op_qubits;
+    if (!tighten_paulis)
+    {
+        op_qubits.reserve(operations.size());
+        for (const auto &operation : operations)
+        {
+            const auto affected = operation->AffectedQubits();
+            if (affected.size() > 1)
+                op_qubits.emplace_back(affected.begin(), affected.end());
+        }
     }
 
     // Backward lightcone of each observable; identity-only observables have an
@@ -196,7 +204,7 @@ std::vector<std::vector<size_t>> ClusterObservables(const std::shared_ptr<Circui
     // Each bit is an observable, propagated through all multi-qubit gates in
     // one backward pass. A final transpose produces arbitrary-width cone sets.
     std::vector<uint64_t> active(width), x(width), z(width);
-    const auto initial_identities = tighten_paulis ? InitialIdentities(operations, width) : std::vector<bool>{};
+    const auto &initial_identities = source.initial_identities;
     for (size_t base = 0; base < count; base += 64)
     {
         std::fill(active.begin(), active.end(), uint64_t{0});
@@ -222,7 +230,7 @@ std::vector<std::vector<size_t>> ClusterObservables(const std::shared_ptr<Circui
                 if (initial_identities[i])
                     continue;
                 const auto &op = operations[i];
-                const auto qs = op->AffectedQubits();
+                const auto &qs = source.qubits[i];
                 const auto keep = TracePauliOperation(op, x, z, ensemble || marginalize_resets);
                 for (auto q : qs)
                     active[q] |= keep;

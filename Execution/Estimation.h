@@ -85,6 +85,32 @@ MAESTRO_TRANSFORM_API EstimationResult EstimateCircuitTrajectory(const std::shar
                                                                  const std::vector<std::string> &observables, const SimulatorConfig &config,
                                                                  EstimationCache *cache = nullptr);
 
+struct BatchEstimationOptions
+{
+    std::string execution_mode = "auto";
+    size_t max_workers = 0;
+    size_t memory_budget_mb = 1024;
+};
+
+struct BatchEstimationResult
+{
+    std::vector<std::vector<double>> values;
+    size_t batched_jobs = 0;
+    size_t fallback_circuits = 0;
+    size_t max_cone_qubits = 0;
+    size_t fallback_workers = 0;
+    std::string backend;
+    double time_taken = 0;
+};
+
+// Independent circuits and per-circuit observables, in input order. Eligible
+// QCSim requests share CPU cone execution; other work uses EstimateCircuit.
+// In auto mode a fixed MPS method stays MPS. Otherwise MPS is the whole-circuit
+// fallback when exact statevector cones are cheaper; whole disables cones.
+MAESTRO_TRANSFORM_API BatchEstimationResult EstimateCircuitBatch(const std::vector<std::shared_ptr<Circuits::Circuit<double>>> &circuits,
+                                                                 const std::vector<std::vector<std::string>> &observables, const SimulatorConfig &config,
+                                                                 const BatchEstimationOptions &options = {});
+
 using NetworkExpectationEvaluator = std::function<std::vector<double>(const std::shared_ptr<Circuits::Circuit<double>> &, const std::vector<std::string> &)>;
 MAESTRO_TRANSFORM_API SimulatorConfig NetworkEstimateConfig(const Network::INetwork<double> &network);
 MAESTRO_TRANSFORM_API std::optional<std::vector<double>> TryNetworkTerminalExpectation(const std::shared_ptr<Circuits::Circuit<double>> &circuit,
