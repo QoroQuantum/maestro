@@ -175,6 +175,20 @@ if(NOT DEFINED QCSIM_INCLUDE_DIR)
     endif()
 endif()
 
+# Homebrew's keg-only OpenBLAS can serve both QCSim and Qiskit Aer.
+if(APPLE AND NOT OpenBLAS_ROOT AND "$ENV{OpenBLAS_ROOT}" STREQUAL "")
+    find_program(BREW_CMD brew)
+    if(BREW_CMD)
+        execute_process(COMMAND ${BREW_CMD} --prefix openblas
+                        OUTPUT_VARIABLE OPENBLAS_BREW_PREFIX
+                        OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(OPENBLAS_BREW_PREFIX)
+            list(PREPEND CMAKE_PREFIX_PATH "${OPENBLAS_BREW_PREFIX}")
+            set(OpenBLAS_ROOT "${OPENBLAS_BREW_PREFIX}")
+        endif()
+    endif()
+endif()
+
 # --- Optional Qiskit Aer Dependencies ---
 if(QAER)
     if(NOT DEFINED JSON_INCLUDE_DIR)
@@ -222,18 +236,7 @@ if(QAER)
         message(STATUS "Using Qiskit Aer include directory: ${AER_INCLUDE_DIR}")
     endif()
 
-    if(APPLE AND NOT OpenBLAS_ROOT AND "$ENV{OpenBLAS_ROOT}" STREQUAL "")
-        find_program(BREW_CMD brew)
-        if(BREW_CMD)
-            execute_process(COMMAND ${BREW_CMD} --prefix openblas
-                            OUTPUT_VARIABLE OPENBLAS_BREW_PREFIX
-                            OUTPUT_STRIP_TRAILING_WHITESPACE)
-            if(OPENBLAS_BREW_PREFIX)
-                list(PREPEND CMAKE_PREFIX_PATH "${OPENBLAS_BREW_PREFIX}")
-                set(OpenBLAS_ROOT "${OPENBLAS_BREW_PREFIX}")
-            endif()
-        endif()
-    elseif(WIN32)
+    if(WIN32)
         if(DEFINED ENV{VCPKG_ROOT} AND EXISTS "$ENV{VCPKG_ROOT}/installed/x64-windows")
             list(PREPEND CMAKE_PREFIX_PATH "$ENV{VCPKG_ROOT}/installed/x64-windows")
         elseif(EXISTS "C:/vcpkg/installed/x64-windows")
@@ -905,6 +908,9 @@ if(COMPILE_TESTS)
         # compiles its own factory and the realization budget instead.
         add_executable(sampling_order_tests ${MAESTRO_FACTORY_SRC} Utils/Threads/RealizationWorkers.cpp tests/SamplingOrderTests.cpp)
         set_target_properties(sampling_order_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 0)
+        # Aer declares Fortran LAPACK routines differently from lapacke.h.
+        # Keep its headers and QCSim's tensor SVD in separate translation units.
+        set_source_files_properties(Simulators/Core/FactoryQCSimTensorChain.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
         # The budget's entry point is declared for libmaestro's DLL boundary.
         target_compile_definitions(sampling_order_tests PRIVATE MAESTRO_EXPORTS)
         target_link_libraries(sampling_order_tests PRIVATE Boost::serialization ${CMAKE_DL_LIBS}

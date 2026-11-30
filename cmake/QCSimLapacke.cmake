@@ -22,6 +22,11 @@ foreach(library IN LISTS BLAS_LIBRARIES)
     if(IS_ABSOLUTE "${library}")
         get_filename_component(libdir "${library}" DIRECTORY)
         list(APPEND lapacke_roots "${libdir}/..")
+    elseif(TARGET "${library}")
+        get_target_property(includes "${library}" INTERFACE_INCLUDE_DIRECTORIES)
+        if(includes)
+            list(APPEND lapacke_roots ${includes})
+        endif()
     endif()
 endforeach()
 find_path(QCSIM_LAPACKE_INCLUDE_DIR lapacke.h HINTS ${lapacke_roots} ${OpenBLAS_INCLUDE_DIRS}
@@ -36,12 +41,17 @@ set(lapacke_probe [=[
     #ifdef _MSC_VER
     #pragma warning(disable: 4190)
     #endif
+    #ifndef lapack_complex_float
     #define lapack_complex_float std::complex<float>
+    #endif
+    #ifndef lapack_complex_double
     #define lapack_complex_double std::complex<double>
+    #endif
     #include <lapacke.h>
     int main() {
         std::complex<double> matrix{};
-        return LAPACKE_zgesdd(LAPACK_COL_MAJOR, 'N', 0, 0, &matrix, 1, nullptr, nullptr, 1, nullptr, 1);
+        auto data = reinterpret_cast<lapack_complex_double*>(&matrix);
+        return LAPACKE_zgesdd(LAPACK_COL_MAJOR, 'N', 0, 0, data, 1, nullptr, nullptr, 1, nullptr, 1);
     }
 ]=])
 if(QCSIM_LAPACKE_INCLUDE_DIR)
@@ -79,6 +89,11 @@ if(QCSIM_LAPACKE_INCLUDE_DIR)
     endif()
 endif()
 
+if(WIN32 AND lapacke_libraries)
+    include("${CMAKE_CURRENT_LIST_DIR}/QCSimWindowsRuntime.cmake")
+    maestro_qcsim_windows_runtime()
+endif()
+
 if(lapacke_libraries)
     message(STATUS "QCSim tensor SVD: LAPACKE (${lapacke_libraries})")
     if(NOT QCSIM_LAPACKE_INCLUDE_DIR IN_LIST CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES)
@@ -96,41 +111,9 @@ if(lapacke_libraries)
             target_compile_definitions(maestro_qcsim_lapacke INTERFACE QCSIM_LAPACKE_OPENBLAS)
         endif()
     endif()
-    if(WIN32)
-        foreach(library IN LISTS lapacke_libraries)
-            if(NOT EXISTS "${library}")
-                continue()
-            endif()
-            # Some OpenBLAS import libraries name libopenblas.exp.dll even
-            # though the package ships libopenblas.dll.
-            file(STRINGS "${library}" dll_name LIMIT_COUNT 1
-                REGEX "^(lib)?([Oo]pen[Bb][Ll][Aa][Ss]|lapacke)[a-zA-Z0-9_.-]*[.][Dd][Ll][Ll]$")
-            if(dll_name AND NOT TARGET maestro_stage_${dll_name})
-                get_filename_component(libdir "${library}" DIRECTORY)
-                string(REPLACE ".exp.dll" ".dll" package_name "${dll_name}")
-                unset(provider_dll CACHE)
-                find_file(provider_dll NAMES "${dll_name}" "${package_name}" PATHS "${libdir}" "${libdir}/../bin" NO_DEFAULT_PATH)
-                if(provider_dll)
-                    # Standalone benchmarks also load the DLL when built on
-                    # their own. Generate its destination for the active config.
-                    set(stage_script "${CMAKE_CURRENT_BINARY_DIR}/stage-${dll_name}-$<CONFIG>.cmake")
-                    file(GENERATE OUTPUT "${stage_script}" CONTENT
-                        "file(MAKE_DIRECTORY \"$<TARGET_FILE_DIR:maestro>\")\nconfigure_file(\"${provider_dll}\" \"$<TARGET_FILE_DIR:maestro>/${dll_name}\" COPYONLY)\n")
-                    add_custom_target(maestro_stage_${dll_name} COMMAND ${CMAKE_COMMAND} -P "${stage_script}" VERBATIM)
-                    add_dependencies(maestro_qcsim_lapacke maestro_stage_${dll_name})
-                    if(SKBUILD)
-                        set(dll_destination maestro)
-                    else()
-                        set(dll_destination .)
-                    endif()
-                    install(FILES "${provider_dll}" DESTINATION "${dll_destination}" RENAME "${dll_name}")
-                endif()
-            endif()
-        endforeach()
-    endif()
 elseif(lapacke_mode STREQUAL "ON")
-    message(FATAL_ERROR "Cannot compile and link LAPACKE_zgesdd. Set QCSIM_LAPACKE_ROOT or provide QCSIM_LAPACKE_INCLUDE_DIR, QCSIM_LAPACKE_LIBRARY and any required QCSIM_LAPACK_LIBRARIES.")
+    message(FATAL_ERROR "${lapacke_unavailable}A working LAPACKE_zgesdd is required. Set QCSIM_LAPACKE_ROOT or provide QCSIM_LAPACKE_INCLUDE_DIR, QCSIM_LAPACKE_LIBRARY and any required QCSIM_LAPACK_LIBRARIES.")
 else()
-    message(STATUS "QCSim tensor SVD: Eigen (usable LAPACKE not found)")
+    message(STATUS "QCSim tensor SVD: Eigen. ${lapacke_unavailable}Usable LAPACKE not found.")
 endif()
 cmake_pop_check_state()
