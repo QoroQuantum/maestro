@@ -399,7 +399,7 @@ void bind_circuit(nb::module_ &m)
              "Apply a controlled-Rz(theta) rotation (radians).")
         .def("cu", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t, double theta, double phi, double lambda,
                       double gamma) { s.AddOperation(std::make_shared<Circuits::CUGate<>>(c, t, theta, phi, lambda, gamma)); },
-             "Apply a controlled-U gate exp(i*gamma)*U(theta, phi, lambda) to target when control is |1> (radians).")
+             "Apply ``exp(i*gamma)*U(theta, phi, lambda)`` to the target when the control is ``|1>``. Angles are in radians.")
 
         // Three Qubit Gates
         .def("ccx", [](Circuits::Circuit<double> &s, Types::qubit_t c1, Types::qubit_t c2,
