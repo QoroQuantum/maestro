@@ -14,13 +14,13 @@ def backend(request):
 
 
 @contextmanager
-def simulator(method, backend):
+def simulator(method, backend, width=2):
     owner = maestro.Maestro()
     handle = owner.create_simulator(backend[0], method)
     sim = owner.get_simulator(handle)
     sim.Configure("precision", backend[1])
     sim.Configure("gate_fusion", "true")
-    sim.AllocateQubits(2)
+    sim.AllocateQubits(width)
     sim.Initialize()
     try:
         yield sim
@@ -99,6 +99,21 @@ def test_pauli_batch_preserves_scalar_width_and_worker_semantics():
         with pytest.raises(ValueError, match="Invalid Pauli"):
             sim.expectation_values([*paulis, "IIXA"])
         assert sim.expectation_values([]) == []
+
+
+def test_stabilizer_wide_batch_matches_serial_and_reports_first_error():
+    width = 256
+    with simulator(maestro.SimulationType.Stabilizer, (maestro.SimulatorType.QCSim, "double"), width) as sim:
+        sim.ApplyH(0)
+        sim.ApplyCX(0, 1)
+        padding = "I" * (width - 2)
+        words = ["xx" + padding, "YY" + padding, "ZZ" + padding + "z", "II" + padding + "x", ""] * 128
+        for threaded in (False, True):
+            sim.SetMultithreading(threaded)
+            assert sim.expectation_values(words) == [1, -1, 1, 0, 1] * 128
+        words[3], words[-1] = "IIA", "B"
+        with pytest.raises(ValueError, match="'A'"):
+            sim.expectation_values(words)
 
 
 def test_complex_unsupported_backend(backend):

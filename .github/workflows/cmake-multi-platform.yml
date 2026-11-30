@@ -89,10 +89,10 @@ jobs:
     # 4. BUILD WITH CCACHE + NINJA
     - name: Run CMake
       run: |
-        # Older cached CI images predate the LAPACKE development package.
-        if [ ! -f /usr/include/lapacke.h ]; then
-          apt-get update && apt-get install -y --no-install-recommends liblapacke-dev
-        fi
+        # PRs can run on the previous image until the Dockerfile lands on main.
+        # Require the accelerated provider on images that ship its headers.
+        lapacke=AUTO
+        if [ -f /usr/include/lapacke.h ]; then lapacke=ON; fi
         export QCSIM_INCLUDE_DIR=$PWD/QCSim/QCSim/
         export JSON_INCLUDE_DIR=$PWD/json/single_include
         export AER_INCLUDE_DIR=$PWD/qiskit-aer/src/
@@ -100,7 +100,7 @@ jobs:
         cmake . -G Ninja \
           -DPython_EXECUTABLE="$(which python)" \
           -DBUILD_PYTHON_BINDINGS=ON \
-          -DQCSIM_USE_LAPACKE=ON \
+          -DQCSIM_USE_LAPACKE="$lapacke" \
           -DMAESTRO_ENABLE_COMPOSER=OFF \
           -DMAESTRO_BUILD_REQUEST_TESTS=ON \
           -DMAESTRO_BUILD_MPI_WORKER=ON \
