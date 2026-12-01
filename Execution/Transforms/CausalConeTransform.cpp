@@ -156,18 +156,16 @@ bool CausalConeTransform::IsApplicable(const TransformContext &ctx) const
 
 void CausalConeTransform::Apply(TransformContext &ctx)
 {
-    auto &circuit = ctx.circuit;
-    auto &paulis = ctx.observables;
-    if (!CanTraceCone(circuit, paulis, HasEnsembleState(ctx.config), ctx.config.allow_reset_marginalization))
+    if (!CanTraceCone(ctx.circuit, ctx.observables, HasEnsembleState(ctx.config), ctx.config.allow_reset_marginalization))
         return;
+    ApplyPreparedCone(ctx, PrepareConeSource(ctx.circuit, 0, CanNormalizeZZ(ctx.config)));
+}
 
-    size_t width = circuit->GetMaxQubitIndex() + 1;
-    for (const auto &pauli : paulis)
-        width = std::max(width, pauli.size());
-    auto cone = ReduceToCone(PrepareConeSource(circuit, width, CanNormalizeZZ(ctx.config)), paulis,
-                             HasEnsembleState(ctx.config) || ctx.config.allow_reset_marginalization);
-    circuit = std::move(cone.circuit);
-    paulis = std::move(cone.paulis);
+void ApplyPreparedCone(TransformContext &ctx, const ConeSource &source)
+{
+    auto cone = ReduceToCone(source, ctx.observables, HasEnsembleState(ctx.config) || ctx.config.allow_reset_marginalization);
+    ctx.circuit = std::move(cone.circuit);
+    ctx.observables = std::move(cone.paulis);
 }
 
 } // namespace MaestroExecution

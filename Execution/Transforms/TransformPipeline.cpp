@@ -32,23 +32,31 @@ void TransformPipeline::ApplyParity(TransformContext &ctx)
 
 void TransformPipeline::Tighten(TransformContext &ctx, size_t original_width, bool retry_parity)
 {
+    TightenEstimationGroup(ctx, original_width, retry_parity, nullptr);
+}
+
+void TightenEstimationGroup(TransformContext &ctx, size_t original_width, bool retry_parity, const ConeSource *source)
+{
     CausalConeTransform cone;
     const auto previous = ctx.circuit;
-    const auto apply_cone = [&] {
+    const auto apply_cone = [&](const ConeSource *prepared) {
         if (!cone.IsApplicable(ctx))
             return;
         const auto before = ctx.circuit;
         const auto observables = ctx.observables;
-        cone.Apply(ctx);
+        if (prepared)
+            ApplyPreparedCone(ctx, *prepared);
+        else
+            cone.Apply(ctx);
         if (before != ctx.circuit || observables != ctx.observables)
             ctx.applied_transforms.emplace_back(cone.Name());
     };
-    apply_cone();
+    apply_cone(source);
     if (retry_parity && (previous != ctx.circuit || RegisterWidth(ctx) < original_width))
     {
-        ApplyParity(ctx);
+        TransformPipeline::ApplyParity(ctx);
         if (ctx.auto_reduced)
-            apply_cone();
+            apply_cone(nullptr);
     }
     ctx.qubits_after = RegisterWidth(ctx);
 }

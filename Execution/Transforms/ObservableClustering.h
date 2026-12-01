@@ -35,11 +35,11 @@ MAESTRO_TRANSFORM_API std::vector<std::vector<size_t>> ClusterObservables(const 
                                                                           std::optional<size_t> min_cluster_qubits = std::nullopt, bool tighten_paulis = false,
                                                                           bool marginalize_resets = false);
 
-// Ordinary estimation can retain the original gate decomposition for a
-// truncating or gate-restricted backend while keeping Pauli-axis tightening.
+struct ConeSource;
+// Ordinary estimation reuses the prepared source for tracing each group.
 std::vector<std::vector<size_t>> ClusterObservables(const std::shared_ptr<Circuits::Circuit<double>> &circuit, const std::vector<std::string> &observables,
                                                     std::optional<size_t> max_cluster_qubits, bool ensemble, std::optional<size_t> min_cluster_qubits,
-                                                    bool tighten_paulis, bool marginalize_resets, bool normalize_zz);
+                                                    bool tighten_paulis, bool marginalize_resets, bool normalize_zz, ConeSource &source);
 
 // GPU Pauli propagation pays about a second of setup per simulator run and saves
 // only a few milliseconds per group, so it keeps every observable in one run.

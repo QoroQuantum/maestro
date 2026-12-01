@@ -162,12 +162,13 @@ std::vector<std::vector<size_t>> ClusterObservables(const std::shared_ptr<Circui
                                                     std::optional<size_t> max_cluster_qubits, bool ensemble, std::optional<size_t> min_cluster_qubits,
                                                     bool tighten_paulis, bool marginalize_resets)
 {
-    return ClusterObservables(circuit, observables, max_cluster_qubits, ensemble, min_cluster_qubits, tighten_paulis, marginalize_resets, true);
+    ConeSource source;
+    return ClusterObservables(circuit, observables, max_cluster_qubits, ensemble, min_cluster_qubits, tighten_paulis, marginalize_resets, true, source);
 }
 
 std::vector<std::vector<size_t>> ClusterObservables(const std::shared_ptr<Circuits::Circuit<double>> &circuit, const std::vector<std::string> &observables,
                                                     std::optional<size_t> max_cluster_qubits, bool ensemble, std::optional<size_t> min_cluster_qubits,
-                                                    bool tighten_paulis, bool marginalize_resets, bool normalize_zz)
+                                                    bool tighten_paulis, bool marginalize_resets, bool normalize_zz, ConeSource &source)
 {
     const size_t count = observables.size();
     if (!count)
@@ -185,7 +186,6 @@ std::vector<std::vector<size_t>> ClusterObservables(const std::shared_ptr<Circui
     // Plan with the same diagonal ZZ normalization as cone execution. Tracing
     // decomposed CX/RZ/CX gates can otherwise inflate every individual cone,
     // causing bounded packing to merge a wide register into one dense state.
-    ConeSource source;
     if (tighten_paulis)
         source = PrepareConeSource(circuit, width, normalize_zz);
     else

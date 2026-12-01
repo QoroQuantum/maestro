@@ -245,10 +245,11 @@ EstimationPlan PrepareEstimation(const std::shared_ptr<Circuits::Circuit<double>
     global.expectation_factors.assign(paulis.size(), 1.0);
     TransformPipeline::ApplyParity(global);
     std::vector<std::vector<size_t>> groups;
+    ConeSource cluster_source;
     if (config.enable_causal_cone_reduction && config.enable_observable_clustering && paulis.size() > 1 &&
         !Simulators::IsDistributedGpuSimulator(config.simulator_type) && BenefitsFromObservableClustering(config.simulator_type, config.simulation_type))
         groups = ClusterObservables(prepared, paulis, ClusterBudget(config), HasEnsembleState(config), config.min_cluster_qubits, true,
-                                    config.allow_reset_marginalization, CanNormalizeZZ(config));
+                                    config.allow_reset_marginalization, CanNormalizeZZ(config), cluster_source);
     else
     {
         groups.emplace_back(paulis.size());
@@ -260,6 +261,7 @@ EstimationPlan PrepareEstimation(const std::shared_ptr<Circuits::Circuit<double>
                                                   [](const auto &candidate) { return candidate.second == Simulators::SimulationType::kStabilizer; })
                                     : config.simulation_type == Simulators::SimulationType::kStabilizer;
     std::vector<size_t> sourceRetry;
+    const auto source_width = cluster_source.circuit ? cluster_source.width : Width(prepared, paulis);
     for (auto &indices : groups)
     {
         EstimationGroup group;
@@ -272,7 +274,7 @@ EstimationPlan PrepareEstimation(const std::shared_ptr<Circuits::Circuit<double>
         }
         TransformContext local{group.circuit, group.observables, config.simulator_type, config};
         local.expectation_factors.assign(group.indices.size(), 1.0);
-        TransformPipeline::Tighten(local, Width(prepared, paulis), !global.auto_reduced);
+        TightenEstimationGroup(local, source_width, !global.auto_reduced, cluster_source.circuit ? &cluster_source : nullptr);
         for (size_t i = 0; i < group.factors.size(); ++i)
             group.factors[i] *= local.expectation_factors[i];
         const bool reduced = global.auto_reduced || local.auto_reduced;

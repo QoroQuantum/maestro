@@ -39,6 +39,9 @@ MAESTRO_TRANSFORM_API ConeSource PrepareConeSource(const std::shared_ptr<Circuit
 // nothing is dropped or renumbered; a reduced copy otherwise.
 MAESTRO_TRANSFORM_API PauliCone ReduceToCone(const ConeSource &source, const std::vector<std::string> &paulis, bool trace_resets);
 
+// The source has already passed CanTraceCone for these observables or a superset.
+void ApplyPreparedCone(TransformContext &ctx, const ConeSource &source);
+
 // One shared cone preserves batching and backend selection for all observables.
 // Unsupported operations leave the circuit and observables unchanged.
 class MAESTRO_TRANSFORM_API CausalConeTransform : public ITransform
