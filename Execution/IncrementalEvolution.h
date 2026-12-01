@@ -6,6 +6,7 @@
 #pragma once
 
 #include "../Circuit/Circuit.h"
+#include "../Simulators/Fusion/CompletedPairs.h"
 
 namespace MaestroExecution
 {
@@ -26,12 +27,20 @@ class IncrementalEvolution
     using State = Circuits::OperationState;
     using Simulator = std::shared_ptr<Simulators::ISimulator>;
 
-    static void Apply(const CircuitPtr &circuit, const Simulator &sim, State &state, size_t &maxBond)
+    using PairReleases = std::vector<std::pair<size_t, Types::qubit_t>>;
+
+    static void Apply(const CircuitPtr &circuit, const Simulator &sim, State &state, size_t &maxBond, const PairReleases *completedPairs = nullptr)
     {
         if (circuit->GetOperations().empty())
             return;
         if (sim->IsRoutingLookaheadEnabled())
             sim->SetUpcomingGates(circuit->GetOperations());
+        else if (completedPairs && !completedPairs->empty() && sim->GetType() == Simulators::SimulatorType::kQCSim &&
+                 sim->GetSimulationType() == Simulators::SimulationType::kMatrixProductState && sim->IsGateFusionEnabled())
+        {
+            circuit->ExecuteWithFusionReleases(sim, state, &maxBond, *completedPairs);
+            return;
+        }
         circuit->ExecutePhysicalOperations(sim, state, &maxBond);
     }
 
@@ -50,6 +59,7 @@ class IncrementalEvolution
         CircuitPtr body;
         std::vector<Event> events;
         CircuitPtr tail;
+        PairReleases completedPairs;
 
         Fragment() = default;
 
@@ -132,6 +142,16 @@ class IncrementalEvolution
 
     void Start(const Simulator &sim, State &state, size_t &maxBond)
     {
+        // The local router needs only the last uses in each fixed fragment.
+        // Prepare these once so repeated layers with no releases take the ordinary path.
+        if (sim->GetType() == Simulators::SimulatorType::kQCSim && sim->GetSimulationType() == Simulators::SimulationType::kMatrixProductState &&
+            sim->IsGateFusionEnabled() && !sim->IsRoutingLookaheadEnabled())
+        {
+            if (initial_.events.empty())
+                initial_.completedPairs = Simulators::CompletedPairReleases(initial_.body->GetOperations(), sim->SwapGatesRelabelQubits());
+            if (repetitions_ && step_.events.empty())
+                step_.completedPairs = Simulators::CompletedPairReleases(step_.body->GetOperations(), sim->SwapGatesRelabelQubits());
+        }
         Prepare(initial_, sim, state, maxBond);
     }
 
@@ -203,7 +223,7 @@ class IncrementalEvolution
     {
         if (fragment.events.empty())
         {
-            Apply(fragment.body, sim, state, maxBond);
+            Apply(fragment.body, sim, state, maxBond, &fragment.completedPairs);
             return;
         }
         boundary_ = state;

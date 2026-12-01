@@ -1,5 +1,6 @@
 #pragma once
 #include "BackendOperationBatch.h"
+#include "CompletedPairs.h"
 #include "FusionGate.h"
 #include <limits>
 #include <map>
@@ -147,6 +148,11 @@ class FusionState : public ISimulator
         }
         // Whatever follows may read the state.
         SettleNorm();
+    }
+
+    void FlushCompletedFusionPair(Types::qubit_t qubit) override
+    {
+        cache_.EmitPairContaining(qubit, [this](const auto &block) { Emit(block); });
     }
 
     // A mixed-state backend that applies a local map in one pass fuses a
@@ -414,6 +420,8 @@ class FusionState : public ISimulator
             for (const auto q : qs)
                 if (q >= GetNumberOfQubits())
                     throw std::invalid_argument("Quantum-channel qubit is out of range");
+            if (pairReleases_)
+                InvalidatePlan(); // The supplied gate-only window did not contain this channel.
             if (immediate_->SupportsSuperoperators())
                 SubmitSuperoperator(qs, channel.Superoperator());
             else
@@ -1005,6 +1013,7 @@ class FusionState : public ISimulator
             GetType() == SimulatorType::kQCSim && (method == SimulationType::kMatrixProductState || method == SimulationType::kMatrixProductOperator);
         if (cpuChain && (!IsGateFusionEnabled() || (planValid_ && routingPlan_)))
         {
+            copy.pairReleases_ = pairReleases_;
             copy.routingPlan_ = routingPlan_;
             copy.planIndex_ = planIndex_;
             copy.planValid_ = planValid_;
@@ -1091,6 +1100,16 @@ class FusionState : public ISimulator
             if (!original || !FusionGate::FromCircuit(*original).Matches(gate))
                 InvalidatePlan();
         }
+        else if (pairReleases_)
+        {
+            // Local routing has no fusion plan to validate. Only the gate kind and
+            // operands matter for last use; avoid constructing its matrix or parameters.
+            const auto index = static_cast<size_t>(sourceIndex_);
+            const auto *expected = index < sources_.size() ? static_cast<const Circuits::IQuantumGate<> *>(sources_[index].get()) : nullptr;
+            if (!expected || expected->GetGateType() != gate.kind || expected->GetNumQubits() != gate.qubits.size() ||
+                expected->GetQubit(0) != gate.qubits[0] || (gate.qubits.size() == 2 && expected->GetQubit(1) != gate.qubits[1]))
+                pairReleases_.reset();
+        }
         if ((!channelBlocks_.empty() && FuseGateWithChannelBlocks(gate)) || (!trajectoryBlocks_.empty() && FuseGateWithTrajectoryBlocks(gate)))
         {
             ++sourceIndex_;
@@ -1141,8 +1160,10 @@ class FusionState : public ISimulator
 
     template <class EmitBlock> void SubmitToCache(Cache &cache, const FusionGate &gate, uint64_t source, EmitBlock &&emit)
     {
-        cache.Submit(gate, source, std::forward<EmitBlock>(emit), PreserveStructuredGates() && gate.IsStructured(),
+        cache.Submit(gate, source, emit, PreserveStructuredGates() && gate.IsStructured(),
                      SwapGatesRelabelQubits() && gate.kind == FusionGate::Kind::kSwapGateType);
+        if (pairReleases_ && (*pairReleases_)[source >> 4])
+            cache.EmitPairContaining(gate.qubits[0], emit);
     }
 
     // Operations fused into one local map of a mixed state: a superoperator
@@ -1799,6 +1820,7 @@ class FusionState : public ISimulator
         trajectoryBlocks_.clear();
         stateNormSq_ = 1.; // the state is replaced
         normKnown_ = true;
+        pairReleases_.reset();
         routingPlan_.reset();
         planValid_ = false;
     }
@@ -1806,6 +1828,7 @@ class FusionState : public ISimulator
     void InvalidatePlan()
     {
         planValid_ = false;
+        pairReleases_.reset();
         routingPlan_.reset();
         if (IsGateFusionEnabled() && backendRoutingInstalled_)
         {
@@ -1817,6 +1840,7 @@ class FusionState : public ISimulator
     void RebuildPlan()
     {
         routingPlan_.reset();
+        pairReleases_ = PreparePairReleases();
         planIndex_ = 0;
         planValid_ = false;
         if (!IsGateFusionEnabled())
@@ -1834,6 +1858,21 @@ class FusionState : public ISimulator
             immediate_->SetUpcomingGates({});
             backendRoutingInstalled_ = false;
         }
+    }
+
+    std::shared_ptr<const std::vector<bool>> PreparePairReleases() const
+    {
+        if (sources_.empty() || !IsGateFusionEnabled() || GetType() != SimulatorType::kQCSim || GetSimulationType() != SimulationType::kMatrixProductState ||
+            GetGateFusionMaxQubits() != 2)
+            return {};
+
+        const auto releases = CompletedPairReleases(sources_, SwapGatesRelabelQubits());
+        if (releases.empty())
+            return {};
+        auto positions = std::make_shared<std::vector<bool>>(sources_.size());
+        for (const auto &release : releases)
+            (*positions)[release.first] = true;
+        return positions;
     }
 
     void PreparePlan()
@@ -1964,6 +2003,7 @@ class FusionState : public ISimulator
     bool readBlocksFirst_ = false;
     long long sourceIndex_ = 0;
     std::vector<Operation> sources_;
+    std::shared_ptr<const std::vector<bool>> pairReleases_;
     // Gate/index metadata is immutable after preparation and can be shared by
     // compatible clones. Execution cursors and the pending fusion cache stay local.
     std::shared_ptr<const RoutingPlan> routingPlan_;

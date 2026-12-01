@@ -513,6 +513,12 @@ class ISimulator : public IState, std::enable_shared_from_this<ISimulator>
         }
     }
 
+    // Emit only the pending two-site fusion block containing this qubit.
+    // A prepared circuit calls this after the last use of both operands.
+    virtual void FlushCompletedFusionPair(Types::qubit_t)
+    {
+    }
+
     /**
      * @brief Get a shared pointer to this object.
      *

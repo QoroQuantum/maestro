@@ -180,11 +180,26 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
     // Readouts insensitive to the phase, or applying it separately, use this path.
     void ExecutePhysicalOperations(const std::shared_ptr<Simulators::ISimulator> &sim, OperationState &state, size_t *curMaxBondDim = nullptr) const
     {
+        ExecuteWithFusionReleases(sim, state, curMaxBondDim, {});
+    }
+
+    // Release positions are sorted by source index. Between them the ordinary
+    // execution loop runs without consulting a schedule on each gate.
+    void ExecuteWithFusionReleases(const std::shared_ptr<Simulators::ISimulator> &sim, OperationState &state, size_t *curMaxBondDim,
+                                   const std::vector<std::pair<size_t, Types::qubit_t>> &completedPairs) const
+    {
         if (!sim)
             return;
 
-        for (const auto &op : operations)
-            ExecuteOperation(op, sim, state, curMaxBondDim);
+        auto op = operations.begin();
+        for (const auto &[lastUse, qubit] : completedPairs)
+        {
+            for (; op != operations.end() && static_cast<size_t>(op - operations.begin()) <= lastUse; ++op)
+                ExecuteOperation(*op, sim, state, curMaxBondDim);
+            sim->FlushCompletedFusionPair(qubit);
+        }
+        for (; op != operations.end(); ++op)
+            ExecuteOperation(*op, sim, state, curMaxBondDim);
         if (sim->IsGateFusionEnabled())
             sim->FlushPendingGates();
         if (curMaxBondDim)

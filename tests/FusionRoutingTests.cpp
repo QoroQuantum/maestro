@@ -1,5 +1,6 @@
 #include "Simulators/Core/Factory.h"
 #define INCLUDED_BY_FACTORY
+#include "Execution/IncrementalEvolution.h"
 #include "Network/SimpleDisconnectedNetwork.h"
 #include "Simulators/Fusion/FusionSimulator.h"
 #include "Simulators/Gpu/GpuMPOSimulator.h"
@@ -223,6 +224,74 @@ static void BoundaryPlanning()
                 if (std::string(method) == "statevector" && fusion)
                     Check(Stats(raw).installs == 0, "statevector unnecessarily prepared routing");
             }
+}
+
+static void CompletedPairRouting()
+{
+    const auto left = CF::CreateGate(Kind::kCXGateType, 0, 1), right = CF::CreateGate(Kind::kCXGateType, 2, 3);
+    Check(CompletedPairReleases({left, right, left, right}, true).empty(), "disjoint fixed partners acquired a release schedule");
+
+    struct PairObserver : ISimulatorObserver
+    {
+        std::vector<Types::qubits_vector> pairs;
+
+        void Update(const Types::qubits_vector &targets) override
+        {
+            pairs.push_back(targets);
+            std::sort(pairs.back().begin(), pairs.back().end());
+        }
+    };
+
+    using Circuit = Circuits::Circuit<>;
+    const auto step = std::make_shared<Circuit>(
+        std::vector<Op>{CF::CreateGate(Kind::kHadamardGateType, 3), CF::CreateGate(Kind::kHadamardGateType, 0), CF::CreateGate(Kind::kCXGateType, 0, 1),
+                        CF::CreateGate(Kind::kCXGateType, 3, 5), CF::CreateGate(Kind::kRyGateType, 0, 0, 0, .3), CF::CreateGate(Kind::kCXGateType, 0, 1),
+                        CF::CreateGate(Kind::kSGateType, 1), CF::CreateGate(Kind::kCXGateType, 3, 4), CF::CreateGate(Kind::kCXGateType, 4, 5)});
+    const std::vector<Types::qubits_vector> pairs{{0, 1}, {3, 5}, {3, 4}, {4, 5}};
+    for (int depth : {0, 2})
+    {
+        auto raw = MakeRecording("matrix_product_state");
+        auto sim = std::make_shared<RecordingSimulator>(raw);
+        auto reference = MakeRecording("statevector");
+        sim->Configure("mps_routing_strategy", "legacy");
+        for (const auto &s : std::vector<std::shared_ptr<ISimulator>>{sim, reference})
+        {
+            s->AllocateQubits(6);
+            s->Initialize();
+        }
+        sim->SetLookaheadDepth(depth);
+        auto observer = std::make_shared<PairObserver>();
+        raw->RegisterObserver(observer);
+        Stats(raw).SetNotificationsForTest(true);
+        MaestroExecution::IncrementalEvolution evolution(std::make_shared<Circuit>(), step, 2);
+        Circuits::OperationState state(6);
+        size_t peak = 0;
+        evolution.Start(sim, state, peak);
+        for (size_t layer = 0; layer < 2; ++layer)
+        {
+            observer->pairs.clear();
+            evolution.Step(layer, sim, state, peak);
+            Check(observer->pairs == pairs, "a disjoint interaction split or overtook a completed pair");
+            if (depth)
+            {
+                std::vector<Types::qubits_vector> planned;
+                for (const auto &op : Stats(raw).installed)
+                    planned.push_back(op->AffectedQubits());
+                Check(planned == pairs, "lookahead lost the executed fusion order");
+            }
+            step->ExecutePhysicalOperations(reference, state);
+            for (size_t i = 0; i < 64; ++i)
+                Check(std::abs(sim->Amplitude(i) - reference->Amplitude(i)) < 1e-10, "completed-pair routing changed a state amplitude");
+        }
+        // A caller can supply a window and then take a different path. Its
+        // release positions must not split a repeatedly revisited pair.
+        sim->SetUpcomingGates(step->GetOperations());
+        observer->pairs.clear();
+        for (size_t i = 0; i <= step->GetOperations().size(); ++i)
+            sim->ApplyCX(0, 1);
+        sim->Flush();
+        Check(observer->pairs == std::vector<Types::qubits_vector>{{0, 1}}, "stale release positions split a pair after a window mismatch");
+    }
 }
 
 // The shared prefix follows wire and classical dependencies at every chain
@@ -2383,6 +2452,7 @@ int main(int argc, char **argv)
 #endif
         RetryChannelFlush();
         BoundaryPlanning();
+        CompletedPairRouting();
         LazyBoundedRoutingAndSharing<Private::QCSimMPSSimulator>(12);
         LazyBoundedRoutingAndSharing<Private::QCSimMPOSimulator>(6);
         InactiveRoutingViewLifetime<Private::QCSimMPSSimulator>(12);
