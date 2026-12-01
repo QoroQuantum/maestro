@@ -385,28 +385,49 @@ EstimationResult EstimateCircuitTrajectory(const std::shared_ptr<Circuits::Circu
     result.plan = PrepareEstimation(circuit, observables, config, cache);
     result.values = result.plan.resolved_values;
     result.time_taken = result.plan.reduction_time;
+    if (result.plan.groups.empty())
+        return result;
+
+    struct GroupNetwork
+    {
+        unsigned long handle = 0;
+        std::shared_ptr<Network::INetwork<double>> network;
+
+        GroupNetwork() = default;
+        GroupNetwork(const GroupNetwork &) = delete;
+        GroupNetwork &operator=(const GroupNetwork &) = delete;
+
+        ~GroupNetwork()
+        {
+            network.reset();
+            if (handle)
+                DestroySimpleSimulator(handle);
+        }
+    };
+
+    // Fixed statevector jobs reset and size their register on each execution.
+    // Share only the configured network. Trajectories keep independent RNGs.
+    const bool reuse = result.plan.groups.size() > 1 && !execution_circuit && config.fixed_backend &&
+                       config.simulator_type == Simulators::SimulatorType::kQCSim && config.simulation_type == Simulators::SimulationType::kStatevector &&
+                       !HasStochasticEvolution(circuit, false);
+    GroupNetwork shared;
+    GetMaestroObjectWithMute();
     for (const auto &group : result.plan.groups)
     {
-        GetMaestroObjectWithMute();
-        const auto handle = CreateSimpleSimulator(static_cast<int>(group.qubits));
-        if (!handle)
-            throw std::runtime_error("Failed to create simulator handle");
-
-        struct Cleanup
-        {
-            unsigned long handle;
-
-            ~Cleanup()
-            {
-                DestroySimpleSimulator(handle);
-            }
-        } cleanup{handle};
-
-        auto network = ConfigureNetwork(handle, config);
+        GroupNetwork local;
+        auto &owner = reuse ? shared : local;
+        auto &network = owner.network;
         if (!network)
-            throw std::runtime_error("Failed to configure network");
-        // The caller has already chosen the terminal plan or requested this raw trajectory.
-        network->Configure("terminal_channel_policy", "trajectories");
+        {
+            owner.handle = CreateSimpleSimulator(static_cast<int>(reuse ? result.plan.qubits_after : group.qubits));
+            if (!owner.handle)
+                throw std::runtime_error("Failed to create simulator handle");
+            network = ConfigureNetwork(owner.handle, config);
+            if (!network)
+                throw std::runtime_error("Failed to configure network");
+            // The caller has already chosen the terminal plan or requested this raw trajectory.
+            network->Configure("terminal_channel_policy", "trajectories");
+        }
         if (config.fixed_backend &&
             (network->GetSimulator()->GetType() != config.simulator_type || network->GetSimulator()->GetSimulationType() != config.simulation_type))
             throw Error("backend_unavailable", "Requested fixed backend/method is unavailable");

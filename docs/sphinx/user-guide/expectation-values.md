@@ -79,8 +79,21 @@ print(maestro.batch_estimate(template, ["Z"], parameter_sets=rows)["expectation_
 On eligible CPU circuits, automatic mode can simulate exact statevector
 cones and reuse a cone for several terms. A fixed MPS configuration keeps
 its ordinary estimator in automatic mode. Set `execution_mode="cones"`
-to permit exact cone execution for that configuration, or `"whole"` to
-disable causal-cone reduction. Use `max_workers` to cap batch concurrency.
+to enable exact cones for eligible circuits, even when
+`config.enable_causal_cone_reduction` is false. Use `"whole"` to disable
+causal-cone reduction for the call.
+
+`memory_budget_mb` defaults to 1024 MiB. Each planned dense register must fit
+after reductions. For example, a 27-qubit statevector is estimated at 2048 MiB.
+Increase the budget to run that register. An explicit `trajectory_max_memory_mb`
+also limits the effective budget. Workspace, parsing and other allocations can
+bring actual process memory above it.
+
+`max_workers` caps concurrency. MPS and MPO fallback use the register width
+and any configured bond cap to estimate memory per worker. Wide uncapped
+registers can therefore run one at a time. If any possible fallback method
+has no memory estimate, such as path integral, the fallback runs serially.
+The result reports the admitted count in `fallback_workers`.
 
 (py_circuit_estimate)=
 ## On a different simulation method

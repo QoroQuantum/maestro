@@ -24,20 +24,18 @@ template <typename Parse> std::vector<CircuitPtr> ParseRows(size_t count, size_t
     if (!input_indices.empty() && input_indices.size() != count)
         throw std::invalid_argument("input_indices must have one entry per QASM source.");
     std::vector<CircuitPtr> circuits(count);
-    Utils::RunRealizations(
-        count, max_workers, [](size_t i) { return i; },
-        [&](size_t, size_t row, size_t) {
-            QasmToCirc<> parser;
-            try
-            {
-                circuits[row] = CheckedCircuit(parser, parse(parser, row));
-            }
-            catch (const std::invalid_argument &error)
-            {
-                throw std::invalid_argument("Failed to parse QASM at batch index " + std::to_string(input_indices.empty() ? row : input_indices[row]) + ": " +
-                                            error.what());
-            }
-        });
+    Utils::ParseBatchRows(count, max_workers, [&](size_t row) {
+        QasmToCirc<> parser;
+        try
+        {
+            circuits[row] = CheckedCircuit(parser, parse(parser, row));
+        }
+        catch (const std::invalid_argument &error)
+        {
+            throw std::invalid_argument("Failed to parse QASM at batch index " + std::to_string(input_indices.empty() ? row : input_indices[row]) + ": " +
+                                        error.what());
+        }
+    });
     return circuits;
 }
 } // namespace

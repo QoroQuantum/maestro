@@ -283,9 +283,18 @@ circuit list or an empty parameter sweep returns an empty result matrix.
 This returns `expectation_values` approximately `[[1], [-1]]`. Eligible QCSim
 CPU rows reuse exact statevector cones. Other rows or terms use the configured
 estimator. The default `execution_mode` is `auto`, which preserves fixed MPS
-selection. `cones` permits exact cones for MPS and `whole` disables cone
-reduction. The worker cap defaults to 0 (automatic). The default 1024 MiB
-budget governs estimated simulator state and workspace across workers.
+selection and respects `enable_causal_cone_reduction`. Explicit `cones`
+enables exact cones for eligible circuits even when that setting is false.
+`whole` disables cone reduction. The worker cap defaults to 0 (automatic).
+
+The default `memory_budget_mb` is 1024 MiB. Each planned dense statevector
+or density matrix must fit this budget, including at one worker. An explicit
+`trajectory_max_memory_mb` can lower the effective budget. Memory estimates
+for simulator copies and workspace limit the number of workers. A single
+non-dense worker can exceed its estimate. MPS and MPO estimates use the
+physical register width and any configured bond cap. If any fallback candidate
+has no usable estimate, all fallback rows run one at a time.
+
 `batched_jobs` counts distinct cone simulations and `batched_terms` counts the
 observable positions they serve. `max_cone_qubits`, `fallback_circuits` and
 `fallback_workers` describe the remaining execution choices.

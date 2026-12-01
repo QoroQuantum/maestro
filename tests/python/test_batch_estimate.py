@@ -160,6 +160,16 @@ def test_mixed_circuit_and_qasm_inputs_keep_order_and_error_indices():
         maestro.batch_estimate([bound, "invalid qasm"], ["XXX"])
 
 
+@pytest.mark.parametrize("workers", [1, 4])
+def test_parallel_parsing_reports_first_invalid_qasm_row(workers):
+    valid = maestro.circuits.QuantumCircuit()
+    header = "OPENQASM 2.0; qreg q[1];"
+    slow = header + "h q[0];" * 1000 + "bad_first q[0];"
+    fast = header + "bad_second q[0];"
+    with pytest.raises(ValueError, match="batch index 1:.*bad_first"):
+        maestro.batch_estimate([valid, slow, fast], ["Z"], max_workers=workers)
+
+
 def test_mps_sweep_runs_whole_at_100_qubits():
     n = 100
     template = f"OPENQASM 3.0; input float theta; qubit[{n}] q; ry(theta) q[0];\n"
@@ -247,3 +257,51 @@ def test_resolved_identity_padding_does_not_expand_fallback_state():
         execution_mode="whole", memory_budget_mb=1,
     )
     assert actual["expectation_values"][0] == pytest.approx([math.cos(0.7), 1.0], abs=1e-10)
+
+
+def test_dense_budget_boundary_for_one_planned_register():
+    # A 17-qubit statevector needs 2 MiB at 16 bytes per amplitude.
+    source = 'OPENQASM 2.0; include "qelib1.inc"; qreg q[17]; x q[16];'
+    config = maestro.SimulatorConfig(simulation_type=maestro.SimulationType.Statevector,
+                                    fixed_backend=True, auto_reduce=False)
+    terms = ["I" * 16 + "Z"]
+    with pytest.raises(ValueError, match=r"17-qubit statevector exceeds memory_budget_mb .*1 MiB"):
+        maestro.batch_estimate([source], terms, config, execution_mode="whole", memory_budget_mb=1)
+    result = maestro.batch_estimate([source], terms, config, execution_mode="whole", memory_budget_mb=2)
+    assert result["expectation_values"] == [[-1.0]]
+
+
+@pytest.mark.parametrize("method", [
+    maestro.SimulationType.MatrixProductState, maestro.SimulationType.MatrixProductOperator,
+])
+@pytest.mark.parametrize("candidate_list", [False, True])
+def test_small_uncapped_tensor_registers_share_the_batch_worker_pool(method, candidate_list):
+    rows = [qaoa_ring(4, 0.3, 0.5)] * 8
+    terms = ["ZIZI"]
+
+    def run(config):
+        return maestro.batch_estimate(rows, terms, config, execution_mode="whole", max_workers=8)
+
+    dense = run(statevector())
+    if candidate_list:
+        backend = maestro.SimulatorType.QCSim
+        config = maestro.SimulatorConfig(optimization_candidates=[
+            (backend, method), (backend, maestro.SimulationType.Statevector),
+        ])
+    else:
+        config = maestro.SimulatorConfig(simulation_type=method, fixed_backend=True)
+    tensor = run(config)
+    assert tensor["fallback_workers"] == dense["fallback_workers"]
+    for row, expected in zip(tensor["expectation_values"], dense["expectation_values"]):
+        assert row == pytest.approx(expected, abs=1e-10)
+
+
+def test_explicit_cones_overrides_scalar_reduction_setting():
+    source = qaoa_ring(6, 0.3, 0.5)
+    config = maestro.SimulatorConfig(simulation_type=maestro.SimulationType.Statevector,
+                                    fixed_backend=True, enable_causal_cone_reduction=False)
+    ordinary = maestro.batch_estimate([source], ["ZZ"], config)
+    cones = maestro.batch_estimate([source], ["ZZ"], config, execution_mode="cones")
+    assert ordinary["fallback_circuits"] == 1
+    assert cones["batched_jobs"] == 1 and cones["fallback_circuits"] == 0
+    assert cones["expectation_values"][0] == pytest.approx(ordinary["expectation_values"][0])

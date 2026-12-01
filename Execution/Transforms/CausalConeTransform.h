@@ -40,6 +40,11 @@ MAESTRO_TRANSFORM_API ConeSource PrepareConeSource(const std::shared_ptr<Circuit
 // nothing is dropped or renumbered; a reduced copy otherwise.
 MAESTRO_TRANSFORM_API PauliCone ReduceToCone(const ConeSource &source, const std::vector<std::string> &paulis, bool trace_resets);
 
+// Trace the operation indices, mapping and compact Pauli words. The circuit
+// stays empty until the batch planner needs an executable copy of this cone.
+PauliCone TraceCone(const ConeSource &source, const std::vector<std::string> &paulis, bool trace_resets);
+std::shared_ptr<Circuits::Circuit<double>> MaterializeCone(const ConeSource &source, const PauliCone &cone);
+
 // The source has already passed CanTraceCone for these observables or a superset.
 void ApplyPreparedCone(TransformContext &ctx, const ConeSource &source);
 bool ApplyCausalCone(TransformContext &ctx, bool normalize_zz);

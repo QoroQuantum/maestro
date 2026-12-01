@@ -70,7 +70,11 @@ size_t FallbackWidth(const CircuitPtr &circuit, const std::vector<std::string> &
     else
         width = PrepareEstimation(circuit, terms, config).qubits_after;
     if (Utils::RealizationStateBytes(dense, width) > static_cast<long double>(budget_bytes))
-        throw std::invalid_argument("Dense estimation register exceeds memory_budget_mb; use a tensor-network fallback or a larger budget");
+    {
+        const char *method = dense == Utils::RealizationState::kDensityMatrix ? "density matrix" : "statevector";
+        throw std::invalid_argument(std::to_string(width) + "-qubit " + method + " exceeds memory_budget_mb (effective budget " +
+                                    std::to_string(budget_bytes >> 20) + " MiB); increase the budget or choose a tensor-network method");
+    }
     return width;
 }
 
@@ -137,15 +141,15 @@ std::optional<double> FullRunCost(const ConeSource &source, size_t n_terms, cons
 }
 
 // Equal signatures are the same gate sequence on the same register, so their observables share one run.
-std::string ConeSignature(const Circuit &circuit, size_t qubits)
+std::string ConeSignature(const ConeSource &source, const PauliCone &cone)
 {
     std::string signature;
     const auto append = [&](const auto &value) { signature.append(reinterpret_cast<const char *>(&value), sizeof(value)); };
-    append(qubits);
-    append(circuit.GetOperations().size());
-    for (const auto &op : circuit.GetOperations())
+    append(cone.mapping.size());
+    append(cone.operations.size());
+    for (const auto i : cone.operations)
     {
-        const auto gate = std::dynamic_pointer_cast<Circuits::IQuantumGate<double>>(op);
+        const auto gate = std::dynamic_pointer_cast<Circuits::IQuantumGate<double>>(source.circuit->GetOperations()[i]);
         if (!gate)
             continue;
         append(gate->GetGateType());
@@ -153,7 +157,7 @@ std::string ConeSignature(const Circuit &circuit, size_t qubits)
         const auto params = gate->GetParams();
         append(params.size());
         for (unsigned int q = 0; q < gate->GetNumQubits(); ++q)
-            append(gate->GetQubit(q));
+            append(cone.mapping.at(gate->GetQubit(q)));
         for (const double p : params)
             append(p);
         if (gate->GetGateType() == Circuits::QuantumGateType::kNone)
@@ -246,7 +250,7 @@ void PlanCircuitJobs(CircuitJobs &plan, const CircuitPtr &circuit, const std::ve
     std::unordered_map<std::string, size_t> signatures;
     for (const auto t : unresolved)
     {
-        auto cone = ReduceToCone(source, {terms[t]}, false);
+        auto cone = TraceCone(source, {terms[t]}, false);
         if (cone.mapping.size() > cone_limit)
         {
             plan.fallback_terms.push_back(t);
@@ -255,9 +259,9 @@ void PlanCircuitJobs(CircuitJobs &plan, const CircuitPtr &circuit, const std::ve
         auto pauli = std::move(cone.paulis.front());
         std::transform(pauli.begin(), pauli.end(), pauli.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
         const size_t qubits = cone.mapping.size();
-        const auto [slot, first] = signatures.try_emplace(ConeSignature(*cone.circuit, qubits), plan.jobs.size());
+        const auto [slot, first] = signatures.try_emplace(ConeSignature(source, cone), plan.jobs.size());
         if (first)
-            plan.jobs.push_back({std::move(cone.circuit), qubits, {}, {}});
+            plan.jobs.push_back({MaterializeCone(source, cone), qubits, {}, {}});
         auto &job = plan.jobs[slot->second];
         job.paulis.push_back(std::move(pauli));
         job.terms.push_back(t);
@@ -312,8 +316,9 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
         config.simulator_type == Simulators::SimulatorType::kQCSim &&
         (config.simulation_type == Simulators::SimulationType::kStatevector || config.simulation_type == Simulators::SimulationType::kMatrixProductState) &&
         !config.observable_error_tolerance && !HasCandidateList(config) && !config.native_options.count("gpu_device");
-    const bool cones = cpu && config.enable_causal_cone_reduction && options.execution_mode != "whole" &&
-                       (!config.fixed_backend || config.simulation_type == Simulators::SimulationType::kStatevector || options.execution_mode == "cones");
+    const bool cones =
+        cpu && (options.execution_mode == "cones" || (options.execution_mode == "auto" && config.enable_causal_cone_reduction &&
+                                                      (!config.fixed_backend || config.simulation_type == Simulators::SimulationType::kStatevector)));
     const auto configured_workers = EffectiveMaxSimulators(config);
     const size_t max_workers =
         configured_workers && options.max_workers ? std::min(*configured_workers, options.max_workers) : configured_workers.value_or(options.max_workers);
@@ -357,7 +362,7 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
     for (const auto c : whole)
     {
         const auto width = FallbackWidth(circuits[c], fallback_terms[c], fallback_config, budget_mb << 20);
-        const auto bytes = MaxRealizationBytes(config, width);
+        const auto bytes = MaxRealizationBytes(config, width, /*use_register_bond_bound=*/true);
         if (!(bytes > 0))
         {
             workers = 1;

@@ -1168,24 +1168,22 @@ json::object RunBatchEstimate(const json::object &request, bool validate)
     std::vector<CircuitPtr> circuits(inputs.size());
     std::vector<std::vector<std::string>> terms(inputs.size());
     const NoiseConfig noNoise;
-    Utils::RunRealizations(
-        inputs.size(), options.max_workers, [](size_t row) { return row; },
-        [&](size_t, size_t row, size_t) {
-            try
-            {
-                const auto &item = Object(inputs[row]);
-                auto input = sweep ? ParseCircuit(Object(Field(request, "circuit")), &item) : ParseCircuit(item);
-                CheckDistributionWidth(simulator, config, input.qubits);
-                Supported(!HasMeasurementReadout(input.circuit), "Measurement readout_error applies to measurement counts only");
-                CheckChannels(input.circuit, config, noNoise, true);
-                terms[row] = Observables(perRow ? Array(observables[row]) : observables, input.qubits);
-                circuits[row] = std::move(input.circuit);
-            }
-            catch (const Error &error)
-            {
-                throw Error(error.code, "At batch index " + std::to_string(row) + ": " + error.what());
-            }
-        });
+    Utils::ParseBatchRows(inputs.size(), options.max_workers, [&](size_t row) {
+        try
+        {
+            const auto &item = Object(inputs[row]);
+            auto input = sweep ? ParseCircuit(Object(Field(request, "circuit")), &item) : ParseCircuit(item);
+            CheckDistributionWidth(simulator, config, input.qubits);
+            Supported(!HasMeasurementReadout(input.circuit), "Measurement readout_error applies to measurement counts only");
+            CheckChannels(input.circuit, config, noNoise, true);
+            terms[row] = Observables(perRow ? Array(observables[row]) : observables, input.qubits);
+            circuits[row] = std::move(input.circuit);
+        }
+        catch (const Error &error)
+        {
+            throw Error(error.code, "At batch index " + std::to_string(row) + ": " + error.what());
+        }
+    });
 
     json::object result{{"schema_version", SchemaVersion}, {"operation", "batch_estimate"}};
     if (validate)

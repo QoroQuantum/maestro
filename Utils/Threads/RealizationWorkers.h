@@ -350,4 +350,34 @@ template <typename Prepare, typename Execute> void RunRealizations(size_t total,
         std::rethrow_exception(error);
 }
 
+// On a row error the FIFO queue stops. All earlier rows have already started,
+// so after the join we can report the same error a serial parse would return.
+template <typename Parse> void ParseBatchRows(size_t count, size_t workers, Parse &&parse)
+{
+    std::vector<std::exception_ptr> errors(count);
+    try
+    {
+        RunRealizations(
+            count, workers, [](size_t row) { return row; },
+            [&](size_t, size_t row, size_t) {
+                try
+                {
+                    parse(row);
+                }
+                catch (...)
+                {
+                    errors[row] = std::current_exception();
+                    throw;
+                }
+            });
+    }
+    catch (...)
+    {
+        for (const auto &error : errors)
+            if (error)
+                std::rethrow_exception(error);
+        throw;
+    }
+}
+
 } // namespace Utils

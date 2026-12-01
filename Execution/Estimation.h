@@ -87,8 +87,10 @@ MAESTRO_TRANSFORM_API EstimationResult EstimateCircuitTrajectory(const std::shar
 
 struct BatchEstimationOptions
 {
+    // Explicit cones enables eligible batch cones even when scalar cone reduction is disabled.
     std::string execution_mode = "auto";
     size_t max_workers = 0;
+    // Each planned dense register must fit. Other estimates limit fallback concurrency.
     size_t memory_budget_mb = 1024;
     MAESTRO_TRANSFORM_API void Validate() const;
 };

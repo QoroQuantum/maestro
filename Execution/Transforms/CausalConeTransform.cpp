@@ -84,7 +84,7 @@ ConeSource PrepareConeSource(const std::shared_ptr<Circuits::Circuit<double>> &c
     return source;
 }
 
-PauliCone ReduceToCone(const ConeSource &source, const std::vector<std::string> &paulis, bool trace_resets)
+PauliCone TraceCone(const ConeSource &source, const std::vector<std::string> &paulis, bool trace_resets)
 {
     const auto &operations = source.circuit->GetOperations();
     size_t width = source.width;
@@ -122,16 +122,6 @@ PauliCone ReduceToCone(const ConeSource &source, const std::vector<std::string> 
         if (active[q])
             cone.mapping.emplace(q, cone.mapping.size());
 
-    const bool remapped = std::any_of(cone.mapping.begin(), cone.mapping.end(), [](const auto &entry) { return entry.first != entry.second; });
-    if (cone.operations.size() != operations.size() || remapped)
-    {
-        cone.circuit = std::make_shared<Circuits::Circuit<double>>();
-        for (const auto i : cone.operations)
-            cone.circuit->AddOperation(operations[i]->Remap(cone.mapping, {}));
-    }
-    else
-        cone.circuit = source.circuit;
-
     for (const auto &pauli : paulis)
     {
         // Backends require at least one qubit, even for identity-only requests.
@@ -141,6 +131,25 @@ PauliCone ReduceToCone(const ConeSource &source, const std::vector<std::string> 
                 compact[mapped] = pauli[original];
         cone.paulis.push_back(std::move(compact));
     }
+    return cone;
+}
+
+std::shared_ptr<Circuits::Circuit<double>> MaterializeCone(const ConeSource &source, const PauliCone &cone)
+{
+    const auto &operations = source.circuit->GetOperations();
+    const bool remapped = std::any_of(cone.mapping.begin(), cone.mapping.end(), [](const auto &entry) { return entry.first != entry.second; });
+    if (cone.operations.size() == operations.size() && !remapped)
+        return source.circuit;
+    auto circuit = std::make_shared<Circuits::Circuit<double>>();
+    for (const auto i : cone.operations)
+        circuit->AddOperation(operations[i]->Remap(cone.mapping, {}));
+    return circuit;
+}
+
+PauliCone ReduceToCone(const ConeSource &source, const std::vector<std::string> &paulis, bool trace_resets)
+{
+    auto cone = TraceCone(source, paulis, trace_resets);
+    cone.circuit = MaterializeCone(source, cone);
     return cone;
 }
 

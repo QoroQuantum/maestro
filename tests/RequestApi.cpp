@@ -395,6 +395,7 @@ void TestBatchEstimateRequests(const j::object &capabilities)
                     {"observables", j::array{j::array{"Z", "Z", "I"}, j::array{"IX", "IZ"}}},
                     {"execution", j::object{{"execution_mode", "cones"}, {"max_workers", 2}, {"memory_budget_mb", 16}, {"seed", 3}}}};
     Check(Call(batch, true, true).at("valid").as_bool(), "Could not validate a batch estimate");
+    batch["simulator"] = j::object{{"options", j::object{{"enable_causal_cone_reduction", false}}}};
     const auto result = Call(batch);
     const auto &rows = result.at("expectation_values").as_array();
     Check(rows.size() == 2 && rows[0].as_array().size() == 3 && rows[1].as_array().size() == 2, "Wrong per-circuit observable shape");
@@ -449,6 +450,17 @@ void TestBatchEstimateRequests(const j::object &capabilities)
     {
         const auto error = Call(sweep, false, validate).at("error").as_object();
         Check(error.at("code") == "invalid_input" && error.at("message").as_string().find("batch index 1") != j::string::npos, "Missing failing sweep index");
+    }
+
+    std::string body;
+    for (size_t i = 0; i < 1000; ++i)
+        body += "h q[0];";
+    batch["circuits"] = j::array{flip, Request("estimate", 1, body + "bad_first q[0];").at("circuit"), j::object{}};
+    batch["observables"] = j::array{"Z"};
+    for (const bool validate : {true, false})
+    {
+        const auto error = Call(batch, false, validate).at("error").as_object();
+        Check(error.at("message").as_string().find("batch index 1:") != j::string::npos, "Parallel parsing must report the first invalid row");
     }
 }
 

@@ -451,13 +451,24 @@ inline std::optional<size_t> EffectiveMaxSimulators(const SimulatorConfig &confi
 }
 
 // Bytes of one realization on `qubits` qubits, or 0 when unbounded or unknown.
-inline long double RealizationBytes(const SimulatorConfig &config, size_t qubits)
+inline long double RealizationBytes(const SimulatorConfig &config, size_t qubits, bool use_register_bond_bound = false)
 {
     const auto state = RealizationStateOf(config.simulation_type);
     if (!state)
         return 0;
     const bool tensor = *state == Utils::RealizationState::kMatrixProductState || *state == Utils::RealizationState::kMatrixProductOperator;
-    const size_t bond = tensor ? ConfiguredBondCap(config) : 0;
+    size_t bond = tensor ? ConfiguredBondCap(config) : 0;
+    if (tensor && use_register_bond_bound)
+    {
+        // The largest Schmidt rank is at the central cut. Each site has
+        // dimension two for a state and four for a vectorized operator.
+        const size_t exponent = (qubits / 2) * (*state == Utils::RealizationState::kMatrixProductOperator ? 2 : 1);
+        if (exponent < std::numeric_limits<size_t>::digits)
+        {
+            const size_t physical = size_t{1} << exponent;
+            bond = bond ? std::min(bond, physical) : physical;
+        }
+    }
     if (tensor && !bond)
         return 0;
     const long double bytes = Utils::RealizationStateBytes(*state, qubits, bond);
@@ -471,12 +482,11 @@ inline bool HasCandidateList(const SimulatorConfig &config)
 
 // The register bytes of the most demanding backend a request may run: a
 // candidate list replaces the requested pair, and selection may run any of
-// its entries. 0 when one of them has no known bound (an MPS without a bond
-// cap), so that callers keep a single worker.
-inline long double MaxRealizationBytes(const SimulatorConfig &config, size_t qubits)
+// its entries. 0 when one of them has no known, representable bound.
+inline long double MaxRealizationBytes(const SimulatorConfig &config, size_t qubits, bool use_register_bond_bound = false)
 {
     if (!HasCandidateList(config))
-        return RealizationBytes(config, qubits);
+        return RealizationBytes(config, qubits, use_register_bond_bound);
     long double largest = 0;
     for (const auto &[type, method] : config.optimization_candidates)
     {
@@ -485,7 +495,7 @@ inline long double MaxRealizationBytes(const SimulatorConfig &config, size_t qub
         candidate.simulation_type = method;
         candidate.fixed_backend = true;
         candidate.optimization_candidates.clear();
-        const long double bytes = RealizationBytes(candidate, qubits);
+        const long double bytes = RealizationBytes(candidate, qubits, use_register_bond_bound);
         if (!(bytes > 0))
             return 0;
         largest = std::max(largest, bytes);
