@@ -55,6 +55,55 @@ print(values)
 
 ⟨ZZZ⟩ is 0 here: |000⟩ and |111⟩ have opposite parity under Z⊗Z⊗Z.
 
+## Estimating a batch
+
+Use `maestro.batch_estimate` for a list of independent circuits. Each item
+can be a circuit object, OpenQASM 2, or OpenQASM 3. Supply one list of
+observables to share across the batch, or one list per circuit.
+The result preserves both circuit order and observable order.
+After checking batch options, input shapes and shared observables, Maestro
+reports the first invalid row by its zero-based index. It checks each row's
+circuit or parameter bindings before its observables.
+
+```{code-cell} python
+values = maestro.batch_estimate([ghz, ghz_qasm], [["XXX", "ZZI"], ["IZI"]])
+print(values["expectation_values"])
+```
+
+For a parameter sweep, pass a single OpenQASM 3 template and one dictionary
+per row. This example estimates Z after a Y rotation for each angle.
+
+```{code-cell} python
+template = "OPENQASM 3.0; input float theta; qubit q; ry(theta) q;"
+rows = [{"theta": 0.0}, {"theta": 1.0}]
+print(maestro.batch_estimate(template, ["Z"], parameter_sets=rows)["expectation_values"])
+```
+
+On eligible CPU circuits, automatic mode can simulate exact statevector
+cones and reuse a cone for several terms. A fixed MPS configuration keeps
+its ordinary estimator in automatic mode. Set `execution_mode="cones"`
+to enable exact cones for eligible circuits, even when
+`config.enable_causal_cone_reduction` is false. Use `"whole"` to disable
+causal-cone reduction for the call.
+
+`memory_budget_mb` defaults to 1024 MiB. Each planned dense register must fit
+after reductions. For example, a 27-qubit statevector is estimated at 2048 MiB.
+Increase the budget to run that register. An explicit `trajectory_max_memory_mb`
+also limits the effective budget. Workspace, parsing and other allocations can
+bring actual process memory above it.
+
+`max_workers` caps concurrency. For QCSim MPS and MPO, the batch estimates
+each site's storage from the maximum bond dimensions on its two sides,
+applies any configured bond cap, and reserves memory for register copies
+and gate workspace. With a fixed backend and the default 1024 MiB budget,
+an uncapped 20-qubit MPS uses an estimated 450 MiB per worker, allowing two
+workers. An uncapped 8-qubit MPO uses about 100 MiB per worker, allowing
+eight when `max_workers=8` and eight CPU workers are available. Automatic
+backend selection reserves additional checkpoint copies. Wider uncapped
+registers or a candidate method with unknown memory use, such as path
+integral, can reduce concurrency to one. The result reports the admitted
+count in `fallback_workers`.
+
 (py_circuit_estimate)=
 ## On a different simulation method
 

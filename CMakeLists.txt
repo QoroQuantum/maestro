@@ -412,6 +412,8 @@ endif()
 # ==============================================================================
 
 set(MAESTROSRC maestrolib/Interface.cpp Execution/Request.cpp Execution/Estimation.h Execution/Estimation.cpp
+    Execution/BatchEstimation.cpp
+    qasm/BatchParsing.cpp
     Execution/Sampling.h
     Execution/Sampling.cpp
     Execution/ReferenceFrameSampler.cpp
@@ -710,6 +712,12 @@ if(COMPILE_TESTS)
     target_include_directories(causal_cone_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(causal_cone_tests PRIVATE BOOST_ALL_NO_LIB NOMINMAX)
     add_test(NAME causal_cone COMMAND causal_cone_tests)
+
+    add_executable(batch_estimation_tests tests/BatchEstimationTests.cpp)
+    target_link_libraries(batch_estimation_tests PRIVATE maestro)
+    target_include_directories(batch_estimation_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(batch_estimation_tests PRIVATE BOOST_ALL_NO_LIB NOMINMAX)
+    add_test(NAME batch_estimation COMMAND batch_estimation_tests)
 
     add_executable(lightcone_update_tests tests/LightconeUpdateTests.cpp)
     target_link_libraries(lightcone_update_tests PRIVATE maestro)

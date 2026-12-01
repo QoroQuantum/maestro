@@ -4,6 +4,7 @@
 #include "SimulatorConfig.h"
 #include "TerminalExpectation.h"
 #include "Transforms/BoundedPauli.h"
+#include "Transforms/CausalConeTransform.h"
 #include "Transforms/ConeAnalysis.h"
 #include "Transforms/ObservableClustering.h"
 #include "Transforms/TransformPipeline.h"
@@ -244,10 +245,11 @@ EstimationPlan PrepareEstimation(const std::shared_ptr<Circuits::Circuit<double>
     global.expectation_factors.assign(paulis.size(), 1.0);
     TransformPipeline::ApplyParity(global);
     std::vector<std::vector<size_t>> groups;
+    ConeSource cluster_source;
     if (config.enable_causal_cone_reduction && config.enable_observable_clustering && paulis.size() > 1 &&
         !Simulators::IsDistributedGpuSimulator(config.simulator_type) && BenefitsFromObservableClustering(config.simulator_type, config.simulation_type))
         groups = ClusterObservables(prepared, paulis, ClusterBudget(config), HasEnsembleState(config), config.min_cluster_qubits, true,
-                                    config.allow_reset_marginalization);
+                                    config.allow_reset_marginalization, CanNormalizeZZ(config), cluster_source);
     else
     {
         groups.emplace_back(paulis.size());
@@ -259,6 +261,7 @@ EstimationPlan PrepareEstimation(const std::shared_ptr<Circuits::Circuit<double>
                                                   [](const auto &candidate) { return candidate.second == Simulators::SimulationType::kStabilizer; })
                                     : config.simulation_type == Simulators::SimulationType::kStabilizer;
     std::vector<size_t> sourceRetry;
+    const auto source_width = cluster_source.circuit ? cluster_source.width : Width(prepared, paulis);
     for (auto &indices : groups)
     {
         EstimationGroup group;
@@ -271,7 +274,7 @@ EstimationPlan PrepareEstimation(const std::shared_ptr<Circuits::Circuit<double>
         }
         TransformContext local{group.circuit, group.observables, config.simulator_type, config};
         local.expectation_factors.assign(group.indices.size(), 1.0);
-        TransformPipeline::Tighten(local, Width(prepared, paulis), !global.auto_reduced);
+        TightenEstimationGroup(local, source_width, !global.auto_reduced, cluster_source.circuit ? &cluster_source : nullptr);
         for (size_t i = 0; i < group.factors.size(); ++i)
             group.factors[i] *= local.expectation_factors[i];
         const bool reduced = global.auto_reduced || local.auto_reduced;
@@ -382,28 +385,49 @@ EstimationResult EstimateCircuitTrajectory(const std::shared_ptr<Circuits::Circu
     result.plan = PrepareEstimation(circuit, observables, config, cache);
     result.values = result.plan.resolved_values;
     result.time_taken = result.plan.reduction_time;
+    if (result.plan.groups.empty())
+        return result;
+
+    struct GroupNetwork
+    {
+        unsigned long handle = 0;
+        std::shared_ptr<Network::INetwork<double>> network;
+
+        GroupNetwork() = default;
+        GroupNetwork(const GroupNetwork &) = delete;
+        GroupNetwork &operator=(const GroupNetwork &) = delete;
+
+        ~GroupNetwork()
+        {
+            network.reset();
+            if (handle)
+                DestroySimpleSimulator(handle);
+        }
+    };
+
+    // Fixed statevector jobs reset and size their register on each execution.
+    // Share only the configured network. Trajectories keep independent RNGs.
+    const bool reuse = result.plan.groups.size() > 1 && !execution_circuit && config.fixed_backend &&
+                       config.simulator_type == Simulators::SimulatorType::kQCSim && config.simulation_type == Simulators::SimulationType::kStatevector &&
+                       !HasStochasticEvolution(circuit, false);
+    GroupNetwork shared;
+    GetMaestroObjectWithMute();
     for (const auto &group : result.plan.groups)
     {
-        GetMaestroObjectWithMute();
-        const auto handle = CreateSimpleSimulator(static_cast<int>(group.qubits));
-        if (!handle)
-            throw std::runtime_error("Failed to create simulator handle");
-
-        struct Cleanup
-        {
-            unsigned long handle;
-
-            ~Cleanup()
-            {
-                DestroySimpleSimulator(handle);
-            }
-        } cleanup{handle};
-
-        auto network = ConfigureNetwork(handle, config);
+        GroupNetwork local;
+        auto &owner = reuse ? shared : local;
+        auto &network = owner.network;
         if (!network)
-            throw std::runtime_error("Failed to configure network");
-        // The caller has already chosen the terminal plan or requested this raw trajectory.
-        network->Configure("terminal_channel_policy", "trajectories");
+        {
+            owner.handle = CreateSimpleSimulator(static_cast<int>(reuse ? result.plan.qubits_after : group.qubits));
+            if (!owner.handle)
+                throw std::runtime_error("Failed to create simulator handle");
+            network = ConfigureNetwork(owner.handle, config);
+            if (!network)
+                throw std::runtime_error("Failed to configure network");
+            // The caller has already chosen the terminal plan or requested this raw trajectory.
+            network->Configure("terminal_channel_policy", "trajectories");
+        }
         if (config.fixed_backend &&
             (network->GetSimulator()->GetType() != config.simulator_type || network->GetSimulator()->GetSimulationType() != config.simulation_type))
             throw Error("backend_unavailable", "Requested fixed backend/method is unavailable");

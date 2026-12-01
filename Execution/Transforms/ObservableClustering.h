@@ -35,6 +35,16 @@ MAESTRO_TRANSFORM_API std::vector<std::vector<size_t>> ClusterObservables(const 
                                                                           std::optional<size_t> min_cluster_qubits = std::nullopt, bool tighten_paulis = false,
                                                                           bool marginalize_resets = false);
 
+struct ConeSource;
+// Pack already-traced qubit supports with the same bounded policy as the
+// ordinary estimator. Returned indices refer to positions in supports.
+std::vector<std::vector<size_t>> PackObservableSupports(const std::vector<std::vector<size_t>> &supports, size_t budget, size_t floor);
+
+// Ordinary estimation reuses the prepared source for tracing each group.
+std::vector<std::vector<size_t>> ClusterObservables(const std::shared_ptr<Circuits::Circuit<double>> &circuit, const std::vector<std::string> &observables,
+                                                    std::optional<size_t> max_cluster_qubits, bool ensemble, std::optional<size_t> min_cluster_qubits,
+                                                    bool tighten_paulis, bool marginalize_resets, bool normalize_zz, ConeSource &source);
+
 // GPU Pauli propagation pays about a second of setup per simulator run and saves
 // only a few milliseconds per group, so it keeps every observable in one run.
 MAESTRO_TRANSFORM_API bool BenefitsFromObservableClustering(Simulators::SimulatorType simulator_type, Simulators::SimulationType simulation_type);

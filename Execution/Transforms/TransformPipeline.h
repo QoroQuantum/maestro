@@ -5,6 +5,9 @@
 
 namespace MaestroExecution
 {
+struct ConeSource;
+void TightenEstimationGroup(TransformContext &ctx, size_t original_width, bool retry_parity, const ConeSource *source);
+
 // Single-group parity/cone composition, before simulator allocation. Batched
 // execution uses PrepareEstimation for global parity followed by local groups.
 class MAESTRO_TRANSFORM_API TransformPipeline

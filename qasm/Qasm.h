@@ -29,7 +29,7 @@ struct error_handler_
 
     template <typename Iterator> void operator()(qi::info const &what, Iterator err_pos, Iterator last) const
     {
-        std::cout << "Error! Expecting " << what << " here: \"" << std::string(err_pos, last) << "\"\n";
+        std::cerr << "Error! Expecting " << what << " here: \"" << std::string(err_pos, last) << "\"\n";
     }
 };
 

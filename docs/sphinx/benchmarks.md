@@ -466,6 +466,124 @@ threshold, limited its accuracy there. Its best error was 0.043.
   where truncation is the point), and sampled results within statistical error.
   No Maestro result failed.
 
+## CPU batch estimation in Maestro
+
+This comparison measures 32 parameterized QAOA circuits supplied as bound
+QASM2 strings to Maestro's Python API. The generator uses seed 71 and requests
+one ZZ expectation per graph edge. The exact baseline calls `simple_estimate`
+from a persistent thread pool with an eight-qubit clustering budget.
+That budget limits how much a cluster can grow by combining observables. A
+single observable can still require a wider register on the ordinary path.
+`batch_estimate` uses its default automatic cone planner. The MPS baseline
+runs each full circuit with a maximum bond dimension of 64.
+
+The host was an Intel Core i9-13900KS with 32 logical processors, running
+Windows x64, Python 3.11.4 and a Release build of Maestro `3ba523e5`
+with QCSim `396e1118` and OpenBLAS 0.3.34.
+All methods use double precision, gate fusion, `auto_reduce=False`
+and up to 32 outer workers. The thread pool uses one OpenMP thread per call.
+Native batching uses its 32-thread OpenMP budget to schedule workers.
+OpenBLAS uses one thread. Wall times include QASM parsing.
+
+| 100-qubit workload | ZZ terms per circuit | Whole MPS | Concurrent exact | Batch | Previous batch (`1df9f3f8`) |
+|---|---:|---:|---:|---:|---:|
+| 10 × 10 grid, p = 1 | 180 | 6,708.15 ms | 18.81 ms | 18.65 ms | 20.56 ms |
+| 10 × 10 grid, p = 2 | 180 | 24,580.65 ms | 306.67 ms | 289.20 ms | 288.37 ms |
+| Ring, p = 1 | 100 | 21.82 ms | 9.28 ms | 9.58 ms | 12.66 ms |
+
+The batch and concurrent exact columns are medians of three interleaved rounds
+comparing the previous batch build with the current one. Each round had a
+warmup and three measured trials per method. The MPS column is the median
+of a separate three-trial run on the current revision. The batch ran 18, 50 and
+4 distinct cones per circuit, respectively. The ordinary estimator packed
+the same observables into 14, 34 and 3 clusters per circuit. The current batch
+and concurrent exact estimator were within 1% on the depth-one grid. On the
+depth-two grid the batch took 6% less time than concurrent exact, and its
+time differed by less than 1% from the previous batch build. Concurrent exact
+was fastest on the ring. All 14,720 batched expectation
+values agreed with it within `7.3e-15`. Whole MPS
+truncation gave maximum absolute differences of 0.505 and 0.529 on the two
+grids. On the ring, the MPS difference was below `1e-14`.
+
+We also timed the ordinary estimator from Maestro `main` at commit
+`10abec42` with the same QCSim revision and 32 parameter rows. The
+comparison uses 16 qubits because the older cone planner can retain a full
+register for the QASM decomposition of RZZ. The current and previous batch
+builds ran three interleaved rounds with five trials per method. The main
+column is a separate five-trial median.
+
+| 16-qubit workload | Concurrent exact on `10abec42` | Current concurrent exact | Current batch | Previous batch (`1df9f3f8`) |
+|---|---:|---:|---:|---:|
+| 4 × 4 grid, p = 1 | 17.95 ms | 6.32 ms | 7.28 ms | 9.88 ms |
+| 4 × 4 grid, p = 2 | 27.19 ms | 13.15 ms | 15.46 ms | 25.54 ms |
+| Ring, p = 1 | 14.36 ms | 4.96 ms | 3.59 ms | 6.44 ms |
+
+On the depth-two grid, all 24 terms produced distinct native cones per row
+in the previous batch build. The current planner can combine observables
+that share qubits and reduce those 24 evolutions to four per row. Giving
+`batch_estimate` the same `max_cluster_qubits=8` routed all 32 rows through
+the ordinary estimator in automatic mode. In a separate nine-trial comparison
+on bound QASM, the current batch took 16.01 ms, the previous batch took
+17.75 ms and the current thread pool took 14.15 ms. Pre-parsing the circuits
+reduced the current batch and thread-pool times to 13.20 and 11.87 ms.
+The current batch and thread pool returned identical values.
+
+With eight workers, five-trial medians for the current batch were 8.33, 18.07
+and 3.32 ms on the three 16-qubit workloads, down from 9.50, 33.07 and
+3.82 ms. With one worker the depth-two grid improved from 186.06 to
+101.21 ms, the depth-one grid was similar (49.17 to 49.76 ms), and the ring
+took longer (13.96 to 15.10 ms).
+
+The depth-one grid illustrates how scalar performance changes with the number
+of worker threads. Folding the QASM decomposition of RZZ changed the plan from
+one 16-qubit cluster to ten clusters of at most eight qubits. In `59771ef1`
+the ordinary estimator created a simulator network for each cluster. The revised
+fixed-statevector path reuses one network per deterministic circuit call.
+The times below are nine-trial medians. The 32-worker ranges cover three rounds
+with the builds run in rotating order.
+
+| Pool workers | Main (`10abec42`) | Before network reuse (`59771ef1`) | With reuse (`b2cca946`) |
+|---:|---:|---:|---:|
+| 1 | 118.44 ms | 63.22 ms | 42.29 ms |
+| 8 | 22.21 ms | 20.38 ms | 7.24 ms |
+| 32 | 17.76–17.86 ms | 20.66–21.80 ms | 5.67–5.87 ms |
+
+The `mixed-12` workload interleaves two repeated 12-qubit layouts with a
+fresh wire permutation every third row. Each row has independently drawn
+rotation angles, layers of CX or CZ gates and 18 X, Y, Z and ZZ observables.
+The table gives median times from three five-trial rounds with eight workers.
+
+| Input to the estimator | Concurrent exact | Current batch | Previous batch (`1df9f3f8`) |
+|---|---:|---:|---:|
+| Bound QASM strings | 3.86 ms | 4.89 ms | 7.11 ms |
+| Pre-parsed circuit objects | 3.35 ms | 4.21 ms | 6.03 ms |
+
+The current batch took about 30% less time than the previous batch build on
+these inputs. Concurrent exact was faster with both representations. The
+script checks all 576 mixed-layout expectations against an unreduced
+12-qubit statevector. On QAOA circuits it checks every batched value against
+the ordinary exact estimator. It also simulates three representative edges in
+the first and last parameter
+rows using an unreduced statevector on the surrounding graph. Each QAOA cost
+layer expands a ZZ observable's support by at most one graph hop, so this
+reference can run directly even for the 100-qubit workloads.
+
+Run the following commands from the repository root with the corresponding
+Maestro build installed. Each method runs in its own process with one warmup.
+
+```bash
+# 100 qubits, 32 rows, 32 workers, three measured trials
+python tests/python/benchmark_batch_estimate.py --methods exact batch mps
+# 16 qubits on the batch build, then repeat with --methods exact on 10abec42
+python tests/python/benchmark_batch_estimate.py --grid-side 4 --ring-qubits 16 --repeats 5
+# Same eight-qubit clustering budget for both the batch and the scalar call
+python tests/python/benchmark_batch_estimate.py --grid-side 4 --workloads grid-p2 --batch-max-cluster-qubits 8 --repeats 9
+# Mixed layouts at eight workers; repeat with --input circuits for pre-parsed inputs
+python tests/python/benchmark_batch_estimate.py --workloads mixed-12 --workers 8 --repeats 5
+# Worker scaling for the ordinary estimator. Repeat with --workers 8 and 32.
+python tests/python/benchmark_batch_estimate.py --methods exact --grid-side 4 --workloads grid-p1 --workers 1 --repeats 9
+```
+
 :::{note}
 More benchmarks are on the way, including GPU hardware.
 :::

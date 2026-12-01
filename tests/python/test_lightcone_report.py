@@ -146,6 +146,26 @@ def test_dense_default_budget_and_tiny_disjoint_batching():
         config(min_cluster_qubits=5, max_cluster_qubits=4)
 
 
+def test_fixed_statevector_resets_between_clusters_of_different_widths():
+    c = maestro.circuits.QuantumCircuit()
+    c.x(0)
+    c.ry(1, 0.5)
+    c.cx(1, 2)
+    c.h(3)
+    c.cx(3, 4)
+    c.cx(4, 5)
+    obs = ["IIIZII", "ZIIIII", "IIZIII", "IIIIIX", "IIIIZZ", "IZIIII", "ZIIIII"]
+    r = c.estimate(obs, config(simulator_type=maestro.SimulatorType.QCSim,
+                               simulation_type=maestro.SimulationType.Statevector,
+                               fixed_backend=True, auto_reduce=False,
+                               enable_observable_clustering=True, max_cluster_qubits=3))
+    assert r["clusters_count"] == 3 and r["largest_cluster_qubits"] == 3
+    assert r["mean_cluster_qubits"] == 2
+    assert r["expectation_values"] == pytest.approx(
+        [0, -1, math.cos(0.5), 0, 1, math.cos(0.5), -1], abs=1e-12
+    )
+
+
 @pytest.mark.parametrize(
     "gate", ["z", "s", "sdg", "t", "tdg", "p", "x", "sx", "sxdg", "cz"]
 )
