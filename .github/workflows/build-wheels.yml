@@ -42,7 +42,7 @@ jobs:
       # One abi3 wheel per platform: cibuildwheel builds it for CPython 3.10 and
       # reuses it, testing only, for the later versions.
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "macos-15"]' || '["ubuntu-latest", "windows-2022", "macos-15"]') }}
+        os: [ubuntu-latest, windows-2022, macos-15]
 
     steps:
       - uses: actions/checkout@v5
