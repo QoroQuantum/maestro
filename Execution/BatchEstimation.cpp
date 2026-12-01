@@ -335,9 +335,16 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
         throw std::invalid_argument("Batch estimation needs one observable list per circuit");
     for (size_t c = 0; c < circuits.size(); ++c)
     {
-        if (!circuits[c])
-            throw std::invalid_argument("Circuit is null.");
-        Simulators::ValidatePauliStrings(observables[c]);
+        try
+        {
+            if (!circuits[c])
+                throw std::invalid_argument("Circuit is null.");
+            Simulators::ValidatePauliStrings(observables[c]);
+        }
+        catch (const std::invalid_argument &error)
+        {
+            throw std::invalid_argument("At batch index " + std::to_string(c) + ": " + error.what());
+        }
     }
     const auto start = std::chrono::steady_clock::now();
     BatchEstimationResult result;

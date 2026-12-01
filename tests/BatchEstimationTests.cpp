@@ -297,20 +297,22 @@ void TestInvalidInputs()
 {
     const auto circuit = ParseQasm(Header(3) + "h q[0];\n");
     const auto config = CpuConfig();
-    const auto throws = [&](const std::vector<CircuitPtr> &circuits, const std::vector<Terms> &terms) {
+    const auto errorMessage = [&](const std::vector<CircuitPtr> &circuits, const std::vector<Terms> &terms) -> std::string {
         try
         {
             MaestroExecution::EstimateCircuitBatch(circuits, terms, config);
         }
-        catch (const std::invalid_argument &)
+        catch (const std::invalid_argument &error)
         {
-            return true;
+            return error.what();
         }
-        return false;
+        throw std::runtime_error("Invalid batch input was accepted");
     };
-    Require(throws({circuit}, {}), "A missing observable list was accepted");
-    Require(throws({circuit}, {{"ZIQ"}}), "An invalid Pauli character was accepted");
-    Require(throws({CircuitPtr()}, {{"ZII"}}), "A null circuit was accepted");
+    Require(errorMessage({circuit}, {}).find("one observable list per circuit") != std::string::npos, "Missing batch shape error");
+    Require(errorMessage({circuit, circuit, nullptr}, {{"Z"}, {"ZIQ"}, {"Z"}}).find("batch index 1: Invalid Pauli character 'Q'") != std::string::npos,
+            "An earlier invalid Pauli word should precede a later null circuit");
+    Require(errorMessage({circuit, nullptr, circuit}, {{"Z"}, {"Z"}, {"ZIQ"}}).find("batch index 1: Circuit is null.") != std::string::npos,
+            "An earlier null circuit should precede a later invalid Pauli word");
 }
 
 void TestFallback()
