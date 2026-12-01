@@ -152,7 +152,7 @@ class FusionState : public ISimulator
 
     void FlushCompletedFusionPair(Types::qubit_t qubit) override
     {
-        cache_.EmitPairContaining(qubit, [this](const auto &block) { Emit(block); });
+        ReleaseCompletedPair(cache_, qubit, [this](const auto &block) { Emit(block); });
     }
 
     // A mixed-state backend that applies a local map in one pass fuses a
@@ -1172,7 +1172,15 @@ class FusionState : public ISimulator
         cache.Submit(gate, source, emit, PreserveStructuredGates() && gate.IsStructured(),
                      SwapGatesRelabelQubits() && gate.kind == FusionGate::Kind::kSwapGateType);
         if (pairReleases_ && (*pairReleases_)[source >> 4])
-            cache.EmitPairContaining(gate.qubits[0], emit);
+            ReleaseCompletedPair(cache, gate.qubits[0], emit);
+    }
+
+    template <class EmitBlock> void ReleaseCompletedPair(Cache &cache, Types::qubit_t qubit, EmitBlock &&emit)
+    {
+        // Planning has no live placement. Execution of an installed plan uses
+        // that same static order; only unplanned execution consults the backend.
+        cache.EmitPairContaining(
+            qubit, [&](auto first, auto second) { return &cache != &cache_ || planValid_ || immediate_->ShouldReleaseLocalFusionPair(first, second); }, emit);
     }
 
     // Operations fused into one local map of a mixed state: a superoperator

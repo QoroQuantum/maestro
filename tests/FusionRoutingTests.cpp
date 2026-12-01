@@ -138,6 +138,17 @@ struct Observer : ISimulatorObserver
     }
 };
 
+struct PairObserver : ISimulatorObserver
+{
+    std::vector<Types::qubits_vector> pairs;
+
+    void Update(const Types::qubits_vector &targets) override
+    {
+        pairs.push_back(targets);
+        std::sort(pairs.back().begin(), pairs.back().end());
+    }
+};
+
 static void RetryChannelFlush()
 {
     struct ChannelFailure
@@ -234,17 +245,6 @@ static void CompletedPairRouting(bool mpo, bool gpu = false, bool doublePrecisio
     const std::vector<Op> interleaved{left, right, CF::CreateGate(Kind::kSGateType, 1), CF::CreateGate(Kind::kCXGateType, 2, 4)};
     Check(CompletedPairReleases(interleaved, true) == std::vector<std::pair<size_t, Types::qubit_t>>{{2, 0}},
           "a trailing local gate before a disjoint eviction delayed the completed pair");
-
-    struct PairObserver : ISimulatorObserver
-    {
-        std::vector<Types::qubits_vector> pairs;
-
-        void Update(const Types::qubits_vector &targets) override
-        {
-            pairs.push_back(targets);
-            std::sort(pairs.back().begin(), pairs.back().end());
-        }
-    };
 
     using Circuit = Circuits::Circuit<>;
     const auto step = std::make_shared<Circuit>(
@@ -387,6 +387,71 @@ static void CompletedPairRoutingSnapshots()
         sim->RestoreState();
         checkSuffix(*sim);
     }
+}
+
+static void LocalFusionPairPlacement(bool gpu = false)
+{
+    struct Probe : RecordingImmediate<Private::QCSimMPSSimulator>
+    {
+        bool allowRelease = true;
+        mutable size_t queries = 0;
+
+        bool ShouldReleaseLocalFusionPair(Types::qubit_t first, Types::qubit_t second) const override
+        {
+            Check(first == 0 && second == 1, "local policy received the wrong pending pair");
+            ++queries;
+            return allowRelease;
+        }
+    };
+
+    const auto step = CF::CreateCircuit({CF::CreateGate(Kind::kCXGateType, 0, 1), CF::CreateGate(Kind::kCXGateType, 2, 3), CF::CreateGate(Kind::kSGateType, 1),
+                                         CF::CreateGate(Kind::kCXGateType, 2, 4)});
+    const std::vector<Types::qubits_vector> released{{0, 1}, {2, 3}, {2, 4}}, deferred{{2, 3}, {0, 1}, {2, 4}};
+    for (bool incremental : {false, true})
+        for (int depth : {0, 2})
+            for (int swaps : {0, 1, 4})
+            {
+                const bool allowRelease = swaps <= 1;
+                auto probe = gpu ? nullptr : std::make_shared<Probe>();
+                auto raw = gpu ? MakeRecording("matrix_product_state", true) : std::static_pointer_cast<ISimulator>(probe);
+                auto sim = std::make_shared<RecordingSimulator>(raw);
+                sim->AllocateQubits(6);
+                sim->Initialize();
+                sim->SetLookaheadDepth(depth);
+                if (probe)
+                    probe->allowRelease = allowRelease;
+                else if (swaps == 1)
+                    sim->SetInitialQubitsMap({0, 2, 1, 3, 4, 5});
+                else if (swaps == 4)
+                    sim->SetInitialQubitsMap({0, 5, 2, 3, 4, 1}); // Logical neighbors (0,1) start at opposite ends.
+                auto observer = std::make_shared<PairObserver>();
+                raw->RegisterObserver(observer);
+                Stats(raw).SetNotificationsForTest(true);
+                sim->FlushCompletedFusionPair(0); // Nothing to query before the first block exists.
+                Circuits::OperationState state(6);
+                if (incremental)
+                {
+                    MaestroExecution::IncrementalEvolution evolution(CF::CreateCircuit(), step, 1);
+                    size_t peak = 0;
+                    evolution.Start(sim, state, peak);
+                    evolution.Step(0, sim, state, peak);
+                }
+                else
+                {
+                    sim->SetUpcomingGatesThroughFlush(step->GetOperations());
+                    step->ExecutePhysicalOperations(sim, state);
+                }
+                Check(observer->pairs == (depth || allowRelease ? released : deferred), "completed-pair order did not follow its routing policy");
+                if (probe)
+                    Check(probe->queries == (depth ? 0u : 1u), "local placement was queried outside the one unplanned completion");
+                if (depth)
+                {
+                    std::vector<Types::qubits_vector> planned;
+                    for (const auto &op : Stats(raw).installed)
+                        planned.push_back(op->AffectedQubits());
+                    Check(planned == observer->pairs, "the local policy changed an installed routing plan");
+                }
+            }
 }
 
 // The shared prefix follows wire and classical dependencies at every chain
@@ -2522,6 +2587,7 @@ int main(int argc, char **argv)
             if (!SimulatorsFactory::InitGpuLibraryWithMute())
                 return 77;
             NonGateRoutingFallbacks(true);
+            LocalFusionPairPlacement(true);
             VirtualHistoryBoundaries<Private::GpuMPSSimulator>("2");
             VirtualHistoryBoundaries<Private::GpuMPOSimulator>("4");
             RoutingHistoryRecovery<Private::GpuMPSSimulator>("2");
@@ -2552,6 +2618,7 @@ int main(int argc, char **argv)
         CompletedPairRouting(false);
         CompletedPairRouting(true);
         CompletedPairRoutingSnapshots();
+        LocalFusionPairPlacement();
         LazyBoundedRoutingAndSharing<Private::QCSimMPSSimulator>(12);
         LazyBoundedRoutingAndSharing<Private::QCSimMPOSimulator>(6);
         InactiveRoutingViewLifetime<Private::QCSimMPSSimulator>(12);

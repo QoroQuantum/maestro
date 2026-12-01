@@ -526,6 +526,13 @@ class ISimulator : public IState, std::enable_shared_from_this<ISimulator>
         SetUpcomingGates(gates);
     }
 
+    // A local router may leave a completed pair in the cache if moving it
+    // now is costly. An installed lookahead plan determines its own order.
+    virtual bool ShouldReleaseLocalFusionPair(Types::qubit_t, Types::qubit_t) const
+    {
+        return true;
+    }
+
     /**
      * @brief Get a shared pointer to this object.
      *
