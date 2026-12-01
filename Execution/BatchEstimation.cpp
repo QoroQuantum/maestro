@@ -5,6 +5,7 @@
 #include "Utils/Threads/RealizationWorkers.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -214,25 +215,40 @@ void RunCpuCones(const std::vector<CircuitJobs> &plans, const SimulatorConfig &c
     const size_t workers = Utils::LimitRealizationWorkersByMemory(Utils::RealizationWorkerCount(tasks.size(), max_workers), stateBytes, budget_mb, 0, 2);
 
     GetMaestroObjectWithMute();
-    std::vector<WorkerNetwork> networks(workers);
-    for (auto &worker : networks)
-    {
-        worker.handle = CreateSimpleSimulator(static_cast<int>(widest));
-        if (!worker.handle)
-            throw std::runtime_error("Failed to create simulator handle");
-        worker.network = ConfigureNetwork(worker.handle, cone_config);
-        if (!worker.network)
-            throw std::runtime_error("Failed to configure network");
-    }
+    // The jobs and their output slots are already independent. Dispatch each
+    // worker once, then have it claim cones directly as its simulator is free.
+    std::atomic<size_t> next{0};
     Utils::RunRealizations(
-        tasks.size(), workers, [](size_t index) { return index; },
-        [&](size_t worker, size_t index, size_t) {
-            const auto [circuit, job] = tasks[index];
-            const auto sample = networks[worker].network->ExecuteOnHostExpectations(job->circuit, 0, job->paulis);
-            if (sample.size() != job->terms.size())
-                throw std::runtime_error("Backend returned an invalid expectation vector");
-            for (size_t i = 0; i < sample.size(); ++i)
-                values[circuit][job->terms[i]] = sample[i];
+        workers, workers, [](size_t index) { return index; },
+        [&](size_t, size_t, size_t) {
+            size_t index = next.fetch_add(1, std::memory_order_relaxed);
+            if (index >= tasks.size())
+                return;
+            try
+            {
+                WorkerNetwork worker;
+                worker.handle = CreateSimpleSimulator(static_cast<int>(widest));
+                if (!worker.handle)
+                    throw std::runtime_error("Failed to create simulator handle");
+                worker.network = ConfigureNetwork(worker.handle, cone_config);
+                if (!worker.network)
+                    throw std::runtime_error("Failed to configure network");
+                do
+                {
+                    const auto [circuit, job] = tasks[index];
+                    const auto sample = worker.network->ExecuteOnHostExpectations(job->circuit, 0, job->paulis);
+                    if (sample.size() != job->terms.size())
+                        throw std::runtime_error("Backend returned an invalid expectation vector");
+                    for (size_t i = 0; i < sample.size(); ++i)
+                        values[circuit][job->terms[i]] = sample[i];
+                    index = next.fetch_add(1, std::memory_order_relaxed);
+                } while (index < tasks.size());
+            }
+            catch (...)
+            {
+                next.store(tasks.size(), std::memory_order_relaxed);
+                throw;
+            }
         });
 }
 
