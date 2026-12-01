@@ -5,6 +5,7 @@ Execution and estimation
 
 .. autofunction:: simple_execute
 .. autofunction:: simple_estimate
+.. autofunction:: batch_estimate
 .. autofunction:: get_statevector
 .. autofunction:: get_probabilities
 .. autofunction:: state_probability

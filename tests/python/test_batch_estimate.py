@@ -32,7 +32,7 @@ def test_matches_simple_estimate_per_circuit():
     for circuit, values in zip(circuits, result["expectation_values"]):
         assert values == pytest.approx(maestro.simple_estimate(circuit, terms, statevector())["expectation_values"], abs=1e-10)
     assert result["backend"] == "cpu_batched"
-    assert result["batched_jobs"] == len(circuits) * len(terms)
+    assert 0 < result["batched_jobs"] <= result["batched_terms"] == len(circuits) * len(terms)
     assert result["fallback_circuits"] == 0
 
 
@@ -98,6 +98,12 @@ def test_invalid_inputs_are_rejected():
         maestro.batch_estimate([circuit, circuit], [["ZII"]])
     with pytest.raises(ValueError, match="Failed to parse"):
         maestro.batch_estimate(["not qasm"], ["Z"])
+    with pytest.raises(TypeError, match="batch index 1"):
+        maestro.batch_estimate([circuit, None], ["Z"])
+    with pytest.raises(TypeError, match="Per-circuit observables"):
+        maestro.batch_estimate([circuit, circuit], [["Z"], "X"])
+    with pytest.raises(TypeError, match="list of Pauli strings"):
+        maestro.batch_estimate([circuit, circuit], ["X", ["Z"]])
 
 
 TEMPLATE = """OPENQASM 3.0;
@@ -196,7 +202,7 @@ def test_automatic_mps_grid_selects_exact_cpu_cones():
     actual = maestro.batch_estimate([source], terms, config)
     exact = maestro.batch_estimate([source], terms, statevector(), execution_mode="cones")
     assert actual["fallback_circuits"] == 0
-    assert actual["batched_jobs"] == len(terms)
+    assert 0 < actual["batched_jobs"] < actual["batched_terms"] == len(terms)
     assert actual["expectation_values"][0] == pytest.approx(
         exact["expectation_values"][0], abs=1e-10
     )

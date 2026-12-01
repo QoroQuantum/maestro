@@ -23,7 +23,9 @@ std::vector<CircuitPtr> ParseBatchCircuits(const nb::object &circuits, const nb:
         if (!nb::isinstance<nb::str>(circuits))
             throw nb::value_error("parameter_sets requires one QASM template string.");
         const auto source = nb::cast<std::string>(circuits);
-        const auto rows = nb::cast<std::vector<qasm::ParameterBindings>>(parameter_sets);
+        std::vector<qasm::ParameterBindings> rows;
+        if (!nb::try_cast(parameter_sets, rows))
+            throw nb::type_error("parameter_sets must be a sequence of dictionaries mapping QASM input names to numbers.");
         nb::gil_scoped_release release;
         return qasm::ParseCircuits(source, rows, max_workers);
     }
@@ -41,8 +43,8 @@ std::vector<CircuitPtr> ParseBatchCircuits(const nb::object &circuits, const nb:
             sources.push_back(nb::cast<std::string>(item));
             positions.push_back(i);
         }
-        else
-            parsed[i] = nb::cast<CircuitPtr>(item);
+        else if (!nb::try_cast(item, parsed[i]) || !parsed[i])
+            throw nb::type_error(("Expected a circuit or QASM string at batch index " + std::to_string(i)).c_str());
         ++i;
     }
     nb::gil_scoped_release release;
@@ -322,16 +324,24 @@ void bind_api(nb::module_ &m)
         "batch_estimate",
         [](const nb::object &circuits, const nb::object &observables, const SimulatorConfig &config, const std::string &execution_mode, size_t max_workers,
            size_t memory_budget_mb, const nb::object &parameter_sets) {
+            const MaestroExecution::BatchEstimationOptions options{execution_mode, max_workers, memory_budget_mb};
+            options.Validate();
+            config.Validate();
             auto parsed = ParseBatchCircuits(circuits, parameter_sets, max_workers);
             std::vector<std::vector<std::string>> terms;
             const bool per_circuit =
                 nb::isinstance<nb::list>(observables) && nb::len(observables) > 0 && !nb::isinstance<nb::str>(nb::borrow<nb::list>(observables)[0]);
             if (per_circuit)
             {
-                for (const auto &entry : nb::borrow<nb::list>(observables))
-                    terms.push_back(ParseObservables(nb::borrow<nb::object>(entry)));
-                if (terms.size() != parsed.size())
+                const auto rows = nb::borrow<nb::list>(observables);
+                if (rows.size() != parsed.size())
                     throw nb::value_error("observables needs one list of Pauli strings per circuit.");
+                for (const auto &entry : rows)
+                {
+                    if (!nb::isinstance<nb::list>(entry))
+                        throw nb::type_error("Per-circuit observables must be lists of Pauli strings.");
+                    terms.push_back(ParseObservables(nb::borrow<nb::object>(entry)));
+                }
             }
             else
                 terms.assign(parsed.size(), ParseObservables(observables));
@@ -339,12 +349,13 @@ void bind_api(nb::module_ &m)
             MaestroExecution::BatchEstimationResult result;
             {
                 nb::gil_scoped_release release;
-                result = MaestroExecution::EstimateCircuitBatch(parsed, terms, config, {execution_mode, max_workers, memory_budget_mb});
+                result = MaestroExecution::EstimateCircuitBatch(parsed, terms, config, options);
             }
             nb::dict out;
             out["expectation_values"] = nb::cast(result.values);
             out["time_taken"] = result.time_taken;
             out["batched_jobs"] = result.batched_jobs;
+            out["batched_terms"] = result.batched_terms;
             out["fallback_circuits"] = result.fallback_circuits;
             out["max_cone_qubits"] = result.max_cone_qubits;
             out["fallback_workers"] = result.fallback_workers;
@@ -368,7 +379,8 @@ void bind_api(nb::module_ &m)
         "    parameter_sets: Dictionaries binding QASM3 input names, in result order.\n\n"
         "Returns:\n"
         "    dict with expectation_values (one list per circuit), time_taken (native estimation seconds), "
-        "batched_jobs (cone count), fallback_circuits, fallback_workers, max_cone_qubits, "
+        "batched_jobs (distinct cone executions), batched_terms (observable entries evaluated by those jobs), "
+        "fallback_circuits, fallback_workers, max_cone_qubits, "
         "and backend ('cpu_batched' or 'per_circuit').");
 
     // 3. incremental_evolve

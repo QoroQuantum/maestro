@@ -30,7 +30,8 @@ std::vector<std::string> ParseObservables(const nb::object &observables)
     }
     else if (nb::isinstance<nb::list>(observables))
     {
-        paulis = nb::cast<std::vector<std::string>>(observables);
+        if (!nb::try_cast(observables, paulis))
+            throw nb::type_error("Observables must be a list of Pauli strings.");
     }
     else
     {

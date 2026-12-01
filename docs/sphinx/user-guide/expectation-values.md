@@ -55,6 +55,33 @@ print(values)
 
 ⟨ZZZ⟩ is 0 here: |000⟩ and |111⟩ have opposite parity under Z⊗Z⊗Z.
 
+## Estimating a batch
+
+Use `maestro.batch_estimate` for a list of independent circuits. Each item
+can be a circuit object, OpenQASM 2, or OpenQASM 3. Supply one list of
+observables to share across the batch, or one list per circuit.
+The result preserves both circuit order and observable order.
+
+```{code-cell} python
+values = maestro.batch_estimate([ghz, ghz_qasm], [["XXX", "ZZI"], ["IZI"]])
+print(values["expectation_values"])
+```
+
+For a parameter sweep, pass a single OpenQASM 3 template and one dictionary
+per row. This example estimates Z after a Y rotation for each angle.
+
+```{code-cell} python
+template = "OPENQASM 3.0; input float theta; qubit q; ry(theta) q;"
+rows = [{"theta": 0.0}, {"theta": 1.0}]
+print(maestro.batch_estimate(template, ["Z"], parameter_sets=rows)["expectation_values"])
+```
+
+On eligible CPU circuits, automatic mode can simulate exact statevector
+cones and reuse a cone for several terms. A fixed MPS configuration keeps
+its ordinary estimator in automatic mode. Set `execution_mode="cones"`
+to permit exact cone execution for that configuration, or `"whole"` to
+disable causal-cone reduction. Use `max_workers` to cap batch concurrency.
+
 (py_circuit_estimate)=
 ## On a different simulation method
 
