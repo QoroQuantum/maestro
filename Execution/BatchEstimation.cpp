@@ -67,7 +67,7 @@ BatchMemoryBudget EffectiveBatchBudget(const SimulatorConfig &config, size_t bat
 // A wide source may reduce to small independent registers. Only preflight a
 // fallback plan when its unreduced dense register would exceed the budget.
 // Terminal channels may plan different registers for folded and sampled rows.
-size_t FallbackWidth(const CircuitPtr &circuit, const std::vector<std::string> &terms, const SimulatorConfig &config, const BatchMemoryBudget &budget)
+size_t FallbackWidth(const CircuitPtr &circuit, const std::vector<std::string> &terms, const SimulatorConfig &config, const BatchMemoryBudget &budget, size_t row)
 {
     using Method = Simulators::SimulationType;
     const auto may_run = [&](Method method) {
@@ -94,10 +94,11 @@ size_t FallbackWidth(const CircuitPtr &circuit, const std::vector<std::string> &
     if (required_bytes > static_cast<long double>(budget_bytes))
     {
         const char *method = dense == Utils::RealizationState::kDensityMatrix ? "density matrix" : "statevector";
-        std::string message =
-            std::to_string(width) + "-qubit " + method + " exceeds " + budget.limiting_options + " (effective budget " + std::to_string(budget.mb) + " MiB)";
-        if (std::isfinite(required_bytes))
-            message += ". This register requires " + std::to_string(static_cast<size_t>(required_bytes / (1 << 20))) + " MiB";
+        std::string message = "At batch index " + std::to_string(row) + ": " + std::to_string(width) + "-qubit " + method + " exceeds " + budget.limiting_options +
+                              " (effective budget " + std::to_string(budget.mb) + " MiB)";
+        if (!std::isfinite(required_bytes))
+            throw std::invalid_argument(message + ". The dense register exceeds the addressable size. Choose a tensor-network method");
+        message += ". This register requires " + std::to_string(static_cast<size_t>(required_bytes / (1 << 20))) + " MiB";
         throw std::invalid_argument(message + ". Increase " + budget.limiting_options + " or choose a tensor-network method");
     }
     return width;
@@ -408,7 +409,7 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
     long double largest = 0;
     for (const auto c : whole)
     {
-        const auto width = FallbackWidth(circuits[c], fallback_terms[c], fallback_config, budget);
+        const auto width = FallbackWidth(circuits[c], fallback_terms[c], fallback_config, budget, c);
         const auto bytes = MaxRealizationBytes(config, width, retained_copies);
         if (!(bytes > 0))
         {

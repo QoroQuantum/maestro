@@ -500,13 +500,14 @@ void TestAdmissionAndReuse()
         const auto source = method == Simulators::SimulationType::kDensityMatrix ? ParseQasm(QaoaQasm(9, RingEdges(9))) : ring;
         try
         {
-            MaestroExecution::EstimateCircuitBatch({source}, {{"XX"}}, config);
+            MaestroExecution::EstimateCircuitBatch({source, source}, {{"I"}, {"XX"}}, config);
             throw std::runtime_error("Oversized dense fallback was executed");
         }
         catch (const std::invalid_argument &e)
         {
-            Require(std::string(e.what()).find("exceeds trajectory_max_memory_mb (effective budget 1 MiB)") != std::string::npos,
-                    "Dense admission did not identify the native option limiting the register");
+            const std::string message = e.what();
+            Require(message.find("At batch index 1: ") == 0 && message.find("exceeds trajectory_max_memory_mb (effective budget 1 MiB)") != std::string::npos,
+                    "Dense admission did not identify the original row and the native option limiting the register");
         }
     }
 

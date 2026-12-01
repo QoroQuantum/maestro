@@ -484,9 +484,7 @@ inline long double BatchTensorWorkerBytes(bool mpo, size_t qubits, size_t bond_c
     const auto block = [&](size_t sites) {
         sites = std::min(sites, qubits);
         const size_t outside = qubits - sites;
-        const auto boundary_rank = [&](size_t distance) {
-            return std::min(cap, std::ldexp(1.L, static_cast<int>(site_bits * std::min(distance, edge))));
-        };
+        const auto boundary_rank = [&](size_t distance) { return std::min(cap, std::ldexp(1.L, static_cast<int>(site_bits * std::min(distance, edge)))); };
         return std::ldexp(1.L, static_cast<int>(site_bits * sites)) * boundary_rank(outside / 2) * boundary_rank(outside - outside / 2);
     };
     // Allow room for the contracted and weighted blocks, split factors and

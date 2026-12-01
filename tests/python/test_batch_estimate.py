@@ -261,7 +261,7 @@ def test_fixed_mps_keeps_ordinary_estimation_semantics():
 
 
 def test_impossible_whole_statevector_is_rejected_before_allocation():
-    with pytest.raises(ValueError, match="exceeds memory_budget_mb"):
+    with pytest.raises(ValueError, match="exceeds memory_budget_mb.*exceeds the addressable size"):
         maestro.batch_estimate(
             [qaoa_ring(100, 0.2, 0.4)], ["X" * 100], statevector(),
             execution_mode="whole", memory_budget_mb=64,
@@ -304,8 +304,8 @@ def test_dense_budget_boundary_for_one_planned_register(batch_mb, trajectory_mb,
 
     terms = ["I" * 16 + "Z"]
     with pytest.raises(ValueError) as error:
-        maestro.batch_estimate([source], terms, config(trajectory_mb), execution_mode="whole", memory_budget_mb=batch_mb)
-    assert f"17-qubit statevector exceeds {limiting} (effective budget 1 MiB)" in str(error.value)
+        maestro.batch_estimate([source, source], [["I"], terms], config(trajectory_mb), execution_mode="whole", memory_budget_mb=batch_mb)
+    assert f"At batch index 1: 17-qubit statevector exceeds {limiting} (effective budget 1 MiB)" in str(error.value)
     assert f"This register requires 2 MiB. Increase {limiting}" in str(error.value)
     result = maestro.batch_estimate([source], terms, config(2), execution_mode="whole", memory_budget_mb=2)
     assert result["expectation_values"] == [[-1.0]]
