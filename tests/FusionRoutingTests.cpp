@@ -231,6 +231,9 @@ static void CompletedPairRouting(bool mpo, bool gpu = false, bool doublePrecisio
     const auto left = CF::CreateGate(Kind::kCXGateType, 0, 1), right = CF::CreateGate(Kind::kCXGateType, 2, 3);
     Check(CompletedPairReleases({left, right, left, right}, true).empty(), "disjoint fixed partners acquired a release schedule");
     Check(CompletedPairReleases({CF::CreateGate(Kind::kCXGateType, 0, 2), left, right}, true).empty(), "the final disjoint layer acquired a release schedule");
+    const std::vector<Op> interleaved{left, right, CF::CreateGate(Kind::kSGateType, 1), CF::CreateGate(Kind::kCXGateType, 2, 4)};
+    Check(CompletedPairReleases(interleaved, true) == std::vector<std::pair<size_t, Types::qubit_t>>{{2, 0}},
+          "a trailing local gate before a disjoint eviction delayed the completed pair");
 
     struct PairObserver : ISimulatorObserver
     {

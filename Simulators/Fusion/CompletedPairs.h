@@ -4,7 +4,6 @@
 #include "../Interfaces/Simulator.h"
 #include <algorithm>
 #include <memory>
-#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -27,12 +26,14 @@ inline std::vector<std::pair<size_t, Types::qubit_t>> CompletedPairReleases(cons
     struct LastUse
     {
         size_t index;
-        std::optional<Types::qubit_t> partner;
+        size_t nextPair;
+        Types::qubit_t partner;
     };
 
     std::unordered_map<Types::qubit_t, LastUse> last;
     std::vector<std::pair<size_t, Types::qubit_t>> releases;
-    size_t lastEvictedPair = 0;
+    const size_t endOfWindow = operations.size();
+    size_t latestEviction = 0;
     for (size_t i = operations.size(); i-- > 0;)
     {
         const auto *gate = dynamic_cast<const Circuits::IQuantumGate<> *>(operations[i].get());
@@ -42,25 +43,27 @@ inline std::vector<std::pair<size_t, Types::qubit_t>> CompletedPairReleases(cons
         if (arity == 0 || arity > 2)
             return {};
         const auto first = gate->GetQubit(0);
-        auto &a = last.try_emplace(first, LastUse{i, {}}).first->second;
+        auto &a = last.try_emplace(first, LastUse{i, endOfWindow, first}).first->second;
         if (arity == 1)
             continue;
         const auto second = gate->GetQubit(1);
-        auto &b = last.try_emplace(second, LastUse{i, {}}).first->second;
+        auto &b = last.try_emplace(second, LastUse{i, endOfWindow, second}).first->second;
         if (gate->GetGateType() != Circuits::QuantumGateType::kSwapGateType || !swapRelabels)
         {
             // Both operands must have this pair as their final two-site interaction.
             // Any remaining one-site gates can join it through the later final use.
             const auto end = std::max(a.index, b.index);
-            if (!a.partner && !b.partner && end < lastEvictedPair)
+            if (a.nextPair == endOfWindow && b.nextPair == endOfWindow && end < latestEviction)
                 releases.emplace_back(end, first);
-            // A later pair only overtakes this one if a partner change forces it
-            // out of the cache. Other terminal pairs can all wait for the flush.
-            if ((a.partner && *a.partner != second) || (b.partner && *b.partner != first))
-                lastEvictedPair = std::max(lastEvictedPair, i);
+            // Either operand's first change of partner evicts this block. A
+            // disjoint pair can finish its local gates up to that eviction.
+            const auto eviction = std::min(a.partner != second ? a.nextPair : endOfWindow, b.partner != first ? b.nextPair : endOfWindow);
+            if (eviction != endOfWindow)
+                latestEviction = std::max(latestEviction, eviction);
         }
         a.partner = second;
         b.partner = first;
+        a.nextPair = b.nextPair = i;
     }
     std::sort(releases.begin(), releases.end());
     return releases;
