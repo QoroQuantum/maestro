@@ -74,6 +74,7 @@ ConeSource PrepareConeSource(const std::shared_ptr<Circuits::Circuit<double>> &c
 {
     ConeSource source;
     source.circuit = normalize_zz ? FoldZZRotations(circuit) : circuit;
+    source.normalized_zz = source.circuit != circuit;
     const auto &operations = source.circuit->GetOperations();
     source.width = std::max(width, circuit->GetMaxQubitIndex() + 1);
     source.qubits.reserve(operations.size());
@@ -156,9 +157,16 @@ bool CausalConeTransform::IsApplicable(const TransformContext &ctx) const
 
 void CausalConeTransform::Apply(TransformContext &ctx)
 {
+    ApplyCausalCone(ctx, CanNormalizeZZ(ctx.config));
+}
+
+bool ApplyCausalCone(TransformContext &ctx, bool normalize_zz)
+{
     if (!CanTraceCone(ctx.circuit, ctx.observables, HasEnsembleState(ctx.config), ctx.config.allow_reset_marginalization))
-        return;
-    ApplyPreparedCone(ctx, PrepareConeSource(ctx.circuit, 0, CanNormalizeZZ(ctx.config)));
+        return false;
+    const auto source = PrepareConeSource(ctx.circuit, 0, normalize_zz);
+    ApplyPreparedCone(ctx, source);
+    return source.normalized_zz;
 }
 
 void ApplyPreparedCone(TransformContext &ctx, const ConeSource &source)

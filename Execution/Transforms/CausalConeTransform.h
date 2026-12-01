@@ -14,6 +14,7 @@ struct ConeSource
     std::vector<Types::qubits_vector> qubits;
     std::vector<bool> initial_identities;
     size_t width = 0;
+    bool normalized_zz = false;
 };
 
 // The reduced circuit of a set of observables, with the observables on the
@@ -41,6 +42,7 @@ MAESTRO_TRANSFORM_API PauliCone ReduceToCone(const ConeSource &source, const std
 
 // The source has already passed CanTraceCone for these observables or a superset.
 void ApplyPreparedCone(TransformContext &ctx, const ConeSource &source);
+bool ApplyCausalCone(TransformContext &ctx, bool normalize_zz);
 
 // One shared cone preserves batching and backend selection for all observables.
 // Unsupported operations leave the circuit and observables unchanged.
