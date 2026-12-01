@@ -34,7 +34,12 @@ class IncrementalEvolution
         if (circuit->GetOperations().empty())
             return;
         if (sim->IsRoutingLookaheadEnabled())
-            sim->SetUpcomingGates(circuit->GetOperations());
+        {
+            if (completedPairs && !completedPairs->empty())
+                sim->SetUpcomingGatesThroughFlush(circuit->GetOperations());
+            else
+                sim->SetUpcomingGates(circuit->GetOperations());
+        }
         else if (completedPairs && !completedPairs->empty() && Simulators::UsesTwoSiteChainFusion(*sim))
         {
             circuit->ExecuteWithFusionReleases(sim, state, &maxBond, *completedPairs);
@@ -141,9 +146,9 @@ class IncrementalEvolution
 
     void Start(const Simulator &sim, State &state, size_t &maxBond)
     {
-        // The local router needs only the last uses in each fixed fragment.
-        // Prepare these once so repeated layers with no releases take the ordinary path.
-        if (Simulators::UsesTwoSiteChainFusion(*sim) && !sim->IsRoutingLookaheadEnabled())
+        // Local routing reuses the release positions. Lookahead skips the
+        // last-use scan on every repetition of a fragment with no releases.
+        if (Simulators::UsesTwoSiteChainFusion(*sim))
         {
             if (initial_.events.empty())
                 initial_.completedPairs = Simulators::CompletedPairReleases(initial_.body->GetOperations(), sim->SwapGatesRelabelQubits());

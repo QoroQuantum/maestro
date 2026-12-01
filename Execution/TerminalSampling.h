@@ -110,7 +110,7 @@ bool SamplePreparedTerminal(const Circuits::Circuit<double> &input, const std::s
     // Lookahead routing (MPS/MPO swap planning, fusion) follows the circuit
     // that runs now, not one left over from a previous call.
     simulator->SetGatesCounter(0);
-    simulator->SetUpcomingGates(circuit.GetOperations());
+    simulator->SetUpcomingGatesThroughFlush(circuit.GetOperations());
     const auto executed = circuit.ExecuteNonMeasurements(simulator, state, maxBondDimension);
     const bool written = simulator->GetShotPrefixPolicy().writtenMeasurements;
     const auto measurements = circuit.GetTerminalReadout(executed, false, written);
@@ -219,7 +219,7 @@ bool SampleSharedHead(const Circuits::Circuit<double> &input, const std::shared_
     if (seed)
         head->SetSeed(*seed);
     head->SetGatesCounter(0);
-    head->SetUpcomingGates(circuit.GetOperations());
+    head->SetUpcomingGatesThroughFlush(circuit.GetOperations());
     auto executed = circuit.ExecuteNonMeasurements(head, state, maxBondDimension);
     const auto rest = circuit.RemoveExecutedOperations(executed);
     head->SaveState();
@@ -232,7 +232,7 @@ bool SampleSharedHead(const Circuits::Circuit<double> &input, const std::shared_
             state = savedBits;
         }
         head->SetGatesCounter(0);
-        head->SetUpcomingGates(rest->GetOperations());
+        head->SetUpcomingGatesThroughFlush(rest->GetOperations());
         rest->ExecutePhysicalOperations(head, state, maxBondDimension);
         write(shot, state);
     }

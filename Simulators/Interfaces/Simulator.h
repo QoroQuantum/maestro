@@ -519,6 +519,13 @@ class ISimulator : public IState, std::enable_shared_from_this<ISimulator>
     {
     }
 
+    // The caller will execute this gate sequence unchanged and flush at its end.
+    // Use SetUpcomingGates for a partial lookahead that can be followed by more gates.
+    virtual void SetUpcomingGatesThroughFlush(const std::vector<std::shared_ptr<Circuits::IOperation<double>>> &gates)
+    {
+        SetUpcomingGates(gates);
+    }
+
     /**
      * @brief Get a shared pointer to this object.
      *

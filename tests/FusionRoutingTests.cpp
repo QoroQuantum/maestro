@@ -230,6 +230,7 @@ static void CompletedPairRouting(bool mpo, bool gpu = false, bool doublePrecisio
 {
     const auto left = CF::CreateGate(Kind::kCXGateType, 0, 1), right = CF::CreateGate(Kind::kCXGateType, 2, 3);
     Check(CompletedPairReleases({left, right, left, right}, true).empty(), "disjoint fixed partners acquired a release schedule");
+    Check(CompletedPairReleases({CF::CreateGate(Kind::kCXGateType, 0, 2), left, right}, true).empty(), "the final disjoint layer acquired a release schedule");
 
     struct PairObserver : ISimulatorObserver
     {
@@ -326,12 +327,62 @@ static void CompletedPairRouting(bool mpo, bool gpu = false, bool doublePrecisio
         }
         // A caller can supply a window and then take a different path. Its
         // release positions must not split a repeatedly revisited pair.
-        sim->SetUpcomingGates(step->GetOperations());
+        sim->SetUpcomingGatesThroughFlush(step->GetOperations());
         observer->pairs.clear();
         for (size_t i = 0; i <= step->GetOperations().size(); ++i)
             sim->ApplyCX(0, 1);
         sim->Flush();
         Check(observer->pairs == std::vector<Types::qubits_vector>{{0, 1}}, "stale release positions split a pair after a window mismatch");
+
+        // A lookahead hint may end before the next gate on (0,1).
+        sim->SetUpcomingGates({left, right, CF::CreateGate(Kind::kCXGateType, 2, 4)});
+        observer->pairs.clear();
+        sim->ApplyCX(0, 1);
+        sim->ApplyCX(2, 3);
+        sim->ApplyCX(2, 4);
+        sim->ApplyCZ(0, 1);
+        sim->Flush();
+        Check(observer->pairs.size() == 3 && std::count(observer->pairs.begin(), observer->pairs.end(), Types::qubits_vector{0, 1}) == 1,
+              "a partial lookahead hint split a pair that continued beyond the hint");
+    }
+}
+
+static void CompletedPairRoutingSnapshots()
+{
+    const std::vector<Op> ops{CF::CreateGate(Kind::kHadamardGateType, 5), CF::CreateGate(Kind::kCXGateType, 0, 1), CF::CreateGate(Kind::kCXGateType, 2, 3),
+                              CF::CreateGate(Kind::kCXGateType, 2, 4)};
+    for (const bool matches : {false, true})
+    {
+        auto sim = SimulatorsFactory::CreateSimulator(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
+        sim->AllocateQubits(6);
+        sim->Initialize();
+        sim->SetLookaheadDepth(0);
+        sim->SetUpcomingGatesThroughFlush(ops);
+        if (matches)
+            sim->ApplyH(5);
+        else
+            sim->ApplyX(5);
+        sim->SaveState();
+        auto copy = sim->Clone();
+
+        const auto checkSuffix = [&](ISimulator &target) {
+            const auto before = target.GetGateFusionStatistics().backendGates;
+            target.ApplyCX(0, 1);
+            Check(target.GetGateFusionStatistics().backendGates == before + (matches ? 1 : 0),
+                  "a clone or restore lost the validity of the completed-pair schedule");
+            target.ApplyCX(2, 3);
+            target.ApplyCX(2, 4);
+            target.Flush();
+        };
+        checkSuffix(*sim);
+        checkSuffix(*copy);
+        // Replace the current window before restoring its saved predecessor.
+        if (matches)
+            sim->SetUpcomingGates({});
+        else
+            sim->SetUpcomingGatesThroughFlush(ops);
+        sim->RestoreState();
+        checkSuffix(*sim);
     }
 }
 
@@ -2497,6 +2548,7 @@ int main(int argc, char **argv)
         BoundaryPlanning();
         CompletedPairRouting(false);
         CompletedPairRouting(true);
+        CompletedPairRoutingSnapshots();
         LazyBoundedRoutingAndSharing<Private::QCSimMPSSimulator>(12);
         LazyBoundedRoutingAndSharing<Private::QCSimMPOSimulator>(6);
         InactiveRoutingViewLifetime<Private::QCSimMPSSimulator>(12);

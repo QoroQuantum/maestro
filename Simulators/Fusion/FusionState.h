@@ -238,10 +238,12 @@ class FusionState : public ISimulator
 
     void SetUpcomingGates(const std::vector<std::shared_ptr<Circuits::IOperation<double>>> &gates) override
     {
-        Flush();
-        sources_ = gates;
-        sourceIndex_ = 0;
-        RebuildPlan();
+        SetFusionWindow(gates, false);
+    }
+
+    void SetUpcomingGatesThroughFlush(const std::vector<std::shared_ptr<Circuits::IOperation<double>>> &gates) override
+    {
+        SetFusionWindow(gates, true);
     }
 
     const std::vector<std::shared_ptr<Circuits::IOperation<double>>> &GetUpcomingRoutingOperations() const override
@@ -312,6 +314,7 @@ class FusionState : public ISimulator
         ready_ = false;
         sourceIndex_ = 0;
         sources_.clear();
+        completeFusionWindow_ = false;
         routingPlan_.reset();
         backendRoutingInstalled_ = false;
         saved_.reset();
@@ -328,7 +331,7 @@ class FusionState : public ISimulator
     {
         Flush();
         immediate_->SaveState();
-        saved_ = Context{sourceIndex_, sources_, normKnown_};
+        saved_ = Context{sourceIndex_, sources_, normKnown_, completeFusionWindow_};
     }
 
     void RestoreState() override
@@ -345,6 +348,7 @@ class FusionState : public ISimulator
             sourceIndex_ = saved_->source;
             sources_ = saved_->operations;
             normKnown_ = saved_->normKnown;
+            completeFusionWindow_ = saved_->completeFusionWindow;
         }
         RebuildPlan();
     }
@@ -354,7 +358,7 @@ class FusionState : public ISimulator
         Flush();
         immediate_->SaveStateToInternalDestructive();
         if (UsesDestructiveStateStorage())
-            destructiveSaved_ = Context{sourceIndex_, sources_, normKnown_};
+            destructiveSaved_ = Context{sourceIndex_, sources_, normKnown_, completeFusionWindow_};
     }
 
     void RestoreInternalDestructiveSavedState() override
@@ -369,6 +373,7 @@ class FusionState : public ISimulator
             sourceIndex_ = destructiveSaved_->source;
             sources_ = destructiveSaved_->operations;
             normKnown_ = destructiveSaved_->normKnown;
+            completeFusionWindow_ = destructiveSaved_->completeFusionWindow;
             destructiveSaved_.reset();
         }
         RebuildPlan();
@@ -994,6 +999,7 @@ class FusionState : public ISimulator
         copy.ready_ = ready_;
         copy.sources_ = sources_;
         copy.sourceIndex_ = sourceIndex_;
+        copy.completeFusionWindow_ = completeFusionWindow_;
         copy.saved_ = saved_;
         copy.destructiveSaved_ = destructiveSaved_;
         copy.readBlocksFirst_ = readBlocksFirst_;
@@ -1105,10 +1111,13 @@ class FusionState : public ISimulator
             // Local routing has no fusion plan to validate. Only the gate kind and
             // operands matter for last use; avoid constructing its matrix or parameters.
             const auto index = static_cast<size_t>(sourceIndex_);
-            const auto *expected = index < sources_.size() ? static_cast<const Circuits::IQuantumGate<> *>(sources_[index].get()) : nullptr;
+            const auto *expected = index < sources_.size() ? dynamic_cast<const Circuits::IQuantumGate<> *>(sources_[index].get()) : nullptr;
             if (!expected || expected->GetGateType() != gate.kind || expected->GetNumQubits() != gate.qubits.size() ||
                 expected->GetQubit(0) != gate.qubits[0] || (gate.qubits.size() == 2 && expected->GetQubit(1) != gate.qubits[1]))
+            {
                 pairReleases_.reset();
+                completeFusionWindow_ = false;
+            }
         }
         if ((!channelBlocks_.empty() && FuseGateWithChannelBlocks(gate)) || (!trajectoryBlocks_.empty() && FuseGateWithTrajectoryBlocks(gate)))
         {
@@ -1765,6 +1774,7 @@ class FusionState : public ISimulator
         long long source;
         std::vector<Operation> operations;
         bool normKnown = true;
+        bool completeFusionWindow = false;
     };
 
     struct Planned
@@ -1828,6 +1838,7 @@ class FusionState : public ISimulator
     void InvalidatePlan()
     {
         planValid_ = false;
+        completeFusionWindow_ = false;
         pairReleases_.reset();
         routingPlan_.reset();
         if (IsGateFusionEnabled() && backendRoutingInstalled_)
@@ -1837,12 +1848,22 @@ class FusionState : public ISimulator
         }
     }
 
+    void SetFusionWindow(const std::vector<Operation> &gates, bool throughFlush)
+    {
+        Flush();
+        sources_ = gates;
+        sourceIndex_ = 0;
+        completeFusionWindow_ = throughFlush;
+        RebuildPlan();
+    }
+
     void RebuildPlan()
     {
         routingPlan_.reset();
-        pairReleases_ = PreparePairReleases();
         planIndex_ = 0;
         planValid_ = false;
+        pairReleases_.reset();
+        pairReleases_ = PreparePairReleases();
         if (!IsGateFusionEnabled())
         {
             if (!sources_.empty() || backendRoutingInstalled_)
@@ -1862,7 +1883,7 @@ class FusionState : public ISimulator
 
     std::shared_ptr<const std::vector<bool>> PreparePairReleases() const
     {
-        if (sources_.empty() || !UsesTwoSiteChainFusion(*this))
+        if (!completeFusionWindow_ || sources_.empty() || !UsesTwoSiteChainFusion(*this))
             return {};
 
         const auto releases = CompletedPairReleases(sources_, SwapGatesRelabelQubits());
@@ -2002,6 +2023,7 @@ class FusionState : public ISimulator
     bool readBlocksFirst_ = false;
     long long sourceIndex_ = 0;
     std::vector<Operation> sources_;
+    bool completeFusionWindow_ = false;
     std::shared_ptr<const std::vector<bool>> pairReleases_;
     // Gate/index metadata is immutable after preparation and can be shared by
     // compatible clones. Execution cursors and the pending fusion cache stay local.

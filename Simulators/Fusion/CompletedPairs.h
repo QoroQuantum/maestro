@@ -32,8 +32,7 @@ inline std::vector<std::pair<size_t, Types::qubit_t>> CompletedPairReleases(cons
 
     std::unordered_map<Types::qubit_t, LastUse> last;
     std::vector<std::pair<size_t, Types::qubit_t>> releases;
-    size_t lastRoutedPair = 0;
-    bool changedPartner = false;
+    size_t lastEvictedPair = 0;
     for (size_t i = operations.size(); i-- > 0;)
     {
         const auto *gate = dynamic_cast<const Circuits::IQuantumGate<> *>(operations[i].get());
@@ -53,17 +52,16 @@ inline std::vector<std::pair<size_t, Types::qubit_t>> CompletedPairReleases(cons
             // Both operands must have this pair as their final two-site interaction.
             // Any remaining one-site gates can join it through the later final use.
             const auto end = std::max(a.index, b.index);
-            if (!a.partner && !b.partner && end < lastRoutedPair)
+            if (!a.partner && !b.partner && end < lastEvictedPair)
                 releases.emplace_back(end, first);
-            lastRoutedPair = std::max(lastRoutedPair, i);
+            // A later pair only overtakes this one if a partner change forces it
+            // out of the cache. Other terminal pairs can all wait for the flush.
+            if ((a.partner && *a.partner != second) || (b.partner && *b.partner != first))
+                lastEvictedPair = std::max(lastEvictedPair, i);
         }
-        changedPartner |= (a.partner && *a.partner != second) || (b.partner && *b.partner != first);
         a.partner = second;
         b.partner = first;
     }
-    // Disjoint pairs never evict each other from the fusion cache.
-    if (!changedPartner)
-        return {};
     std::sort(releases.begin(), releases.end());
     return releases;
 }

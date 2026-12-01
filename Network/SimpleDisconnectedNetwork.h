@@ -3890,7 +3890,7 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
                     // A suffix keeps its source order. The sampler installs the
                     // executed window after restore; only fusion needs a view now.
                     if (freshRegister || sim->IsGateFusionEnabled())
-                        sim->SetUpcomingGates(dcirc->GetOperations());
+                        sim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                     // Measurements and resets enter the model of a backend that reports them (the QCSim chains).
                     const bool tracksDisentangling = sim->GetType() == Simulators::SimulatorType::kQCSim;
                     const bool circuitHasDisentangle =
@@ -3984,7 +3984,7 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
                         // The CPU window installed before layout planning has not
                         // changed. Its routing setters already refresh the plan.
                         if (freshRegister && sim->GetType() != Simulators::SimulatorType::kQCSim)
-                            sim->SetUpcomingGates(dcirc->GetOperations());
+                            sim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                     }
                     return true;
                 }

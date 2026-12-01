@@ -182,7 +182,7 @@ template <typename Time = Types::time_type> class ExecuteJob
                     // auto circ =
                     // std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
                     // circ->ConvertForCutting();
-                    optSim->SetUpcomingGates(dcirc->GetOperations());
+                    optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                 }
                 // The snapshot must describe the suffix executed by every shot.
                 if (!hasMeasurementsOnlyAtEnd && curCnt > 1)
@@ -348,7 +348,7 @@ template <typename Time = Types::time_type> class ExecuteJob
                         // auto circ =
                         // std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
                         // circ->ConvertForCutting();
-                        optSim->SetUpcomingGates(dcirc->GetOperations());
+                        optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                     }
                     if (!hasMeasurementsOnlyAtEnd && curCnt > 1)
                         optSim->SaveState();
@@ -377,7 +377,7 @@ template <typename Time = Types::time_type> class ExecuteJob
                         // auto circ =
                         // std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
                         // circ->ConvertForCutting();
-                        optSim->SetUpcomingGates(dcirc->GetOperations());
+                        optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                     }
                     if (!hasMeasurementsOnlyAtEnd && curCnt > 1)
                         optSim->SaveState();
@@ -391,7 +391,7 @@ template <typename Time = Types::time_type> class ExecuteJob
                         // auto circ =
                         // std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
                         // circ->ConvertForCutting();
-                        optSim->SetUpcomingGates(dcirc->GetOperations());
+                        optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                     }
                 }
             }
@@ -431,7 +431,7 @@ template <typename Time = Types::time_type> class ExecuteJob
                     // auto circ =
                     // std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
                     // circ->ConvertForCutting();
-                    optSim->SetUpcomingGates(dcirc->GetOperations());
+                    optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                 }
                 if (!hasMeasurementsOnlyAtEnd && curCnt > 1)
                     optSim->SaveState();
@@ -727,7 +727,7 @@ template <typename Time = Types::time_type> class ExecuteJob
                                                                 : std::vector<long long int>();
                     if (ordered != dcirc)
                         dcirc->SetOperations(ordered->GetOperations());
-                    sim->SetUpcomingGates(dcirc->GetOperations());
+                    sim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                     // Measurements and resets enter the model of a backend that reports them (the QCSim chains).
                     const bool tracksDisentangling = sim->GetType() == Simulators::SimulatorType::kQCSim;
                     const bool circuitHasDisentangle =
@@ -821,7 +821,7 @@ template <typename Time = Types::time_type> class ExecuteJob
                         // from before layout planning. Its setters refresh callbacks
                         // and fusion plans; reinstalling it repeats that preparation.
                         if (sim->GetType() != Simulators::SimulatorType::kQCSim)
-                            sim->SetUpcomingGates(dcirc->GetOperations());
+                            sim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                     }
                 }
             }
