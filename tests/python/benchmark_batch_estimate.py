@@ -1,4 +1,4 @@
-"""Time QASM2 estimation end to end on reproducible QAOA circuits.
+"""Time QASM2 estimation end to end on QAOA sweeps and mixed circuit layouts.
 
     python tests/python/benchmark_batch_estimate.py
     python tests/python/benchmark_batch_estimate.py --methods exact batch mps
@@ -6,8 +6,9 @@
 
 The last command also runs on builds predating batch_estimate. Use a small
 register on those builds because their ordinary RZZ cone can span the register.
-Each measurement includes QASM parsing. Circuit generation, reference checks,
-and creation of the Python thread pool are outside the timed interval.
+The default includes QASM parsing. Use --input circuits to measure pre-parsed
+circuit objects. Circuit generation, reference checks, and creation of the
+Python thread pool are outside the timed interval.
 """
 
 import argparse
@@ -42,6 +43,29 @@ def zz(width, edge):
     return "".join("Z" if q in edge else "I" for q in range(width))
 
 
+def mixed_circuits(rows, rng):
+    """Interleave two repeated layouts and a different wire permutation every third row."""
+    width = 12
+    terms = ["I" * q + "XYZ"[q % 3] + "I" * (width - q - 1) for q in range(width)]
+    terms += [zz(width, (q, q + 1)) for q in range(0, width - 1, 2)]
+    circuits = []
+    for row in range(rows):
+        layout = row % 3
+        wires = list(range(width))
+        if layout == 2:
+            rng.shuffle(wires)
+        lines = ['OPENQASM 2.0;', 'include "qelib1.inc";', f'qreg q[{width}];']
+        for layer in range(2 + layout):
+            rotation = ("rx", "ry", "rz")[layer % 3]
+            for q in wires:
+                lines.append(f"{rotation}({rng.uniform(-1.5, 1.5)}) q[{q}];")
+            for i in range(layer % 2, width - 1, 2):
+                a, b = wires[i], wires[i + 1]
+                lines.append(f"cx q[{a}],q[{b}];" if layout != 1 else f"cz q[{b}],q[{a}];")
+        circuits.append("\n".join(lines))
+    return width, terms, circuits
+
+
 def reference_values(maestro, edges, angles, config):
     # Each cost layer can grow a ZZ observable by at most one graph hop.
     # Simulate that neighborhood directly with all Maestro reductions disabled.
@@ -70,11 +94,7 @@ def time_method(workload, method, args):
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     import maestro
 
-    width, edges, depth = graph(workload, args.grid_side, args.ring_qubits)
     rng = random.Random(71)
-    angles = [[(rng.uniform(.2, 1.4), rng.uniform(.2, 1.4)) for _ in range(depth)] for _ in range(args.rows)]
-    circuits = [circuit(width, edges, row) for row in angles]
-    terms = [zz(width, edge) for edge in edges]
     common = dict(simulator_type=maestro.SimulatorType.QCSim, fixed_backend=True,
                   auto_reduce=False, precision="double", gate_fusion=True)
     dense = dict(**common, simulation_type=maestro.SimulationType.Statevector)
@@ -82,8 +102,22 @@ def time_method(workload, method, args):
     batch = maestro.SimulatorConfig(**dense, max_cluster_qubits=args.batch_max_cluster_qubits)
     mps = maestro.SimulatorConfig(**common, simulation_type=maestro.SimulationType.MatrixProductState,
                                  max_bond_dimension=64, enable_causal_cone_reduction=False)
-    references = reference_values(maestro, edges, angles,
-                                  maestro.SimulatorConfig(**dense, enable_causal_cone_reduction=False))
+    reference = maestro.SimulatorConfig(**dense, enable_causal_cone_reduction=False)
+    if workload == "mixed-12":
+        width, terms, circuits = mixed_circuits(args.rows, rng)
+        references = {(r, t): value for r, source in enumerate(circuits)
+                      for t, value in enumerate(maestro.simple_estimate(source, terms, reference)["expectation_values"])}
+        if any(not math.isfinite(value) for value in references.values()):
+            raise ValueError("Nonfinite unreduced statevector reference for a mixed circuit")
+    else:
+        width, edges, depth = graph(workload, args.grid_side, args.ring_qubits)
+        angles = [[(rng.uniform(.2, 1.4), rng.uniform(.2, 1.4)) for _ in range(depth)] for _ in range(args.rows)]
+        circuits = [circuit(width, edges, row) for row in angles]
+        terms = [zz(width, edge) for edge in edges]
+        references = reference_values(maestro, edges, angles, reference)
+    if args.input == "circuits":
+        parser = maestro.QasmToCirc()
+        circuits = [parser.parse_and_translate(source) for source in circuits]
     samples = []
     plan_stats = {}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
@@ -111,7 +145,7 @@ def time_method(workload, method, args):
                 raise ValueError(f"{method} disagrees with the unreduced statevector by {error}")
             if trial:
                 samples.append(round(elapsed, 3))
-    print(json.dumps(dict(workload=workload, method=method, qubits=width, terms=len(terms),
+    print(json.dumps(dict(workload=workload, method=method, input=args.input, qubits=width, terms=len(terms),
                           rows=args.rows, workers=args.workers, median_ms=median(samples),
                           trials_ms=samples, max_reference_error=error, **plan_stats)), flush=True)
     return rows
@@ -138,8 +172,9 @@ def benchmark(workload, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--methods", nargs="+", choices=("exact", "batch", "mps"), default=("exact", "batch"))
+    parser.add_argument("--input", choices=("qasm", "circuits"), default="qasm")
     workloads = ("grid-p1", "grid-p2", "ring-p1")
-    parser.add_argument("--workloads", nargs="+", choices=workloads, default=workloads)
+    parser.add_argument("--workloads", nargs="+", choices=(*workloads, "mixed-12"), default=workloads)
     parser.add_argument("--grid-side", type=int, default=10)
     parser.add_argument("--ring-qubits", type=int, default=100)
     parser.add_argument("--rows", type=int, default=32)

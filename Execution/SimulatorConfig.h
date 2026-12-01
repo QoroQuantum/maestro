@@ -469,7 +469,7 @@ inline long double BatchTensorWorkerBytes(bool mpo, size_t qubits, size_t bond_c
         rank = next;
         ++edge;
     }
-    const long double middle = qubits - 2 * edge;
+    const auto middle = static_cast<long double>(qubits - 2 * edge);
     adjacent_products += middle * rank * rank;
     squared_ranks += (middle + 1) * rank * rank;
     ranks += (middle + 1) * rank;
