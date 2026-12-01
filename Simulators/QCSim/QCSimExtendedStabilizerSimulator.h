@@ -32,6 +32,8 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
     {
         if (nrQubits != 0)
         {
+            InvalidateReadout();
+            checkpointComponents = 0;
             InitializeSamplingSeed();
             {
                 extendedStabilizer = std::make_unique<Simulators::QCSimExtendedStabilizer>(nrQubits);
@@ -47,7 +49,8 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
     void Reset() override
     {
         if (extendedStabilizer)
-            extendedStabilizer->Reset(nrQubits);
+            MutableState().Reset(nrQubits);
+        checkpointComponents = 0;
         upcomingGateIndex = 0;
     }
 
@@ -120,6 +123,8 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
 
     void Clear() override
     {
+        InvalidateReadout();
+        checkpointComponents = 0;
         extendedStabilizer = nullptr;
         nrQubits = 0;
         upcomingGateIndex = 0;
@@ -138,7 +143,7 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
         {
             for (size_t qubit : qubits)
             {
-                if (extendedStabilizer->Measure(qubit))
+                if (MutableState().Measure(qubit))
                     res |= mask;
                 mask <<= 1;
             }
@@ -154,7 +159,7 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
         DontNotify();
         {
             for (size_t q = 0; q < qubits.size(); ++q)
-                if (extendedStabilizer->Measure(qubits[q]))
+                if (MutableState().Measure(qubits[q]))
                     res[q] = true;
         }
         Notify();
@@ -167,8 +172,8 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
         DontNotify();
         {
             for (size_t qubit : qubits)
-                if (extendedStabilizer->Measure(qubit))
-                    extendedStabilizer->ApplyX(qubit);
+                if (MutableState().Measure(qubit))
+                    MutableState().ApplyX(qubit);
         }
         Notify();
         NotifyObservers(qubits);
@@ -269,13 +274,14 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
     void SaveState() override
     {
         extendedStabilizer->SaveState();
+        checkpointComponents = extendedStabilizer->GetFrames().front().GetFrameSize();
     }
 
     // QCSim saves its policy with the state and restores it. The configuration
     // decides the policy here, so one set since SaveState is put back.
     void RestoreState() override
     {
-        extendedStabilizer->RestoreState();
+        MutableState().RestoreState();
         ApplyPruningPolicy();
     }
 
@@ -283,7 +289,7 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
     {
         enableMultithreading = multithreading;
         if (extendedStabilizer)
-            extendedStabilizer->SetMultithreading(multithreading);
+            MutableState().SetMultithreading(multithreading);
     }
 
     Types::qubit_t MeasureNoCollapse() override
@@ -293,202 +299,196 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
                          "number of bits in the Types::qubit_t type, the outcome will be "
                          "undefined"
                       << std::endl;
-        const auto bits = MeasureNoCollapseMany();
-        Types::qubit_t result = 0;
-        for (size_t qubit = 0; qubit < std::min<size_t>(bits.size(), std::numeric_limits<Types::qubit_t>::digits); ++qubit)
-            if (bits[qubit])
-                result |= Types::BitAt(qubit);
-        return result;
+        if (nrQubits > std::min(std::numeric_limits<size_t>::digits, std::numeric_limits<Types::qubit_t>::digits))
+        {
+            const auto bits = MeasureNoCollapseMany();
+            return Utils::Sampling::Outcome<false>(bits.size(), [&](size_t q) { return bits[q]; });
+        }
+        return SampleFullRegister<false>();
     }
 
     std::vector<bool> MeasureNoCollapseMany() override
     {
-        if (nrQubits == 0)
-            return {};
-        std::vector<size_t> qubits(nrQubits);
-        std::iota(qubits.begin(), qubits.end(), size_t{0});
-        // Keep sampling on its own seeded stream, including when a snapshot exists.
-        auto sampler = extendedStabilizer->CloneWithSeed(rng());
-        return sampler->SampleCountsMany(qubits, 1).begin()->first;
+        return SampleFullRegister<true>();
     }
 
     void ApplyP(Types::qubit_t qubit, double lambda) override
     {
-        extendedStabilizer->ApplyP(qubit, lambda);
+        MutableState().ApplyP(qubit, lambda);
         NotifyObservers({qubit});
     }
 
     void ApplyX(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplyX(qubit);
+        MutableState().ApplyX(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplyY(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplyY(qubit);
+        MutableState().ApplyY(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplyZ(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplyZ(qubit);
+        MutableState().ApplyZ(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplyH(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplyH(qubit);
+        MutableState().ApplyH(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplyS(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplyS(qubit);
+        MutableState().ApplyS(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplySDG(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplySDG(qubit);
+        MutableState().ApplySDG(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplyT(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplyT(qubit);
+        MutableState().ApplyT(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplyTDG(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplyTDG(qubit);
+        MutableState().ApplyTDG(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplySx(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplySX(qubit);
+        MutableState().ApplySX(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplySxDAG(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplySXDG(qubit);
+        MutableState().ApplySXDG(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplyK(Types::qubit_t qubit) override
     {
-        extendedStabilizer->ApplyK(qubit);
+        MutableState().ApplyK(qubit);
         NotifyObservers({qubit});
     }
 
     void ApplyRx(Types::qubit_t qubit, double theta) override
     {
-        extendedStabilizer->ApplyRX(qubit, theta);
+        MutableState().ApplyRX(qubit, theta);
         NotifyObservers({qubit});
     }
 
     void ApplyRy(Types::qubit_t qubit, double theta) override
     {
-        extendedStabilizer->ApplyRY(qubit, theta);
+        MutableState().ApplyRY(qubit, theta);
         NotifyObservers({qubit});
     }
 
     void ApplyRz(Types::qubit_t qubit, double theta) override
     {
-        extendedStabilizer->ApplyRZ(qubit, theta);
+        MutableState().ApplyRZ(qubit, theta);
         NotifyObservers({qubit});
     }
 
     void ApplyU(Types::qubit_t qubit, double theta, double phi, double lambda, double gamma) override
     {
-        extendedStabilizer->ApplyU(qubit, theta, phi, lambda, gamma);
+        MutableState().ApplyU(qubit, theta, phi, lambda, gamma);
         NotifyObservers({qubit});
     }
 
     void ApplyCX(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit) override
     {
-        extendedStabilizer->ApplyCX(ctrl_qubit, tgt_qubit);
+        MutableState().ApplyCX(ctrl_qubit, tgt_qubit);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
     void ApplyCY(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit) override
     {
-        extendedStabilizer->ApplyCY(ctrl_qubit, tgt_qubit);
+        MutableState().ApplyCY(ctrl_qubit, tgt_qubit);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
     void ApplyCZ(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit) override
     {
-        extendedStabilizer->ApplyCZ(ctrl_qubit, tgt_qubit);
+        MutableState().ApplyCZ(ctrl_qubit, tgt_qubit);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
     void ApplyCP(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit, double lambda) override
     {
-        extendedStabilizer->ApplyCP(ctrl_qubit, tgt_qubit, lambda);
+        MutableState().ApplyCP(ctrl_qubit, tgt_qubit, lambda);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
     void ApplyCRx(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit, double theta) override
     {
-        extendedStabilizer->ApplyCRX(ctrl_qubit, tgt_qubit, theta);
+        MutableState().ApplyCRX(ctrl_qubit, tgt_qubit, theta);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
     void ApplyCRy(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit, double theta) override
     {
-        extendedStabilizer->ApplyCRY(ctrl_qubit, tgt_qubit, theta);
+        MutableState().ApplyCRY(ctrl_qubit, tgt_qubit, theta);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
     void ApplyCRz(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit, double theta) override
     {
-        extendedStabilizer->ApplyCRZ(ctrl_qubit, tgt_qubit, theta);
+        MutableState().ApplyCRZ(ctrl_qubit, tgt_qubit, theta);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
     void ApplyCH(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit) override
     {
-        extendedStabilizer->ApplyCH(ctrl_qubit, tgt_qubit);
+        MutableState().ApplyCH(ctrl_qubit, tgt_qubit);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
     void ApplyCSx(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit) override
     {
-        extendedStabilizer->ApplyCSX(ctrl_qubit, tgt_qubit);
+        MutableState().ApplyCSX(ctrl_qubit, tgt_qubit);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
     void ApplyCSxDAG(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit) override
     {
-        extendedStabilizer->ApplyCSXDAG(ctrl_qubit, tgt_qubit);
+        MutableState().ApplyCSXDAG(ctrl_qubit, tgt_qubit);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
     void ApplySwap(Types::qubit_t qubit0, Types::qubit_t qubit1) override
     {
-        extendedStabilizer->ApplySWAP(qubit0, qubit1);
+        MutableState().ApplySWAP(qubit0, qubit1);
         NotifyObservers({qubit1, qubit0});
     }
 
     void ApplyCCX(Types::qubit_t qubit0, Types::qubit_t qubit1, Types::qubit_t qubit2) override
     {
-        extendedStabilizer->ApplyCCX(qubit0, qubit1, qubit2);
+        MutableState().ApplyCCX(qubit0, qubit1, qubit2);
         NotifyObservers({qubit2, qubit1, qubit0});
     }
 
     void ApplyCSwap(Types::qubit_t ctrl_qubit, Types::qubit_t qubit0, Types::qubit_t qubit1) override
     {
-        extendedStabilizer->ApplyCSwap(ctrl_qubit, qubit0, qubit1);
+        MutableState().ApplyCSwap(ctrl_qubit, qubit0, qubit1);
         NotifyObservers({qubit1, qubit0, ctrl_qubit});
     }
 
     void ApplyCU(Types::qubit_t ctrl_qubit, Types::qubit_t tgt_qubit, double theta, double phi, double lambda, double gamma) override
     {
-        extendedStabilizer->ApplyCU(ctrl_qubit, tgt_qubit, theta, phi, lambda, gamma);
+        MutableState().ApplyCU(ctrl_qubit, tgt_qubit, theta, phi, lambda, gamma);
         NotifyObservers({tgt_qubit, ctrl_qubit});
     }
 
@@ -512,6 +512,7 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
         if (extendedStabilizer)
         {
             cloned->extendedStabilizer = extendedStabilizer->Clone();
+            cloned->checkpointComponents = checkpointComponents;
             cloned->ApplyPruningPolicy();
         }
         if (configuration.IsSet("seed"))
@@ -522,6 +523,105 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
     }
 
   protected:
+    void InvalidateReadout()
+    {
+        readoutWorkspace.reset();
+        affineReadout.reset();
+    }
+
+    Simulators::QCSimExtendedStabilizer &MutableState()
+    {
+        InvalidateReadout();
+        return *extendedStabilizer;
+    }
+
+    bool UsePreparedFullReadout() const
+    {
+        // A single draw on a small register costs less than preparing the measurement images.
+        if (nrQubits < 40)
+            return false;
+        // A diagonal image needs no tableau update. If every nonzero X mask is the same (e.g. GHZ),
+        // just one sequential measurement makes all the remaining images diagonal. Probe adjacent
+        // pairs in four parts of the register to limit the cost on large states.
+        const auto &basis = extendedStabilizer->GetFrames().front().cliffordBasis;
+        size_t first = nrQubits;
+        for (size_t group = 0; group < 4; ++group)
+            for (size_t offset = 0; offset < 2; ++offset)
+            {
+                const size_t q = (nrQubits / 4) * group + offset;
+                const auto image = basis.ImageZ(q);
+                const auto *begin = image.X.words, *end = begin + image.Words();
+                if (std::none_of(begin, end, [](auto word) { return word != 0; }))
+                    continue;
+                if (first != nrQubits && !std::equal(begin, end, basis.ImageZ(first).X.words))
+                    return true;
+                first = q;
+            }
+        return false;
+    }
+
+    // A single component is uniform on its affine support. The selected-output construction
+    // consumes a fair draw for each independent bit in sequential measurement order.
+    template <bool Many> typename Utils::Sampling::Counts<Many>::key_type SampleSingleWordAffine(uint64_t seed)
+    {
+        if (!affineReadout)
+        {
+            std::vector<size_t> qubits(nrQubits);
+            std::iota(qubits.begin(), qubits.end(), size_t{0});
+            const auto &frame = extendedStabilizer->GetFrames().front();
+            auto distribution = std::make_unique<QC::Clifford::detail::BasisDistribution>();
+            distribution->BuildFromInverse(frame.cliffordBasis.ZImages(), qubits, frame.signs.LabelWords(0));
+            affineReadout = std::move(distribution);
+        }
+        std::mt19937_64 engine(seed);
+        std::uniform_real_distribution<double> uniform;
+        auto coin = [&](auto &generator) { return uniform(generator) < 0.5; };
+        std::vector<QC::ExtendedFrame::Word> bits(1);
+        affineReadout->SampleInto(bits, engine, coin);
+        return Utils::Sampling::Outcome<Many>(nrQubits, [&](size_t q) { return (bits.front() >> q) & 1; });
+    }
+
+    template <bool Many> typename Utils::Sampling::Counts<Many>::key_type SampleFullRegister()
+    {
+        if (nrQubits == 0)
+            return {};
+        if (!extendedStabilizer || extendedStabilizer->GetNrQubits() != nrQubits)
+            throw std::runtime_error("The extended-stabilizer register is not initialized at its allocated width");
+        // Each read draws one seed from the sampling stream and preserves the live state and its checkpoint.
+        const auto seed = rng();
+        if (nrQubits <= std::numeric_limits<QC::ExtendedFrame::Word>::digits && SingleBasisComponent())
+            return SampleSingleWordAffine<Many>(seed);
+
+        const auto measure = [&](auto &sampler) { return Utils::Sampling::Outcome<Many>(nrQubits, [&](size_t q) { return sampler.Measure(q); }); };
+        if (readoutWorkspace)
+        {
+            readoutWorkspace->RestoreState();
+            readoutWorkspace->SetSeed(seed);
+            return measure(*readoutWorkspace);
+        }
+
+        auto sampler = extendedStabilizer->CloneWithSeed(seed);
+        if (!UsePreparedFullReadout())
+        {
+            // Reuse the native frame buffers on repeated small reads. Both the live and saved frames
+            // influence the capacity of a clone, even after its private checkpoint is overwritten.
+            if (nrQubits <= 256 && checkpointComponents <= 256 && extendedStabilizer->GetFrames().front().GetFrameSize() <= 256)
+            {
+                sampler->SaveState();
+                readoutWorkspace = std::move(sampler);
+                return measure(*readoutWorkspace);
+            }
+            return measure(*sampler);
+        }
+
+        std::vector<size_t> qubits(nrQubits);
+        std::iota(qubits.begin(), qubits.end(), size_t{0});
+        if constexpr (Many)
+            return sampler->SampleCountsMany(qubits, 1).begin()->first;
+        else
+            return sampler->SampleCounts(qubits, 1).begin()->first;
+    }
+
     // Gives the state the policy of the configuration, unless it has it.
     void ApplyPruningPolicy()
     {
@@ -530,7 +630,7 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
         const auto &current = extendedStabilizer->GetApproximationPolicy();
         if (current.mode != pruningPolicy.mode || current.amplitudeTolerance != pruningPolicy.amplitudeTolerance ||
             current.maxComponents != pruningPolicy.maxComponents)
-            extendedStabilizer->SetApproximationPolicy(pruningPolicy);
+            MutableState().SetApproximationPolicy(pruningPolicy);
     }
 
     template <bool Many> bool TryMarginalCounts(const Types::qubits_vector &qubits, size_t shots, Utils::Sampling::Counts<Many> &counts)
@@ -718,6 +818,9 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
     }
 
     std::unique_ptr<Simulators::QCSimExtendedStabilizer> extendedStabilizer;
+    std::unique_ptr<Simulators::QCSimExtendedStabilizer> readoutWorkspace;
+    std::unique_ptr<QC::Clifford::detail::BasisDistribution> affineReadout;
+    size_t checkpointComponents = 0;
     // The policy of the configuration, kept so that RestoreState compares it
     // without parsing. Configure is the only writer of the two settings.
     // Exact until one of them is set.
