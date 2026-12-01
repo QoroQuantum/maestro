@@ -79,13 +79,13 @@ def time_method(workload, method, args):
                   auto_reduce=False, precision="double", gate_fusion=True)
     dense = dict(**common, simulation_type=maestro.SimulationType.Statevector)
     exact = maestro.SimulatorConfig(**dense, enable_observable_clustering=True, max_cluster_qubits=8)
-    batch = maestro.SimulatorConfig(**dense)
+    batch = maestro.SimulatorConfig(**dense, max_cluster_qubits=args.batch_max_cluster_qubits)
     mps = maestro.SimulatorConfig(**common, simulation_type=maestro.SimulationType.MatrixProductState,
                                  max_bond_dimension=64, enable_causal_cone_reduction=False)
     references = reference_values(maestro, edges, angles,
                                   maestro.SimulatorConfig(**dense, enable_causal_cone_reduction=False))
     samples = []
-    batch_stats = {}
+    plan_stats = {}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         for trial in range(1 + args.repeats):
             start = perf_counter()
@@ -98,7 +98,10 @@ def time_method(workload, method, args):
                 rows = [response["expectation_values"] for response in responses]
             elapsed = (perf_counter() - start) * 1000
             if method == "batch":
-                batch_stats = {key: result[key] for key in ("batched_jobs", "batched_terms", "fallback_circuits", "max_cone_qubits")}
+                plan_stats = {key: result[key] for key in ("batched_jobs", "batched_terms", "fallback_circuits", "max_cone_qubits")}
+            elif method == "exact":
+                plan_stats = dict(cluster_counts=sorted({r["clusters_count"] for r in responses}),
+                                  max_cluster_qubits=max(r["largest_cluster_qubits"] for r in responses))
             if len(rows) != len(circuits) or any(len(row) != len(terms) for row in rows):
                 raise ValueError(f"{method} returned the wrong number of rows or terms")
             if any(not math.isfinite(value) for row in rows for value in row):
@@ -110,7 +113,7 @@ def time_method(workload, method, args):
                 samples.append(round(elapsed, 3))
     print(json.dumps(dict(workload=workload, method=method, qubits=width, terms=len(terms),
                           rows=args.rows, workers=args.workers, median_ms=median(samples),
-                          trials_ms=samples, max_reference_error=error, **batch_stats)), flush=True)
+                          trials_ms=samples, max_reference_error=error, **plan_stats)), flush=True)
     return rows
 
 
@@ -142,6 +145,8 @@ def main():
     parser.add_argument("--rows", type=int, default=32)
     parser.add_argument("--workers", type=int, default=32)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--batch-max-cluster-qubits", type=int,
+                        help="Set the native batch cone limit and ordinary fallback clustering budget (default: backend policy).")
     args = parser.parse_args()
     if min(args.rows, args.workers, args.repeats) < 1 or args.grid_side < 2 or args.ring_qubits < 3:
         parser.error("Use positive row, worker and trial counts, a grid side >= 2 and a ring width >= 3.")

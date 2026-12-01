@@ -476,7 +476,7 @@ from a persistent thread pool with an eight-qubit clustering budget.
 runs each full circuit with a maximum bond dimension of 64.
 
 The host was an Intel Core i9-13900KS with 32 logical processors, running
-Windows x64, Python 3.11.4 and a Release build of Maestro `650cbfa0`
+Windows x64, Python 3.11.4 and a Release build of Maestro `b2cca946`
 with QCSim `396e1118` and OpenBLAS 0.3.34.
 All methods use double precision, gate fusion, `auto_reduce=False`
 and up to 32 outer workers. The thread pool uses one OpenMP thread per call.
@@ -485,16 +485,17 @@ OpenBLAS uses one thread. Wall times include QASM parsing.
 
 | 100-qubit workload | ZZ terms per circuit | Whole MPS | Concurrent exact | Batch | Exact / batch |
 |---|---:|---:|---:|---:|---:|
-| 10 × 10 grid, p = 1 | 180 | 6,427.75 ms | 41.15 ms | 23.57 ms | 1.75× |
-| 10 × 10 grid, p = 2 | 180 | 25,150.73 ms | 350.98 ms | 286.49 ms | 1.23× |
-| Ring, p = 1 | 100 | 21.62 ms | 13.07 ms | 14.56 ms | 0.90× |
+| 10 × 10 grid, p = 1 | 180 | 6,500.61 ms | 17.44 ms | 19.80 ms | 0.88× |
+| 10 × 10 grid, p = 2 | 180 | 25,495.14 ms | 296.55 ms | 280.66 ms | 1.06× |
+| Ring, p = 1 | 100 | 20.25 ms | 9.45 ms | 12.32 ms | 0.77× |
 
 These are medians of three trials after warmup. The batch ran 18, 50 and
-4 distinct cones per circuit, respectively. All 14,720 expectation values
-agreed with the concurrent exact baseline within `7.3e-15`. Whole MPS
+4 distinct cones per circuit, respectively. The ordinary estimator packed
+the same observables into 14, 34 and 3 clusters per circuit. The ordinary
+estimator was faster on both depth-one workloads. All 14,720 batched expectation
+values agreed with it within `7.3e-15`. Whole MPS
 truncation gave maximum absolute differences of 0.505 and 0.529 on the two
-grids. On the ring, the MPS difference was below `1e-14` and the ordinary
-exact estimator was fastest.
+grids. On the ring, the MPS difference was below `1e-14`.
 
 We also timed the ordinary estimator from Maestro `main` at commit
 `10abec42` with the same QCSim revision and 32 parameter rows. The
@@ -502,11 +503,32 @@ comparison uses 16 qubits because the older cone planner can retain a full
 register for the QASM decomposition of RZZ. Medians of five trials show how
 the choice of entry point and circuit size affect the result.
 
-| 16-qubit workload | Concurrent exact on `10abec42` | Concurrent exact on `650cbfa0` | Batch on `650cbfa0` |
+| 16-qubit workload | Concurrent exact on `10abec42` | Concurrent exact on `b2cca946` | Batch on `b2cca946` |
 |---|---:|---:|---:|
-| 4 × 4 grid, p = 1 | 16.63 ms | 21.76 ms | 10.82 ms |
-| 4 × 4 grid, p = 2 | 26.07 ms | 18.77 ms | 25.85 ms |
-| Ring, p = 1 | 14.42 ms | 9.57 ms | 8.02 ms |
+| 4 × 4 grid, p = 1 | 18.32 ms | 6.25 ms | 9.74 ms |
+| 4 × 4 grid, p = 2 | 26.24 ms | 13.69 ms | 25.52 ms |
+| Ring, p = 1 | 14.41 ms | 4.48 ms | 5.99 ms |
+
+On the depth-two grid, all 24 terms produced distinct native cones per row.
+The ordinary estimator packed those observables into four clusters. Giving
+`batch_estimate` the same `max_cluster_qubits=8` routed all 32 rows through
+that ordinary estimator in automatic mode. In a separate nine-trial comparison,
+the batch took 18.05 ms and the thread pool took 13.33 ms. The two calls
+returned identical values.
+
+The depth-one grid illustrates how scalar performance changes with the number
+of worker threads. Folding the QASM decomposition of RZZ changed the plan from
+one 16-qubit cluster to ten clusters of at most eight qubits. In `59771ef1`
+the ordinary estimator created a simulator network for each cluster. The revised
+fixed-statevector path reuses one network per deterministic circuit call.
+The times below are nine-trial medians. The 32-worker ranges cover three rounds
+with the builds run in rotating order.
+
+| Pool workers | Main (`10abec42`) | Before network reuse (`59771ef1`) | With reuse (`b2cca946`) |
+|---:|---:|---:|---:|
+| 1 | 118.44 ms | 63.22 ms | 42.29 ms |
+| 8 | 22.21 ms | 20.38 ms | 7.24 ms |
+| 32 | 17.76–17.86 ms | 20.66–21.80 ms | 5.67–5.87 ms |
 
 The script checks every batched value against the ordinary exact estimator.
 It also simulates three representative edges in the first and last parameter
@@ -522,6 +544,10 @@ Maestro build installed. Each method runs in its own process with one warmup.
 python tests/python/benchmark_batch_estimate.py --methods exact batch mps
 # 16 qubits on the batch build, then repeat with --methods exact on 10abec42
 python tests/python/benchmark_batch_estimate.py --grid-side 4 --ring-qubits 16 --repeats 5
+# Same eight-qubit clustering budget for both the batch and the scalar call
+python tests/python/benchmark_batch_estimate.py --grid-side 4 --workloads grid-p2 --batch-max-cluster-qubits 8 --repeats 9
+# Worker scaling for the ordinary estimator. Repeat with --workers 8 and 32.
+python tests/python/benchmark_batch_estimate.py --methods exact --grid-side 4 --workloads grid-p1 --workers 1 --repeats 9
 ```
 
 :::{note}
