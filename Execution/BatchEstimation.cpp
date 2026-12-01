@@ -1,5 +1,6 @@
 #include "Estimation.h"
 #include "SimulatorConfig.h"
+#include "TerminalExpectation.h"
 #include "Transforms/CausalConeTransform.h"
 #include "Utils/Threads/RealizationWorkers.h"
 
@@ -33,15 +34,44 @@ struct CircuitJobs
 {
     std::vector<ConeJob> jobs;
     std::vector<size_t> fallback_terms;
-    size_t minimum_fallback_qubits = 0;
 };
 
-size_t Width(const CircuitPtr &circuit, const std::vector<std::string> &terms, const std::vector<size_t> &indices)
+size_t Width(const CircuitPtr &circuit, const std::vector<std::string> &terms)
 {
     size_t width = circuit->GetMaxQubitIndex() + 1;
-    for (const auto t : indices)
-        width = std::max(width, terms[t].size());
+    for (const auto &term : terms)
+        width = std::max(width, term.size());
     return std::max(size_t{1}, width);
+}
+
+// A wide source may reduce to small independent registers. Only preflight a
+// fallback plan when its unreduced dense register would exceed the budget.
+// Terminal channels may plan different registers for folded and sampled rows.
+size_t FallbackWidth(const CircuitPtr &circuit, const std::vector<std::string> &terms, const SimulatorConfig &config, size_t budget_bytes)
+{
+    using Method = Simulators::SimulationType;
+    const auto may_run = [&](Method method) {
+        return HasCandidateList(config) ? std::any_of(config.optimization_candidates.begin(), config.optimization_candidates.end(),
+                                                      [&](const auto &candidate) { return candidate.second == method; })
+                                        : config.simulation_type == method;
+    };
+    size_t width = Width(circuit, terms);
+    if (!may_run(Method::kDensityMatrix) && !may_run(Method::kStatevector))
+        return width;
+    const auto dense = may_run(Method::kDensityMatrix) ? Utils::RealizationState::kDensityMatrix : Utils::RealizationState::kStatevector;
+    if (Utils::RealizationStateBytes(dense, width) <= static_cast<long double>(budget_bytes))
+        return width;
+    if (const auto terminal = PrepareTerminalExpectation(circuit, terms, config))
+    {
+        width = PrepareEstimation(terminal->prefix, terminal->prefix_observables, config).qubits_after;
+        if (!terminal->sampled_observables.empty())
+            width = std::max(width, PrepareEstimation(terminal->full_circuit, terminal->sampled_observables, config).qubits_after);
+    }
+    else
+        width = PrepareEstimation(circuit, terms, config).qubits_after;
+    if (Utils::RealizationStateBytes(dense, width) > static_cast<long double>(budget_bytes))
+        throw std::invalid_argument("Dense estimation register exceeds memory_budget_mb; use a tensor-network fallback or a larger budget");
+    return width;
 }
 
 bool IsUnitaryGateCircuit(const Circuit &circuit)
@@ -68,11 +98,15 @@ std::optional<double> FullRunCost(const ConeSource &source, size_t n_terms, cons
     for (size_t i = 0; i < source.qubits.size(); ++i)
     {
         const auto &qubits = source.qubits[i];
-        if (source.initial_identities[i] || qubits.empty())
+        if (source.initial_identities[i] || source.circuit->GetOperations()[i]->GetType() != Circuits::OperationType::kGate || qubits.empty())
             continue;
         ++gates;
         if (qubits.size() > 1)
-            spans.emplace_back(*std::min_element(qubits.begin(), qubits.end()), *std::max_element(qubits.begin(), qubits.end()));
+        {
+            const auto [low, high] = std::minmax_element(qubits.begin(), qubits.end());
+            if (*low != *high)
+                spans.emplace_back(*low, *high);
+        }
     }
     if (config.simulation_type == Simulators::SimulationType::kStatevector)
         return n <= kDefaultConeQubits ? std::optional<double>(std::ldexp(static_cast<double>(gates + n_terms), static_cast<int>(n))) : std::nullopt;
@@ -82,7 +116,8 @@ std::optional<double> FullRunCost(const ConeSource &source, size_t n_terms, cons
     for (const auto &[a, b] : spans)
         for (size_t cut = a; cut < b; ++cut)
             ++crossings[cut];
-    const double limit = config.max_bond_dimension ? static_cast<double>(*config.max_bond_dimension) : std::numeric_limits<double>::infinity();
+    const auto cap = ConfiguredBondCap(config);
+    const double limit = cap ? static_cast<double>(cap) : std::numeric_limits<double>::infinity();
     std::vector<double> bond(n - 1);
     double widest = 1;
     for (size_t cut = 0; cut + 1 < n; ++cut)
@@ -149,7 +184,7 @@ struct WorkerNetwork
     }
 };
 
-void RunCpuCones(const std::vector<CircuitJobs> &plans, const SimulatorConfig &config, const BatchEstimationOptions &options,
+void RunCpuCones(const std::vector<CircuitJobs> &plans, const SimulatorConfig &config, size_t max_workers, size_t budget_mb,
                  std::vector<std::vector<double>> &values)
 {
     std::vector<std::pair<size_t, const ConeJob *>> tasks;
@@ -172,9 +207,7 @@ void RunCpuCones(const std::vector<CircuitJobs> &plans, const SimulatorConfig &c
 
     // Planning bounds every cone by the memory budget, so its state size fits size_t.
     const auto stateBytes = static_cast<size_t>(Utils::RealizationStateBytes(Utils::RealizationState::kStatevector, widest));
-    const size_t workers =
-        Utils::LimitRealizationWorkersByMemory(Utils::RealizationWorkerCount(tasks.size(), options.max_workers), stateBytes,
-                                               std::min(options.memory_budget_mb, config.trajectory_max_memory_mb.value_or(options.memory_budget_mb)), 0, 2);
+    const size_t workers = Utils::LimitRealizationWorkersByMemory(Utils::RealizationWorkerCount(tasks.size(), max_workers), stateBytes, budget_mb, 0, 2);
 
     GetMaestroObjectWithMute();
     std::vector<WorkerNetwork> networks(workers);
@@ -216,7 +249,6 @@ void PlanCircuitJobs(CircuitJobs &plan, const CircuitPtr &circuit, const std::ve
         auto cone = ReduceToCone(source, {terms[t]}, false);
         if (cone.mapping.size() > cone_limit)
         {
-            plan.minimum_fallback_qubits = std::max(plan.minimum_fallback_qubits, cone.mapping.size());
             plan.fallback_terms.push_back(t);
             continue;
         }
@@ -242,16 +274,21 @@ void PlanCircuitJobs(CircuitJobs &plan, const CircuitPtr &circuit, const std::ve
 }
 } // namespace
 
+void BatchEstimationOptions::Validate() const
+{
+    if (execution_mode != "auto" && execution_mode != "whole" && execution_mode != "cones")
+        throw std::invalid_argument("execution_mode must be auto, whole, or cones");
+    if (max_workers > 1024 || !memory_budget_mb || memory_budget_mb > (std::numeric_limits<size_t>::max() >> 20))
+        throw std::invalid_argument("Invalid batch worker count or memory budget");
+}
+
 BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circuits, const std::vector<std::vector<std::string>> &observables,
                                            const SimulatorConfig &config, const BatchEstimationOptions &options)
 {
     config.Validate();
+    options.Validate();
     if (circuits.size() != observables.size())
         throw std::invalid_argument("Batch estimation needs one observable list per circuit");
-    if (options.execution_mode != "auto" && options.execution_mode != "whole" && options.execution_mode != "cones")
-        throw std::invalid_argument("execution_mode must be auto, whole, or cones");
-    if (options.max_workers > 1024 || !options.memory_budget_mb || options.memory_budget_mb > (std::numeric_limits<size_t>::max() >> 20))
-        throw std::invalid_argument("Invalid batch worker count or memory budget");
     for (size_t c = 0; c < circuits.size(); ++c)
     {
         if (!circuits[c])
@@ -266,7 +303,7 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
         const auto &terms = observables[c];
         auto &values = result.values.emplace_back(terms.size(), 0.);
         for (size_t t = 0; t < terms.size(); ++t)
-            if (terms[t].find_first_not_of("Ii") == std::string::npos)
+            if (!Simulators::IsDistributedGpuSimulator(config.simulator_type) && terms[t].find_first_not_of("Ii") == std::string::npos)
                 values[t] = 1.;
             else
                 plans[c].fallback_terms.push_back(t);
@@ -274,44 +311,53 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
     const bool cpu =
         config.simulator_type == Simulators::SimulatorType::kQCSim &&
         (config.simulation_type == Simulators::SimulationType::kStatevector || config.simulation_type == Simulators::SimulationType::kMatrixProductState) &&
-        !config.observable_error_tolerance && !HasEnsembleState(config) && !HasCandidateList(config) && config.native_options.empty();
+        !config.observable_error_tolerance && !HasCandidateList(config);
     const bool cones = cpu && config.enable_causal_cone_reduction && options.execution_mode != "whole" &&
                        (!config.fixed_backend || config.simulation_type == Simulators::SimulationType::kStatevector || options.execution_mode == "cones");
     // A dense cone needs a state and workspace. Keep even one cone within the
     // batch budget, rather than allocating an oversized state at concurrency1.
+    const auto configured_workers = EffectiveMaxSimulators(config);
+    const size_t max_workers =
+        configured_workers && options.max_workers ? std::min(*configured_workers, options.max_workers) : configured_workers.value_or(options.max_workers);
+    const size_t budget_mb = config.trajectory_max_memory_mb || config.native_options.count("trajectory_max_memory_mb")
+                                 ? std::min(RealizationBudgetMB(config), options.memory_budget_mb)
+                                 : options.memory_budget_mb;
     size_t memory_qubits = 0;
-    for (size_t bytes = (options.memory_budget_mb << 20) / (2 * sizeof(std::complex<double>)); bytes > 1; bytes >>= 1)
+    for (size_t bytes = (budget_mb << 20) / (2 * sizeof(std::complex<double>)); bytes > 1; bytes >>= 1)
         ++memory_qubits;
     const size_t cone_limit = std::min(config.max_cluster_qubits.value_or(kDefaultConeQubits), memory_qubits);
-    Utils::RunRealizations(
-        circuits.size(), options.max_workers, [](size_t i) { return i; },
-        [&](size_t, size_t c, size_t) {
-            if (cones)
-                PlanCircuitJobs(plans[c], circuits[c], observables[c], cone_limit, config, options.execution_mode);
-        });
     if (cones)
-        RunCpuCones(plans, config, options, result.values);
+    {
+        Utils::RunRealizations(
+            circuits.size(), max_workers, [](size_t i) { return i; },
+            [&](size_t, size_t c, size_t) { PlanCircuitJobs(plans[c], circuits[c], observables[c], cone_limit, config, options.execution_mode); });
+        RunCpuCones(plans, config, max_workers, budget_mb, result.values);
+    }
     std::vector<size_t> whole;
+    std::vector<std::vector<std::string>> fallback_terms(circuits.size());
     for (size_t c = 0; c < plans.size(); ++c)
     {
         for (const auto &job : plans[c].jobs)
         {
-            result.batched_jobs += job.terms.size();
+            ++result.batched_jobs;
+            result.batched_terms += job.terms.size();
             result.max_cone_qubits = std::max(result.max_cone_qubits, job.qubits);
         }
         if (!plans[c].fallback_terms.empty())
+        {
             whole.push_back(c);
+            for (const auto t : plans[c].fallback_terms)
+                fallback_terms[c].push_back(observables[c][t]);
+        }
     }
-    size_t workers = Utils::RealizationWorkerCount(whole.size(), options.max_workers);
+    auto fallback_config = config;
+    if (options.execution_mode == "whole")
+        fallback_config.enable_causal_cone_reduction = false;
+    size_t workers = Utils::RealizationWorkerCount(whole.size(), max_workers);
     long double largest = 0;
-    const auto budget_bytes = options.memory_budget_mb << 20;
     for (const auto c : whole)
     {
-        const size_t width = Width(circuits[c], observables[c], plans[c].fallback_terms);
-        const size_t dense_width = options.execution_mode == "whole" ? width : plans[c].minimum_fallback_qubits;
-        if (dense_width && !HasCandidateList(config) && config.simulation_type == Simulators::SimulationType::kStatevector &&
-            Utils::RealizationStateBytes(Utils::RealizationState::kStatevector, dense_width) > static_cast<long double>(budget_bytes))
-            throw std::invalid_argument("Whole-circuit statevector exceeds memory_budget_mb; use a tensor-network fallback or a larger budget");
+        const auto width = FallbackWidth(circuits[c], fallback_terms[c], fallback_config, budget_mb << 20);
         const auto bytes = MaxRealizationBytes(config, width);
         if (!(bytes > 0))
         {
@@ -321,22 +367,16 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
         largest = std::max(largest, bytes);
     }
     if (largest > 0)
-        workers = Utils::LimitRealizationWorkersByMemory(workers, static_cast<size_t>(largest), options.memory_budget_mb, 0, 2);
-    if (Simulators::IsDistributedGpuSimulator(config.simulator_type) || (config.simulator_type == Simulators::SimulatorType::kGpuSim && !options.max_workers))
+        workers = Utils::LimitRealizationWorkersByMemory(workers, static_cast<size_t>(largest), budget_mb, 0, NetworkRealizationCopies(config, false));
+    if (Simulators::IsDistributedGpuSimulator(config.simulator_type) || (!RunsRealizationWorkerBackends(config) && !options.max_workers))
         workers = 1;
     result.fallback_workers = whole.empty() ? 0 : workers;
-    auto fallback_config = config;
-    if (options.execution_mode == "whole")
-        fallback_config.enable_causal_cone_reduction = false;
     Utils::RunRealizations(
         whole.size(), workers, [](size_t i) { return i; },
         [&](size_t, size_t index, size_t) {
             const size_t c = whole[index];
-            auto &indices = plans[c].fallback_terms;
-            std::vector<std::string> terms;
-            for (const auto t : indices)
-                terms.push_back(observables[c][t]);
-            const auto estimate = EstimateCircuit(circuits[c], terms, fallback_config);
+            const auto &indices = plans[c].fallback_terms;
+            const auto estimate = EstimateCircuit(circuits[c], fallback_terms[c], fallback_config);
             for (size_t i = 0; i < indices.size(); ++i)
                 result.values[c][indices[i]] = estimate.values[i];
         });

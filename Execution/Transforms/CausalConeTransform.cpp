@@ -20,37 +20,59 @@ std::shared_ptr<Circuits::Circuit<double>> FoldZZRotations(const std::shared_ptr
     using Circuits::QuantumGateType;
     const auto &ops = circuit->GetOperations();
     const auto gate_at = [&](size_t i) { return std::dynamic_pointer_cast<Circuits::IQuantumGate<double>>(ops[i]); };
-    auto folded = std::make_shared<Circuits::Circuit<double>>();
-    bool changed = false;
+    std::shared_ptr<Circuits::Circuit<double>> folded;
     for (size_t i = 0; i < ops.size(); ++i)
     {
         if (i + 2 < ops.size())
         {
-            const auto first = gate_at(i), middle = gate_at(i + 1), last = gate_at(i + 2);
-            if (first && middle && last && first->GetGateType() == QuantumGateType::kCXGateType && middle->GetGateType() == QuantumGateType::kRzGateType &&
-                last->GetGateType() == QuantumGateType::kCXGateType && first->GetQubit(0) == last->GetQubit(0) && first->GetQubit(1) == last->GetQubit(1) &&
-                middle->GetQubit(0) == first->GetQubit(1))
+            const auto first = gate_at(i);
+            const auto middle = first && first->GetGateType() == QuantumGateType::kCXGateType ? gate_at(i + 1) : nullptr;
+            const auto last = middle && middle->GetGateType() == QuantumGateType::kRzGateType ? gate_at(i + 2) : nullptr;
+            if (last && last->GetGateType() == QuantumGateType::kCXGateType && first->GetQubit(0) == last->GetQubit(0) &&
+                first->GetQubit(1) == last->GetQubit(1) && middle->GetQubit(0) == first->GetQubit(1))
             {
                 const auto control = first->GetQubit(0), target = first->GetQubit(1);
                 const double angle = middle->GetParams()[0];
+                if (!std::isfinite(-2 * angle))
+                {
+                    if (folded)
+                        folded->AddOperation(ops[i]);
+                    continue;
+                }
+                if (!folded)
+                {
+                    folded = std::make_shared<Circuits::Circuit<double>>();
+                    for (size_t j = 0; j < i; ++j)
+                        folded->AddOperation(ops[j]);
+                }
                 folded->AddOperation(std::make_shared<Circuits::RzGate<double>>(control, angle));
                 folded->AddOperation(std::make_shared<Circuits::RzGate<double>>(target, angle));
                 folded->AddOperation(std::make_shared<Circuits::CPGate<double>>(control, target, -2 * angle));
-                changed = true;
                 i += 2;
                 continue;
             }
         }
-        folded->AddOperation(ops[i]);
+        if (folded)
+            folded->AddOperation(ops[i]);
     }
-    return changed ? folded : circuit;
+    return folded ? folded : circuit;
 }
 } // namespace
 
-ConeSource PrepareConeSource(const std::shared_ptr<Circuits::Circuit<double>> &circuit, size_t width)
+bool CanNormalizeZZ(const SimulatorConfig &config)
+{
+    const auto dense = [](Simulators::SimulationType method) {
+        return method == Simulators::SimulationType::kStatevector || method == Simulators::SimulationType::kDensityMatrix;
+    };
+    return HasCandidateList(config) ? std::all_of(config.optimization_candidates.begin(), config.optimization_candidates.end(),
+                                                  [&](const auto &candidate) { return dense(candidate.second); })
+                                    : dense(config.simulation_type);
+}
+
+ConeSource PrepareConeSource(const std::shared_ptr<Circuits::Circuit<double>> &circuit, size_t width, bool normalize_zz)
 {
     ConeSource source;
-    source.circuit = FoldZZRotations(circuit);
+    source.circuit = normalize_zz ? FoldZZRotations(circuit) : circuit;
     const auto &operations = source.circuit->GetOperations();
     source.width = std::max(width, circuit->GetMaxQubitIndex() + 1);
     source.qubits.reserve(operations.size());
@@ -141,7 +163,8 @@ void CausalConeTransform::Apply(TransformContext &ctx)
     size_t width = circuit->GetMaxQubitIndex() + 1;
     for (const auto &pauli : paulis)
         width = std::max(width, pauli.size());
-    auto cone = ReduceToCone(PrepareConeSource(circuit, width), paulis, HasEnsembleState(ctx.config) || ctx.config.allow_reset_marginalization);
+    auto cone = ReduceToCone(PrepareConeSource(circuit, width, CanNormalizeZZ(ctx.config)), paulis,
+                             HasEnsembleState(ctx.config) || ctx.config.allow_reset_marginalization);
     circuit = std::move(cone.circuit);
     paulis = std::move(cone.paulis);
 }

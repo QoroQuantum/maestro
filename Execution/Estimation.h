@@ -90,12 +90,15 @@ struct BatchEstimationOptions
     std::string execution_mode = "auto";
     size_t max_workers = 0;
     size_t memory_budget_mb = 1024;
+    MAESTRO_TRANSFORM_API void Validate() const;
 };
 
 struct BatchEstimationResult
 {
     std::vector<std::vector<double>> values;
+    // Distinct cone evolutions and the observable positions they serve.
     size_t batched_jobs = 0;
+    size_t batched_terms = 0;
     size_t fallback_circuits = 0;
     size_t max_cone_qubits = 0;
     size_t fallback_workers = 0;

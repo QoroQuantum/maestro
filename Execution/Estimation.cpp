@@ -4,6 +4,7 @@
 #include "SimulatorConfig.h"
 #include "TerminalExpectation.h"
 #include "Transforms/BoundedPauli.h"
+#include "Transforms/CausalConeTransform.h"
 #include "Transforms/ConeAnalysis.h"
 #include "Transforms/ObservableClustering.h"
 #include "Transforms/TransformPipeline.h"
@@ -247,7 +248,7 @@ EstimationPlan PrepareEstimation(const std::shared_ptr<Circuits::Circuit<double>
     if (config.enable_causal_cone_reduction && config.enable_observable_clustering && paulis.size() > 1 &&
         !Simulators::IsDistributedGpuSimulator(config.simulator_type) && BenefitsFromObservableClustering(config.simulator_type, config.simulation_type))
         groups = ClusterObservables(prepared, paulis, ClusterBudget(config), HasEnsembleState(config), config.min_cluster_qubits, true,
-                                    config.allow_reset_marginalization);
+                                    config.allow_reset_marginalization, CanNormalizeZZ(config));
     else
     {
         groups.emplace_back(paulis.size());

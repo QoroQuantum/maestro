@@ -260,7 +260,7 @@ void TestQaoa()
     const auto config = CpuConfig();
     const auto batch = MaestroExecution::EstimateCircuitBatch(circuits, terms, config);
     RequireClose(batch.values, EstimateEach(circuits, terms, config), 1e-10, "QAOA differs from EstimateCircuit");
-    Require(batch.fallback_circuits == 0 && batch.batched_jobs == terms[0].size() + terms[1].size(), "QAOA jobs were not all batched");
+    Require(batch.fallback_circuits == 0 && batch.batched_terms == terms[0].size() + terms[1].size(), "QAOA terms were not all batched");
 
     // A 100-qubit ring: every edge, wraparound included, has the same expectation by symmetry.
     const int n = 100;
@@ -406,10 +406,10 @@ void TestPathChoice()
         cut.push_back(ZZ(36, a, b));
     mps.max_bond_dimension = 64;
     const auto cones = MaestroExecution::EstimateCircuitBatch({grid}, {cut}, mps, {"cones"});
-    Require(cones.fallback_circuits == 0 && cones.batched_jobs == cut.size() && cones.max_cone_qubits <= 8, "Grid QAOA did not run its cones");
+    Require(cones.fallback_circuits == 0 && cones.batched_terms == cut.size() && cones.max_cone_qubits <= 8, "Grid QAOA did not run its cones");
     RequireClose(cones.values, MaestroExecution::EstimateCircuitBatch({grid}, {cut}, config).values, 1e-10, "Grid QAOA cones differ from statevector cones");
     const auto automatic = MaestroExecution::EstimateCircuitBatch({grid}, {cut}, mps);
-    Require(automatic.batched_jobs == cut.size() && automatic.fallback_circuits == 0, "Automatic MPS grid selection missed exact cones");
+    Require(automatic.batched_terms == cut.size() && automatic.fallback_circuits == 0, "Automatic MPS grid selection missed exact cones");
     RequireClose(automatic.values, cones.values, 1e-10, "Automatic grid cones differ");
 }
 
@@ -453,6 +453,63 @@ void TestWholeMpsBatch()
     RequireClose(MaestroExecution::EstimateCircuitBatch({truncated}, local, config).values, normal, 1e-10, "Batch changed configured MPS truncation");
 }
 
+void TestAdmissionAndReuse()
+{
+    const auto ring = ParseQasm(QaoaQasm(18, RingEdges(18)));
+    auto config = CpuConfig();
+    config.auto_reduce = false;
+    config.native_options["max_simulators"] = "1";
+    config.native_options["trajectory_max_memory_mb"] = "1";
+    const auto term = ZZ(18, 3, 4);
+    const auto reused = MaestroExecution::EstimateCircuitBatch({ring}, {{term, term, term}}, config, {"cones"});
+    Require(reused.batched_jobs == 1 && reused.batched_terms == 3 && reused.fallback_circuits == 0, "Repeated terms did not reuse one cone with native limits");
+    RequireClose(reused.values, EstimateEach({ring}, {{term, term, term}}, config), 1e-10, "Shared cone values differ");
+
+    // Reduction-disabled auto mode used to bypass dense admission. Also check
+    // density matrices, whose memory grows as 4^n, and the native memory limit.
+    config.enable_causal_cone_reduction = false;
+    for (const auto method : {Simulators::SimulationType::kStatevector, Simulators::SimulationType::kDensityMatrix})
+    {
+        config.simulation_type = method;
+        const auto source = method == Simulators::SimulationType::kDensityMatrix ? ParseQasm(QaoaQasm(9, RingEdges(9))) : ring;
+        try
+        {
+            MaestroExecution::EstimateCircuitBatch({source}, {{"XX"}}, config);
+            throw std::runtime_error("Oversized dense fallback was executed");
+        }
+        catch (const std::invalid_argument &e)
+        {
+            Require(std::string(e.what()).find("exceeds memory_budget_mb") != std::string::npos, "Dense admission returned an unrelated error");
+        }
+    }
+
+    // An 18-wire source may still have a four-wire dense fallback plan.
+    config.simulation_type = Simulators::SimulationType::kStatevector;
+    config.enable_causal_cone_reduction = true;
+    config.max_cluster_qubits = 2;
+    const auto narrow = MaestroExecution::EstimateCircuitBatch({ring, ring}, {{term}, {term}}, config, {"auto", 4});
+    Require(narrow.fallback_circuits == 2 && narrow.fallback_workers == 1, "Native simulator cap did not limit fallback concurrency");
+    RequireClose(narrow.values, {{reused.values[0][0]}, {reused.values[0][0]}}, 1e-10, "Small dense fallback on a wide input differs");
+}
+
+void TestFixedMpsGateDecomposition()
+{
+    // With bond one, CX, Rz, CX truncates after a different entangling gate
+    // from the exact diagonal decomposition. Use full support to keep the cone.
+    const auto circuit = ParseQasm(Header(2) + "ry(1.3) q[0]; ry(0.9) q[1]; cx q[0],q[1]; rz(0.7) q[1]; cx q[0],q[1];");
+    auto mps = CpuConfig();
+    mps.simulation_type = Simulators::SimulationType::kMatrixProductState;
+    mps.max_bond_dimension = 1;
+    mps.fixed_backend = true;
+    mps.auto_reduce = false;
+    mps.optimize_circuit = false;
+    mps.gate_fusion = false;
+    const std::vector<Terms> terms{{"XX", "XY", "YY"}};
+    const auto batch = MaestroExecution::EstimateCircuitBatch({circuit}, terms, mps);
+    mps.enable_causal_cone_reduction = false;
+    RequireClose(batch.values, EstimateEach({circuit}, terms, mps), 1e-10, "Cone tracing changed a fixed MPS gate decomposition");
+}
+
 int main()
 {
     try
@@ -465,6 +522,8 @@ int main()
         TestFallback();
         TestPathChoice();
         TestWholeMpsBatch();
+        TestAdmissionAndReuse();
+        TestFixedMpsGateDecomposition();
     }
     catch (const std::exception &e)
     {

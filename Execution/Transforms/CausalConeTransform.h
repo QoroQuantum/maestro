@@ -27,8 +27,12 @@ struct PauliCone
     std::vector<size_t> operations;
 };
 
+// Some methods approximate after each gate or accept only a restricted gate
+// set. Keep their original gates even when a different decomposition is exact.
+bool CanNormalizeZZ(const SimulatorConfig &config);
+
 // width is at least the circuit's register; wider observables are handled by ReduceToCone.
-MAESTRO_TRANSFORM_API ConeSource PrepareConeSource(const std::shared_ptr<Circuits::Circuit<double>> &circuit, size_t width);
+MAESTRO_TRANSFORM_API ConeSource PrepareConeSource(const std::shared_ptr<Circuits::Circuit<double>> &circuit, size_t width, bool normalize_zz = true);
 
 // Traces the union of the cones of paulis (characters IXYZixyz only) backwards
 // through a unitary circuit. The source circuit is returned unchanged when
