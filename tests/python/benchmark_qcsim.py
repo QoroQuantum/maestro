@@ -3,6 +3,7 @@
     python tests/python/benchmark_qcsim.py > candidate.jsonl
     python tests/python/benchmark_qcsim.py --workloads statevector mps-sparse-wide --repeats 7
     python tests/python/benchmark_qcsim.py --workloads extended-stabilizer-4q extended-stabilizer-10q mps-sparse-few-shots --repeats 15
+    python tests/python/benchmark_qcsim.py --mps-sites 3 30 58 --qubits 60 --shots 1 20 200 500 --repeats 21
 
 One warm-up precedes the measured trials. Each workload runs in a fresh process
 with four OpenMP workers (one for tensor sampling) and one OpenBLAS worker.
@@ -54,8 +55,8 @@ def time_trials(measure, action, check, *, before=None, **parameters):
         if i:
             times.append(elapsed)
     print(json.dumps({
-        **measure, **parameters, "median_ms": round(statistics.median(times), 3),
-        "runs_ms": [round(t, 3) for t in times], "result_digest": digest.hexdigest()[:16],
+        **measure, **parameters, "median_ms": round(statistics.median(times), 6),
+        "runs_ms": [round(t, 6) for t in times], "result_digest": digest.hexdigest()[:16],
     }), flush=True)
 
 
@@ -91,15 +92,16 @@ def dense(maestro, sim, measure):
     time_trials(measure, evolve, check, before=sim.Reset, layers=4, entry="evolution")
 
 
-def tensor(maestro, sim, measure):
+def tensor(maestro, sim, measure, sites=None, shot_counts=None):
     width = measure["qubits"]
     depth = 3 if measure["method"] == "MatrixProductOperator" else 4
     sparse = "sparse" in measure["workload"]
-    shots = 8192 if sparse else 2048
-    few_shots = measure["workload"] == "mps-sparse-few-shots"
-    if few_shots:
-        shots = 200
-    selected = [width - 1, width - 3] if sparse else list(reversed(range(width)))
+    selected = sites
+    if selected is None:
+        selected = [width - 1, width - 3] if sparse else list(reversed(range(width)))
+    repeat_reads = sites is not None or measure["workload"] == "mps-sparse-few-shots"
+    if shot_counts is None:
+        shot_counts = [200] if repeat_reads else [8192 if sparse else 2048]
     circuit = maestro.circuits.QuantumCircuit()
     for layer in range(depth):
         for q in range(width):
@@ -118,26 +120,42 @@ def tensor(maestro, sim, measure):
         fixed_backend=True, max_simulators=1, seed=771,
     )
 
+    def pack(key):
+        # Circuit count strings list classical bit zero first and can include unused trailing bits.
+        if isinstance(key, str):
+            return int(key[::-1], 2)
+        if isinstance(key, tuple):
+            return sum(int(bit) << i for i, bit in enumerate(key))
+        return key
+
     def check(counts):
         if sum(counts.values()) != shots or any(n <= 0 for n in counts.values()):
             raise ValueError("Incorrect shot total or nonpositive count")
-        # Circuit count strings list classical bit zero first and can include unused trailing bits.
-        packed = sorted((int(k[::-1], 2) if isinstance(k, str) else k, n) for k, n in counts.items())
+        packed = sorted((pack(k), n) for k, n in counts.items())
         if any(not 0 <= k < (1 << len(selected)) for k, _ in packed):
             raise ValueError("Outcome exceeds the requested subset width")
         return packed
 
-    params = dict(layers=depth, shots=shots, measured=selected)
-    if few_shots:
-        # Restore the prepared state outside the timer to measure the first read.
-        # The following direct-counts trials repeatedly read the same live chain.
+    if repeat_reads:
         sim.SaveState()
-        time_trials(measure, lambda: sim.SampleCounts(selected, shots), check,
-                    before=sim.RestoreState, entry="first-direct-counts", **params)
-    time_trials(measure, lambda: sim.SampleCounts(selected, shots), check,
-                before=None if few_shots else lambda: sim.set_seed(771), entry="direct-counts", **params)
-    time_trials(measure, lambda: maestro.simple_execute(circuit, config=config, shots=shots)["counts"],
-                check, entry="circuit-counts", **params)
+    read_counts = sim.SampleCounts if len(selected) <= 64 else sim.SampleCountsMany
+    for shots in shot_counts:
+        params = dict(layers=depth, shots=shots, measured=selected)
+
+        def read():
+            return read_counts(selected, shots)
+
+        if repeat_reads:
+            def prepare_second_read():
+                sim.RestoreState()
+                read()
+
+            time_trials(measure, read, check, before=sim.RestoreState, entry="first-direct-counts", **params)
+            time_trials(measure, read, check, before=prepare_second_read, entry="second-direct-counts", **params)
+        time_trials(measure, read, check, before=None if repeat_reads else lambda: sim.set_seed(771),
+                    entry="direct-counts", **params)
+        time_trials(measure, lambda: maestro.simple_execute(circuit, config=config, shots=shots)["counts"],
+                    check, entry="circuit-counts", **params)
 
 
 def stabilizer_measure(sim, measure):
@@ -241,8 +259,7 @@ def other(sim, measure):
     time_trials(measure, lambda: sim.expectation_values(words), expectations, entry="expectations", observables=len(words))
 
 
-def run(name, repeats):
-    method, width = WORKLOADS[name]
+def run(name, repeats, method, width, sites=None, shot_counts=None):
     is_tensor = method in ("MatrixProductState", "MatrixProductOperator")
     threads = 1 if is_tensor else 4
     os.environ["OMP_NUM_THREADS"] = str(threads)
@@ -260,7 +277,7 @@ def run(name, repeats):
         sim.set_seed(1031)
         sim.SetMultithreading(not is_tensor)
         if is_tensor:
-            tensor(maestro, sim, measure)
+            tensor(maestro, sim, measure, sites, shot_counts)
         elif method in ("Statevector", "DensityMatrix"):
             dense(maestro, sim, measure)
         elif name == "stabilizer-measure":
@@ -273,13 +290,26 @@ def run(name, repeats):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--workloads", nargs="+", choices=WORKLOADS, default=list(WORKLOADS))
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--workloads", nargs="+", choices=WORKLOADS, default=list(WORKLOADS))
+    cases.add_argument("--mps-sites", type=int, nargs="+", help="Benchmark first, second, repeated and circuit reads of these sites")
+    parser.add_argument("--qubits", type=int, help="Register width for --mps-sites (default: 60)")
+    parser.add_argument("--shots", type=int, nargs="+", help="Shot counts for --mps-sites (default: 200)")
     parser.add_argument("--repeats", type=int, default=5, help="Measured trials after one warm-up (default: 5)")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be positive")
-    if len(args.workloads) == 1:
-        run(args.workloads[0], args.repeats)
+    if args.mps_sites is not None:
+        width = 60 if args.qubits is None else args.qubits
+        if min(args.mps_sites) < 0 or max(args.mps_sites) >= width:
+            parser.error("every measured site must be inside the register")
+        if args.shots and min(args.shots) < 1:
+            parser.error("--shots must contain positive integers")
+        run("mps-subset", args.repeats, "MatrixProductState", width, args.mps_sites, args.shots)
+    elif args.qubits is not None or args.shots is not None:
+        parser.error("--qubits and --shots require --mps-sites")
+    elif len(args.workloads) == 1:
+        run(args.workloads[0], args.repeats, *WORKLOADS[args.workloads[0]])
     else:
         for name in args.workloads:
             subprocess.run([sys.executable, __file__, "--workloads", name, "--repeats", str(args.repeats)], check=True)
