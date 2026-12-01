@@ -153,6 +153,24 @@ std::vector<std::vector<size_t>> PackCones(const std::vector<Cone> &cones, const
 }
 } // namespace
 
+std::vector<std::vector<size_t>> PackObservableSupports(const std::vector<std::vector<size_t>> &supports, size_t budget, size_t floor)
+{
+    size_t width = 0;
+    for (const auto &support : supports)
+        for (auto q : support)
+            width = std::max(width, q + 1);
+    std::vector<Cone> masks(supports.size(), Cone((width + 63) / 64));
+    std::vector<size_t> sizes;
+    sizes.reserve(supports.size());
+    for (size_t i = 0; i < supports.size(); ++i)
+    {
+        sizes.push_back(supports[i].size());
+        for (auto q : supports[i])
+            masks[i][q / 64] |= uint64_t{1} << (q % 64);
+    }
+    return PackCones(masks, sizes, budget, floor);
+}
+
 bool BenefitsFromObservableClustering(Simulators::SimulatorType simulator_type, Simulators::SimulationType simulation_type)
 {
     return !(simulator_type == Simulators::SimulatorType::kGpuSim && simulation_type == Simulators::SimulationType::kPauliPropagator);

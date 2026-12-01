@@ -46,6 +46,31 @@ def test_per_circuit_observables_keep_their_order():
         assert values == pytest.approx(maestro.simple_estimate(circuit, terms)["expectation_values"], abs=1e-10)
 
 
+@pytest.mark.parametrize("mode", ["auto", "cones"])
+def test_sweep_rebinds_cones_with_parameter_ties_and_mixed_layouts(mode):
+    def row(left, right, reverse=False):
+        c = maestro.circuits.QuantumCircuit()
+        for i, angle in [(0, left), (2, right)]:
+            c.h(i)
+            c.h(i + 1)
+            control, target = (i + 1, i) if reverse else (i, i + 1)
+            c.cx(control, target)
+            c.rz(target, angle)
+            c.cx(control, target)
+            c.rx(i, 0.4)
+        return c
+
+    terms = ["ZZII", "IIZZ", "YIII", "IIYI", "ZZII"]
+    circuits = [row(0.3, 0.3), row(0.9, 0.9), row(0, math.pi), row(0.1, 0.8, reverse=True), row(-0.2, -0.2)]
+    per_row = [terms, terms, terms, terms[::-1], terms]
+    reference = maestro.SimulatorConfig(simulation_type=maestro.SimulationType.Statevector,
+                                        fixed_backend=True, auto_reduce=False, enable_causal_cone_reduction=False)
+    batch = maestro.batch_estimate(circuits, per_row, statevector(), execution_mode=mode)
+    for circuit, paulis, actual in zip(circuits, per_row, batch["expectation_values"]):
+        assert actual == pytest.approx(maestro.simple_estimate(circuit, paulis, reference)["expectation_values"], abs=1e-12)
+    assert batch["expectation_values"][0][0] != pytest.approx(batch["expectation_values"][1][0])
+
+
 def test_far_apart_ring_term_reduces_to_four_qubits():
     n = 100
     circuit = qaoa_ring(n, 0.7, 0.9)

@@ -36,6 +36,10 @@ MAESTRO_TRANSFORM_API std::vector<std::vector<size_t>> ClusterObservables(const 
                                                                           bool marginalize_resets = false);
 
 struct ConeSource;
+// Pack already-traced qubit supports with the same bounded policy as the
+// ordinary estimator. Returned indices refer to positions in supports.
+std::vector<std::vector<size_t>> PackObservableSupports(const std::vector<std::vector<size_t>> &supports, size_t budget, size_t floor);
+
 // Ordinary estimation reuses the prepared source for tracing each group.
 std::vector<std::vector<size_t>> ClusterObservables(const std::shared_ptr<Circuits::Circuit<double>> &circuit, const std::vector<std::string> &observables,
                                                     std::optional<size_t> max_cluster_qubits, bool ensemble, std::optional<size_t> min_cluster_qubits,
