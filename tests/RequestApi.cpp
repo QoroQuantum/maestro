@@ -2,6 +2,7 @@
 #include "../Utils/Threads/RealizationWorkers.h"
 #include "../maestrolib/Interface.h"
 #include "NativeTestSuites.h"
+#include <algorithm>
 #include <boost/json.hpp>
 #include <cmath>
 #include <cstdint>
@@ -380,6 +381,75 @@ double Real(const j::value &value)
 void Near(double actual, double expected)
 {
     Check(std::abs(actual - expected) < 1e-9, "Numerical mismatch");
+}
+
+void TestBatchEstimateRequests(const j::object &capabilities)
+{
+    const auto &operations = capabilities.at("operations").as_array();
+    Check(std::find(operations.begin(), operations.end(), "batch_estimate") != operations.end(), "Missing batch_estimate operation");
+    Check(capabilities.at("batch_estimate").at("parameter_sets").as_bool(), "Missing batch_estimate parameter sets");
+    const j::object flip{{"format", "instructions"}, {"num_qubits", 1}, {"source", j::array{j::object{{"name", "x"}, {"qubits", j::array{0}}}}}};
+    j::object batch{{"schema_version", 2},
+                    {"operation", "batch_estimate"},
+                    {"circuits", j::array{flip, Request("estimate", 2, "h q[1];").at("circuit")}},
+                    {"observables", j::array{j::array{"Z", "Z", "I"}, j::array{"IX", "IZ"}}},
+                    {"execution", j::object{{"execution_mode", "cones"}, {"max_workers", 2}, {"memory_budget_mb", 16}, {"seed", 3}}}};
+    Check(Call(batch, true, true).at("valid").as_bool(), "Could not validate a batch estimate");
+    const auto result = Call(batch);
+    const auto &rows = result.at("expectation_values").as_array();
+    Check(rows.size() == 2 && rows[0].as_array().size() == 3 && rows[1].as_array().size() == 2, "Wrong per-circuit observable shape");
+    Near(Real(rows[0].at(0)), -1.);
+    Near(Real(rows[0].at(1)), -1.);
+    Near(Real(rows[0].at(2)), 1.);
+    Near(Real(rows[1].at(0)), 1.);
+    Near(Real(rows[1].at(1)), 0.);
+    Check(result.at("backend") == "cpu_batched" && Real(result.at("batched_jobs")) < Real(result.at("batched_terms")), "Batch estimate did not reuse cones");
+    Check(result.at("seed") == 3, "Missing batch estimate seed");
+
+    auto sweep = batch;
+    sweep.erase("circuits");
+    sweep["circuit"] = j::object{{"num_qubits", 1}, {"source", "OPENQASM 3.0; input float theta; qubit q; ry(theta) q;"}};
+    sweep["parameter_sets"] = j::array{j::object{{"theta", 0.}}, j::object{{"theta", std::acos(-1.)}}};
+    sweep["observables"] = j::array{"Z"};
+    sweep["execution"].as_object()["execution_mode"] = "whole";
+    const auto whole = Call(sweep);
+    Near(Real(whole.at("expectation_values").at(0).at(0)), 1.);
+    Near(Real(whole.at("expectation_values").at(1).at(0)), -1.);
+    Check(whole.at("backend") == "per_circuit" && Real(whole.at("fallback_circuits")) == 2., "Whole-circuit batch execution mode was ignored");
+
+    auto empty = sweep;
+    empty["parameter_sets"] = j::array{};
+    Check(Call(empty).at("expectation_values").as_array().empty(), "Empty parameter sweep returned rows");
+    empty["observables"] = j::array{"ZZ"};
+    Call(empty, false, true);
+    empty.erase("parameter_sets");
+    empty.erase("circuit");
+    empty["circuits"] = j::array{};
+    Check(Call(empty).at("expectation_values").as_array().empty(), "Empty circuit batch returned rows");
+    empty["observables"] = j::array{"?"};
+    Call(empty, false, true);
+
+    for (const auto &invalid : std::vector<j::object>{{{"observables", j::array{j::array{"Z"}}}},
+                                                      {{"observables", j::array{j::array{"XX"}, j::array{"IX"}}}},
+                                                      {{"circuit", flip}},
+                                                      {{"noise", j::object{}}},
+                                                      {{"max_output_elements", 4}},
+                                                      {{"execution", j::object{{"execution_mode", "typo"}}}},
+                                                      {{"execution", j::object{{"max_workers", 1025}}}},
+                                                      {{"execution", j::object{{"memory_budget_mb", 0}}}},
+                                                      {{"execution", j::object{{"shots", 5}}}}})
+    {
+        auto bad = batch;
+        const auto &field = *invalid.begin();
+        bad[field.key()] = field.value();
+        Check(Call(bad, false, true).at("error").at("code") == "invalid_input", "Batch validation accepted invalid input");
+    }
+    sweep["parameter_sets"].as_array()[1] = j::object{{"typo", 1.}};
+    for (const bool validate : {true, false})
+    {
+        const auto error = Call(sweep, false, validate).at("error").as_object();
+        Check(error.at("code") == "invalid_input" && error.at("message").as_string().find("batch index 1") != j::string::npos, "Missing failing sweep index");
+    }
 }
 
 j::object StabilizerEstimate(const std::string &selection, const std::string &body, const std::string &observable)
@@ -969,6 +1039,7 @@ try
     Check(capabilities != nullptr, "Missing capabilities");
     auto caps = j::parse(capabilities).as_object();
     FreeResult(capabilities);
+    TestBatchEstimateRequests(caps);
     Check(caps.at("build").at("version").is_string(), "Missing build version");
     Check(caps.at("build").at("source_revision").is_string(), "Missing build revision");
     Check(caps.at("build").at("qcsim_revision").is_string() && !caps.at("build").at("qcsim_revision").as_string().empty(), "Missing QCSim revision");

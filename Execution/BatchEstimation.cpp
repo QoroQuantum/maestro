@@ -311,17 +311,16 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
     const bool cpu =
         config.simulator_type == Simulators::SimulatorType::kQCSim &&
         (config.simulation_type == Simulators::SimulationType::kStatevector || config.simulation_type == Simulators::SimulationType::kMatrixProductState) &&
-        !config.observable_error_tolerance && !HasCandidateList(config);
+        !config.observable_error_tolerance && !HasCandidateList(config) && !config.native_options.count("gpu_device");
     const bool cones = cpu && config.enable_causal_cone_reduction && options.execution_mode != "whole" &&
                        (!config.fixed_backend || config.simulation_type == Simulators::SimulationType::kStatevector || options.execution_mode == "cones");
-    // A dense cone needs a state and workspace. Keep even one cone within the
-    // batch budget, rather than allocating an oversized state at concurrency1.
     const auto configured_workers = EffectiveMaxSimulators(config);
     const size_t max_workers =
         configured_workers && options.max_workers ? std::min(*configured_workers, options.max_workers) : configured_workers.value_or(options.max_workers);
     const size_t budget_mb = config.trajectory_max_memory_mb || config.native_options.count("trajectory_max_memory_mb")
                                  ? std::min(RealizationBudgetMB(config), options.memory_budget_mb)
                                  : options.memory_budget_mb;
+    // Reserve room for both the dense cone state and its workspace.
     size_t memory_qubits = 0;
     for (size_t bytes = (budget_mb << 20) / (2 * sizeof(std::complex<double>)); bytes > 1; bytes >>= 1)
         ++memory_qubits;

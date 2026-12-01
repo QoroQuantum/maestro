@@ -241,6 +241,7 @@ they cannot override the simulator or specify their own launch profiles.
 |---|---|---|
 | `execute` | `execution.shots` (default 1024), optional `execution.return_samples` | Measured counts, or `samples` (one bitstring per shot; see [Shot rows](#shot-rows)); total shots is not multiplied by realizations |
 | `estimate` | `observables` | Exact observable evaluation per realization, mean and realization standard errors |
+| `batch_estimate` | `circuits` or `circuit` with `parameter_sets`, and `observables` | One ordered list of Pauli expectations per circuit |
 | `statevector`, `amplitudes` | optional `basis_states` | Pure-state amplitudes; these two names have the same output shape |
 | `probabilities` | optional `basis_states` | Selected or full basis probabilities |
 | `state_probability` | `target_state` | Probability of a q0-first bitstring |
@@ -258,6 +259,54 @@ they cannot override the simulator or specify their own launch profiles.
 | `adjoint_expectation_values` | `observables`, optional `parameter_rows` | Readout values for each parameter row |
 | `adjoint_jacobian` | `observables`, optional `parameter_rows` | Values and their adjoint Jacobian |
 | `adjoint_vjp` | `observables`, `cotangents`, optional `parameter_rows` | Values and the vector–Jacobian product |
+
+`batch_estimate` calls the same C++ `EstimateCircuitBatch` as Python's
+`batch_estimate`. Supply up to 256 circuit objects (OpenQASM or native
+instructions), or bind the inputs of one OpenQASM template for each row.
+`observables` accepts a shared list of Pauli strings or one list per row.
+Each string has the row's `num_qubits` characters, qubit 0 first. An empty
+circuit list or an empty parameter sweep returns an empty result matrix.
+`max_output_elements` bounds the total number of returned values across rows
+(default 65536, maximum 1048576).
+
+```json
+{
+  "schema_version": 2,
+  "operation": "batch_estimate",
+  "circuit": {"num_qubits": 1, "source": "OPENQASM 3.0; input float theta; qubit q; ry(theta) q;"},
+  "parameter_sets": [{"theta": 0}, {"theta": 3.141592653589793}],
+  "observables": ["Z"],
+  "execution": {"execution_mode": "cones", "max_workers": 2, "memory_budget_mb": 128}
+}
+```
+
+This returns `expectation_values` approximately `[[1], [-1]]`. Eligible QCSim
+CPU rows reuse exact statevector cones. Other rows or terms use the configured
+estimator. The default `execution_mode` is `auto`, which preserves fixed MPS
+selection. `cones` permits exact cones for MPS and `whole` disables cone
+reduction. The worker cap defaults to 0 (automatic). The default 1024 MiB
+budget governs estimated simulator state and workspace across workers.
+`batched_jobs` counts distinct cone simulations and `batched_terms` counts the
+observable positions they serve. `max_cone_qubits`, `fallback_circuits` and
+`fallback_workers` describe the remaining execution choices.
+`backend` is the batch strategy (`cpu_batched` or `per_circuit`), and
+`time_taken` covers native estimation in seconds. Use `batch` with individual
+`estimate` requests when supplying noise models.
+
+C++ callers can pass parsed circuits directly. The following binds the same
+two rows and returns the expectations in `result.values`.
+
+```cpp
+#include "Execution/Estimation.h"
+#include "Execution/SimulatorConfig.h"
+#include "qasm/BatchParsing.h"
+
+const std::string source = "OPENQASM 3.0; input float theta; qubit q; ry(theta) q;";
+const std::vector<qasm::ParameterBindings> rows{{{"theta", 0.}}, {{"theta", 3.141592653589793}}};
+auto circuits = qasm::ParseCircuits(source, rows, 2);
+auto result = MaestroExecution::EstimateCircuitBatch(
+    circuits, {{"Z"}, {"Z"}}, MaestroExecution::SimulatorConfig{}, {"cones", 2, 128});
+```
 
 With `observables`, `mirror_fidelity` returns `expectation_values`, the value of
 `<0|M† O M|0>` for each Pauli string `O` and the executed mirror `M`, instead of

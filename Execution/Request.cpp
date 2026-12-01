@@ -41,6 +41,7 @@ namespace
 {
 const std::set<std::string> operations{"execute",
                                        "estimate",
+                                       "batch_estimate",
                                        "statevector",
                                        "probabilities",
                                        "amplitudes",
@@ -260,13 +261,19 @@ struct ParsedCircuit
     size_t qubits, clbits;
 };
 
-ParsedCircuit ParseCircuit(const json::object &object)
+std::pair<size_t, size_t> CircuitDimensions(const json::object &object)
 {
-    Keys(object, {"format", "source", "num_qubits", "num_clbits", "parameters"});
     const size_t qubits = UInt(Field(object, "num_qubits"));
     const size_t clbits = UInt(object, "num_clbits", qubits);
     Require(qubits > 0 && qubits <= 1000000, "num_qubits must be in [1,1000000]");
     Require(clbits <= 1000000, "num_clbits exceeds the result limit");
+    return {qubits, clbits};
+}
+
+ParsedCircuit ParseCircuit(const json::object &object, const json::object *parameterSet = nullptr)
+{
+    Keys(object, {"format", "source", "num_qubits", "num_clbits", "parameters"});
+    const auto [qubits, clbits] = CircuitDimensions(object);
     const auto format = String(object, "format", "openqasm");
     CircuitPtr circuit;
     if (format == "openqasm")
@@ -274,7 +281,8 @@ ParsedCircuit ParseCircuit(const json::object &object)
         const auto source = String(Field(object, "source"));
         Require(!source.empty(), "Circuit source is empty");
         std::unordered_map<std::string, double> params;
-        for (const auto &entry : Sub(object, "parameters"))
+        Require(!parameterSet || !object.contains("parameters"), "Specify circuit.parameters or parameter_sets, not both");
+        for (const auto &entry : parameterSet ? *parameterSet : Sub(object, "parameters"))
             params.emplace(std::string(entry.key()), Number(entry.value()));
         qasm::QasmToCirc<> parser;
         circuit = parser.ParseAndTranslateWithParams(source, params);
@@ -282,7 +290,7 @@ ParsedCircuit ParseCircuit(const json::object &object)
     }
     else if (format == "instructions")
     {
-        Require(!object.contains("parameters"), "Instruction arrays do not accept parameter bindings");
+        Require(!parameterSet && !object.contains("parameters"), "Instruction arrays do not accept parameter bindings");
         const auto &array = Array(Field(object, "source"));
         circuit = std::make_shared<Circuit>();
         Json::JsonParserMaestro<> parser;
@@ -437,22 +445,25 @@ CircuitPtr NoisyFidelityCircuit(const CircuitPtr &circuit)
     return result;
 }
 
+std::vector<std::string> Observables(const json::array &values, std::optional<size_t> qubits)
+{
+    Require(values.size() <= 100000, "Too many observables");
+    std::vector<std::string> result;
+    result.reserve(values.size());
+    for (const auto &item : values)
+    {
+        auto pauli = String(item);
+        Require(!pauli.empty() && (!qubits || pauli.size() == *qubits) && pauli.find_first_not_of("IXYZ") == std::string::npos,
+                "Observables must be I/X/Y/Z strings of num_qubits characters (q0 first)");
+        result.push_back(std::move(pauli));
+    }
+    return result;
+}
+
 std::vector<std::string> Observables(const json::object &request, size_t qubits)
 {
-    std::vector<std::string> result;
-    if (const auto *values = request.if_contains("observables"))
-    {
-        for (const auto &item : Array(*values))
-        {
-            const auto pauli = String(item);
-            Require(pauli.size() == qubits && pauli.find_first_not_of("IXYZ") == std::string::npos,
-                    "Observables must be I/X/Y/Z strings of num_qubits characters "
-                    "(q0 first)");
-            result.push_back(pauli);
-        }
-    }
-    Require(result.size() <= 100000, "Too many observables");
-    return result;
+    const auto *values = request.if_contains("observables");
+    return values ? Observables(Array(*values), qubits) : std::vector<std::string>{};
 }
 
 struct Context
@@ -1088,6 +1099,115 @@ json::object RunAdjoint(const json::object &request, const std::string &operatio
     Require(json::serialize(result).size() <= MaxResultBytes, "Result exceeds native result limit");
     return result;
 }
+
+void ApplyExecutionSeed(const json::object &execution, const json::object &simulator, SimulatorConfig &config)
+{
+    if (const auto *seed = execution.if_contains("seed"))
+    {
+        Require(!Sub(simulator, "options").contains("seed"), "Specify seed only once");
+        config.seed = UInt(*seed);
+    }
+}
+
+void CheckDistributionWidth(const json::object &simulator, const SimulatorConfig &config, size_t qubits)
+{
+    Supported(!Simulators::IsDistributedGpuSimulator(config.simulator_type) || qubits < 63, "Distributed GPU requires fewer than 63 qubits");
+    const auto &distribution = Sub(simulator, "distribution");
+    if (const auto *globals = distribution.if_contains("global_qubits"))
+        for (const auto &q : Array(*globals))
+            Require(UInt(q) < qubits, "Global qubit exceeds register");
+    if (const auto *devices = distribution.if_contains("devices"))
+        Require(Array(*devices).size() < (uint64_t{1} << qubits), "Distribution requires at least one local qubit");
+}
+
+json::object RunBatchEstimate(const json::object &request, bool validate)
+{
+    Keys(request, {"schema_version", "operation", "circuits", "circuit", "parameter_sets", "observables", "simulator", "execution", "max_output_elements"});
+    const auto &simulator = Sub(request, "simulator");
+    auto config = ParseConfig(simulator);
+    const auto &execution = Sub(request, "execution");
+    Keys(execution, {"seed", "execution_mode", "max_workers", "memory_budget_mb"});
+    ApplyExecutionSeed(execution, simulator, config);
+    BatchEstimationOptions options;
+    options.execution_mode = String(execution, "execution_mode", options.execution_mode);
+    options.max_workers = UInt(execution, "max_workers", options.max_workers);
+    options.memory_budget_mb = UInt(execution, "memory_budget_mb", options.memory_budget_mb);
+    options.Validate();
+
+    const bool sweep = request.contains("parameter_sets");
+    Require(request.contains("circuit") == sweep && request.contains("circuits") != sweep, "Specify circuits, or one circuit with parameter_sets");
+    const auto &inputs = Array(Field(request, sweep ? "parameter_sets" : "circuits"));
+    Require(inputs.size() <= 256, "A batch estimate accepts at most 256 rows");
+    const auto &observables = Array(Field(request, "observables"));
+    const bool perRow = !observables.empty() && observables.front().is_array();
+    Require(!perRow || observables.size() == inputs.size(), "Expected one observable list per circuit");
+    if (inputs.empty())
+    {
+        std::optional<size_t> width;
+        if (sweep)
+        {
+            const auto &circuit = Object(Field(request, "circuit"));
+            Keys(circuit, {"format", "source", "num_qubits", "num_clbits"});
+            Require(String(circuit, "format", "openqasm") == "openqasm" && !String(Field(circuit, "source")).empty(),
+                    "parameter_sets needs an OpenQASM template");
+            width = CircuitDimensions(circuit).first;
+            CheckDistributionWidth(simulator, config, *width);
+        }
+        Observables(observables, width);
+    }
+    const auto limit = UInt(request, "max_output_elements", 65536);
+    Require(limit > 0 && limit <= 1048576, "max_output_elements must be in [1,1048576]");
+    size_t outputSize = 0;
+    for (size_t row = 0; row < inputs.size(); ++row)
+    {
+        const auto count = perRow ? Array(observables[row]).size() : observables.size();
+        Require(count <= limit - outputSize, "Batch estimate exceeds max_output_elements");
+        outputSize += count;
+    }
+
+    std::vector<CircuitPtr> circuits(inputs.size());
+    std::vector<std::vector<std::string>> terms(inputs.size());
+    const NoiseConfig noNoise;
+    Utils::RunRealizations(
+        inputs.size(), options.max_workers, [](size_t row) { return row; },
+        [&](size_t, size_t row, size_t) {
+            try
+            {
+                const auto &item = Object(inputs[row]);
+                auto input = sweep ? ParseCircuit(Object(Field(request, "circuit")), &item) : ParseCircuit(item);
+                CheckDistributionWidth(simulator, config, input.qubits);
+                Supported(!HasMeasurementReadout(input.circuit), "Measurement readout_error applies to measurement counts only");
+                CheckChannels(input.circuit, config, noNoise, true);
+                terms[row] = Observables(perRow ? Array(observables[row]) : observables, input.qubits);
+                circuits[row] = std::move(input.circuit);
+            }
+            catch (const Error &error)
+            {
+                throw Error(error.code, "At batch index " + std::to_string(row) + ": " + error.what());
+            }
+        });
+
+    json::object result{{"schema_version", SchemaVersion}, {"operation", "batch_estimate"}};
+    if (validate)
+    {
+        result["valid"] = true;
+        return result;
+    }
+    if (!config.seed)
+        config.seed = Simulators::GenerateRandomSeed(config.simulator_type, config.distributed_options);
+    const auto batch = EstimateCircuitBatch(circuits, terms, config, options);
+    result["expectation_values"] = json::value_from(batch.values);
+    result["backend"] = batch.backend;
+    result["batched_jobs"] = batch.batched_jobs;
+    result["batched_terms"] = batch.batched_terms;
+    result["fallback_circuits"] = batch.fallback_circuits;
+    result["fallback_workers"] = batch.fallback_workers;
+    result["max_cone_qubits"] = batch.max_cone_qubits;
+    result["time_taken"] = batch.time_taken;
+    result["seed"] = *config.seed;
+    Require(json::serialize(result).size() <= MaxResultBytes, "Result exceeds native result limit");
+    return result;
+}
 } // namespace
 
 json::object Capabilities()
@@ -1099,11 +1219,13 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
 {
     Require(depth <= 4, "Batch nesting exceeds four levels");
     Require(UInt(Field(request, "schema_version")) == SchemaVersion, "Unsupported native schema_version");
+    const auto operation = String(Field(request, "operation"));
+    if (operation == "batch_estimate")
+        return RunBatchEstimate(request, validate);
     Keys(request, {"schema_version", "operation",    "circuit",      "simulator",     "execution",           "noise",      "observables",
                    "outputs",        "basis_states", "target_state", "other_circuit", "step_circuit",        "steps",      "suffixes",
                    "requests",       "diagnostics",  "maintenance",  "keep_qubits",   "max_output_elements", "operators",  "expectation_operators",
                    "move_qubits",    "pauli",        "row_state",    "col_state",     "parameter_rows",      "cotangents", "target_statevector"});
-    const auto operation = String(Field(request, "operation"));
     Supported(operations.count(operation), "Unknown operation: " + operation);
     // A known field for another operation must not bypass nested validation or
     // appear to configure a computation which never reads it.
@@ -1165,25 +1287,15 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
     Require(!execution.contains("return_samples") || operation == "execute", "execution.return_samples does not apply to " + operation);
     const bool return_samples = Boolean(execution, "return_samples", false);
     Require(!rows || return_samples, "Packed shot rows require an execute request with return_samples");
-    if (execution.contains("seed"))
-    {
-        Require(!Sub(Sub(request, "simulator"), "options").contains("seed"), "Specify seed only once");
-        config.seed = UInt(Field(execution, "seed"));
-    }
+    ApplyExecutionSeed(execution, Sub(request, "simulator"), config);
     // An explicit simulator seed wins; otherwise the public noise seed also
     // controls measurement/readout randomness, as in Python's noisy execution.
     if (!execution.contains("seed") && !Sub(Sub(request, "simulator"), "options").contains("seed") && Sub(request, "noise").contains("seed"))
         config.seed = UInt(Field(Sub(request, "noise"), "seed"));
     auto input = ParseCircuit(Object(Field(request, "circuit")));
-    Supported(!Simulators::IsDistributedGpuSimulator(config.simulator_type) || input.qubits < 63, "Distributed GPU requires fewer than 63 qubits");
+    CheckDistributionWidth(Sub(request, "simulator"), config, input.qubits);
     Supported(config.fixed_backend || operation == "execute" || operation == "estimate" || operation == "validate",
               "State/query workflows require fixed selection");
-    const auto &distribution = Sub(Sub(request, "simulator"), "distribution");
-    if (const auto *globals = distribution.if_contains("global_qubits"))
-        for (const auto &q : Array(*globals))
-            Require(UInt(q) < input.qubits, "Global qubit exceeds register");
-    if (const auto *devices = distribution.if_contains("devices"))
-        Require(Array(*devices).size() < (uint64_t{1} << input.qubits), "Distribution requires at least one local qubit");
     auto noise = ParseNoise(Sub(request, "noise"), config, input.qubits, operation);
     if (noise.enabled && !noise.automatic && !noise.exact)
         config.terminal_channel_policy = "trajectories";

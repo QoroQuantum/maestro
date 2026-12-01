@@ -295,6 +295,9 @@ inline json::object NativeCapabilities(const std::set<std::string> &operations)
             {"mixed_state_queries", mixedStateQueries},
             {"noise", noise},
             {"estimate", estimate},
+            {"batch_estimate",
+             json::object{
+                 {"execution_modes", json::array{"auto", "cones", "whole"}}, {"max_rows", 256}, {"parameter_sets", true}, {"per_circuit_observables", true}}},
             {"noisy_fidelity", noisyFidelity},
             {"noisy_prob", json::object{{"supported_configurations", Configurations(SomeBackendHoldsQuantumChannels)},
                                         {"modes", json::array{"combined", "pauli", "coherent"}},
