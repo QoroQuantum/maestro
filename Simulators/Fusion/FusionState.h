@@ -13,11 +13,12 @@ namespace Simulators::Private
 // State boundary for the fusion-aware adapters. The owned implementation is
 // immediate and never calls back into this cache. Composite children use that
 // implementation directly and do not instantiate this class.
-class FusionState : public ISimulator
+class FusionState : public ISimulator, public ICompletedFusionWindow
 {
   public:
     explicit FusionState(std::shared_ptr<ISimulator> immediate)
-        : immediate_(std::move(immediate)), batch_(dynamic_cast<BackendOperationBatch *>(immediate_.get())), cache_(3)
+        : immediate_(std::move(immediate)), batch_(dynamic_cast<BackendOperationBatch *>(immediate_.get())),
+          localPairPolicy_(dynamic_cast<const ILocalFusionPairPolicy *>(immediate_.get())), cache_(3)
     {
         const auto seed = immediate_->GetConfiguration("sampling_seed");
         if (!seed.empty())
@@ -994,6 +995,7 @@ class FusionState : public ISimulator
         Flush();
         copy.immediate_ = executionSeed ? immediate_->CloneForExecution(*executionSeed) : immediate_->Clone();
         copy.batch_ = dynamic_cast<BackendOperationBatch *>(copy.immediate_.get());
+        copy.localPairPolicy_ = dynamic_cast<const ILocalFusionPairPolicy *>(copy.immediate_.get());
         copy.requested_ = requested_;
         copy.stats_ = stats_;
         copy.ready_ = ready_;
@@ -1180,7 +1182,11 @@ class FusionState : public ISimulator
         // Planning has no live placement. Execution of an installed plan uses
         // that same static order; only unplanned execution consults the backend.
         cache.EmitPairContaining(
-            qubit, [&](auto first, auto second) { return &cache != &cache_ || planValid_ || immediate_->ShouldReleaseLocalFusionPair(first, second); }, emit);
+            qubit,
+            [&](auto first, auto second) {
+                return &cache != &cache_ || planValid_ || !localPairPolicy_ || localPairPolicy_->ShouldReleaseLocalFusionPair(first, second);
+            },
+            emit);
     }
 
     // Operations fused into one local map of a mixed state: a superoperator
@@ -1976,6 +1982,7 @@ class FusionState : public ISimulator
     }
 
     BackendOperationBatch *batch_;
+    const ILocalFusionPairPolicy *localPairPolicy_;
     GateFusionStatistics stats_;
 
     const char *RequestedSetting() const

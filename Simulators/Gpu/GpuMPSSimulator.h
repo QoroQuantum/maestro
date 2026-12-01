@@ -6,7 +6,7 @@
 namespace Simulators::Private
 {
 // matrix_product_state backend. Owns exactly one native Gpu implementation.
-class GpuMPSSimulator : public GpuTensorChainSimulator
+class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairPolicy
 {
   public:
     GpuMPSSimulator() : GpuTensorChainSimulator(false)

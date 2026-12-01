@@ -62,6 +62,25 @@ struct GateFusionStatistics
     uint64_t rereadBlocks = 0;
 };
 
+// Optional interfaces keep fusion-specific operations out of ISimulator's
+// vtable, including for simulator implementations built against older headers.
+class ICompletedFusionWindow
+{
+  public:
+    virtual ~ICompletedFusionWindow() = default;
+    virtual void FlushCompletedFusionPair(Types::qubit_t qubit) = 0;
+    virtual void SetUpcomingGatesThroughFlush(const std::vector<std::shared_ptr<Circuits::IOperation<double>>> &gates) = 0;
+};
+
+class ILocalFusionPairPolicy
+{
+  public:
+    virtual ~ILocalFusionPairPolicy() = default;
+    // An unplanned local router may leave a completed pair pending when
+    // moving its operands together now would be costly.
+    virtual bool ShouldReleaseLocalFusionPair(Types::qubit_t first, Types::qubit_t second) const = 0;
+};
+
 /**
  * @class ISimulator
  * @brief Interface class for a quantum computing simulator.
@@ -515,22 +534,20 @@ class ISimulator : public IState, std::enable_shared_from_this<ISimulator>
 
     // Emit only the pending two-site fusion block containing this qubit.
     // A prepared circuit calls this after the last use of both operands.
-    virtual void FlushCompletedFusionPair(Types::qubit_t)
+    void FlushCompletedFusionPair(Types::qubit_t qubit)
     {
+        if (auto *window = dynamic_cast<ICompletedFusionWindow *>(this))
+            window->FlushCompletedFusionPair(qubit);
     }
 
     // The caller will execute this gate sequence unchanged and flush at its end.
     // Use SetUpcomingGates for a partial lookahead that can be followed by more gates.
-    virtual void SetUpcomingGatesThroughFlush(const std::vector<std::shared_ptr<Circuits::IOperation<double>>> &gates)
+    void SetUpcomingGatesThroughFlush(const std::vector<std::shared_ptr<Circuits::IOperation<double>>> &gates)
     {
-        SetUpcomingGates(gates);
-    }
-
-    // A local router may leave a completed pair in the cache if moving it
-    // now is costly. An installed lookahead plan determines its own order.
-    virtual bool ShouldReleaseLocalFusionPair(Types::qubit_t, Types::qubit_t) const
-    {
-        return true;
+        if (auto *window = dynamic_cast<ICompletedFusionWindow *>(this))
+            window->SetUpcomingGatesThroughFlush(gates);
+        else
+            SetUpcomingGates(gates);
     }
 
     /**

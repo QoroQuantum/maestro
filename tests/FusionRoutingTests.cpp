@@ -391,7 +391,7 @@ static void CompletedPairRoutingSnapshots()
 
 static void LocalFusionPairPlacement(bool gpu = false)
 {
-    struct Probe : RecordingImmediate<Private::QCSimMPSSimulator>
+    struct Probe : RecordingImmediate<Private::QCSimMPSSimulator>, ILocalFusionPairPolicy
     {
         bool allowRelease = true;
         mutable size_t queries = 0;
@@ -452,6 +452,15 @@ static void LocalFusionPairPlacement(bool gpu = false)
                     Check(planned == observer->pairs, "the local policy changed an installed routing plan");
                 }
             }
+}
+
+static void FusionWindowCapabilityFallback()
+{
+    auto raw = MakeRecording("matrix_product_state");
+    const std::vector<Op> ops{CF::CreateGate(Kind::kCXGateType, 0, 1)};
+    raw->SetUpcomingGatesThroughFlush(ops);
+    raw->FlushCompletedFusionPair(0);
+    Check(Stats(raw).installs == 1 && Stats(raw).installed == ops, "a backend without the fusion capability lost its ordinary routing window");
 }
 
 // The shared prefix follows wire and classical dependencies at every chain
@@ -2619,6 +2628,7 @@ int main(int argc, char **argv)
         CompletedPairRouting(true);
         CompletedPairRoutingSnapshots();
         LocalFusionPairPlacement();
+        FusionWindowCapabilityFallback();
         LazyBoundedRoutingAndSharing<Private::QCSimMPSSimulator>(12);
         LazyBoundedRoutingAndSharing<Private::QCSimMPOSimulator>(6);
         InactiveRoutingViewLifetime<Private::QCSimMPSSimulator>(12);
