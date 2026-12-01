@@ -216,13 +216,18 @@ jobs:
     - name: Configure CPU Python bindings
       run: >-
         cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-        -DCOMPILE_TESTS=OFF -DENABLE_QISKIT_AER=OFF -DBUILD_PYTHON_BINDINGS=ON -DQCSIM_USE_LAPACKE=OFF
+        -DCOMPILE_TESTS=ON -DENABLE_QISKIT_AER=OFF -DBUILD_PYTHON_BINDINGS=ON -DQCSIM_USE_LAPACKE=OFF
         "-DPython_EXECUTABLE=$((Get-Command python).Source)"
 
-    - name: Build Python bindings
-      run: cmake --build build --config Release --target maestro_py --parallel 2 -- /nodeReuse:false
+    - name: Build Python bindings and native batch estimation tests
+      run: cmake --build build --config Release --target maestro_py batch_estimation_tests --parallel 2 -- /nodeReuse:false
 
-    - name: Run adjoint and sampling Python tests
+    - name: Run native batch estimation tests
+      run: |
+        $env:PATH = "$env:BOOST_ROOT/bin;$env:PATH"
+        ctest --test-dir build -C Release -R '^batch_estimation$' --output-on-failure
+
+    - name: Run adjoint, batch estimation and sampling Python tests
       run: |
         Copy-Item build/Release/maestro*.pyd maestro/
         python -c "import glob, os, pytest; dll_dirs = [os.add_dll_directory(os.path.abspath('build/bin')), os.add_dll_directory(os.path.join(os.environ['BOOST_ROOT'], 'bin'))]; raise SystemExit(pytest.main(['tests/python/test_adjoint.py', 'tests/python/test_batch_estimate.py', 'tests/python/test_pauli_propagation_config.py', *sorted(glob.glob('tests/python/test_sampling_*.py')), '-q', '-rs']))"

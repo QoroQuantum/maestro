@@ -266,9 +266,9 @@ void TestQaoa()
     const int n = 100;
     const auto wide = ParseQasm(QaoaQasm(n, RingEdges(n)));
     const auto reference = MaestroExecution::EstimateCircuit(wide, {ZZ(n, 10, 11)}, config).values[0];
-    const auto far = MaestroExecution::EstimateCircuitBatch({wide}, {{ZZ(n, 0, 99), ZZ(n, 0, 1), ZZ(n, 40, 41)}}, config);
-    Require(far.fallback_circuits == 0 && far.max_cone_qubits == 4, "Wide ring was not reduced to four-qubit cones");
-    for (const auto value : far.values[0])
+    const auto ring = MaestroExecution::EstimateCircuitBatch({wide}, {{ZZ(n, 0, 99), ZZ(n, 0, 1), ZZ(n, 40, 41)}}, config);
+    Require(ring.fallback_circuits == 0 && ring.max_cone_qubits == 4, "Wide ring was not reduced to four-qubit cones");
+    for (const auto value : ring.values[0])
         Require(std::abs(value - reference) < 1e-10, "Wide ring term differs from its symmetric edge");
 }
 
@@ -360,12 +360,12 @@ void TestPathChoice()
 {
     std::mt19937 rng(5);
     // A small register: one statevector run is cheaper than a cone per term.
-    const auto small = ParseQasm(RandomQasm(6, 60, rng));
+    const auto six_qubits = ParseQasm(RandomQasm(6, 60, rng));
     const auto terms = RandomTerms(6, 12, rng);
     const auto config = CpuConfig();
-    const auto whole = MaestroExecution::EstimateCircuitBatch({small}, {terms}, config);
+    const auto whole = MaestroExecution::EstimateCircuitBatch({six_qubits}, {terms}, config);
     Require(whole.fallback_circuits == 1 && whole.batched_jobs == 0, "A small register ran its cones");
-    RequireClose(whole.values, EstimateEach({small}, {terms}, config), 1e-10, "Small register differs");
+    RequireClose(whole.values, EstimateEach({six_qubits}, {terms}, config), 1e-10, "Small register differs");
 
     // Deep brickwork under an exact MPS bound: one MPS run is cheaper than 16-qubit cones.
     const int n = 60;
