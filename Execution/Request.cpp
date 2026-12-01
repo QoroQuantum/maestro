@@ -14,6 +14,7 @@
 #include "Sampling.h"
 #include "TerminalExpectation.h"
 #include "TerminalSampling.h"
+#include "Utils/Threads/RealizationWorkers.h"
 #include "maestrolib/Interface.h"
 #include "maestrolib/Json.h"
 #include "qasm/QasmCirc.h"
@@ -1173,7 +1174,7 @@ json::object RunBatchEstimate(const json::object &request, bool validate)
     std::vector<CircuitPtr> circuits(inputs.size());
     std::vector<std::vector<std::string>> terms(inputs.size());
     const NoiseConfig noNoise;
-    Utils::ParseBatchRows(inputs.size(), options.max_workers, [&](size_t row) {
+    Utils::RunBatchRows(inputs.size(), options.max_workers, [&](size_t, size_t row) {
         try
         {
             const auto &item = Object(inputs[row]);

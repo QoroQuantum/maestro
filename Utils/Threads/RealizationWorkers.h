@@ -1,10 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
 #include <exception>
+#include <future>
 #include <limits>
 #include <mutex>
 #include <thread>
@@ -350,32 +352,69 @@ template <typename Prepare, typename Execute> void RunRealizations(size_t total,
         std::rethrow_exception(error);
 }
 
-// On a row error the FIFO queue stops. All earlier rows have already started,
-// so after the join we can report the same error a serial parse would return.
-template <typename Parse> void ParseBatchRows(size_t count, size_t workers, Parse &&parse)
+// Independent, already indexed rows need no ordered producer or payload queue.
+// The caller participates. All submitted work joins before its inputs go out of scope.
+template <typename Execute> void RunBatchRows(size_t count, size_t max_workers, Execute &&execute)
 {
-    std::vector<std::exception_ptr> errors(count);
+    if (!count)
+        return;
+    const size_t workers = RealizationWorkerCount(count, max_workers);
+#if defined(_OPENMP) && defined(_MSC_VER) && !defined(__clang__) && !defined(_OPENMP_LLVM_RUNTIME)
+    RealizationDetail::ScopedProcessOpenMPBudget processBudget(workers > 1 ? 1 : 0);
+#endif
+    if (workers == 1)
+    {
+        for (size_t row = 0; row < count; ++row)
+            execute(size_t{0}, row);
+        return;
+    }
+
+    std::atomic<size_t> next{0};
+    using Failure = std::pair<size_t, std::exception_ptr>;
+    const auto run = [&](size_t worker) -> Failure {
+#if defined(_OPENMP) && (!defined(_MSC_VER) || defined(__clang__) || defined(_OPENMP_LLVM_RUNTIME))
+        RealizationDetail::ScopedSerialOpenMP serialOpenMP;
+#endif
+        RealizationDetail::ScopedRealizationWorker workerScope;
+        for (;;)
+        {
+            const size_t row = next.fetch_add(1, std::memory_order_relaxed);
+            if (row >= count)
+                return {count, nullptr};
+            try
+            {
+                execute(worker, row);
+            }
+            catch (...)
+            {
+                // Every earlier row was already claimed. Finish those rows
+                // and compare their errors before selecting the one to report.
+                next.store(count, std::memory_order_relaxed);
+                return {row, std::current_exception()};
+            }
+        }
+    };
+
+    std::vector<std::future<Failure>> tasks;
+    tasks.reserve(workers - 1);
     try
     {
-        RunRealizations(
-            count, workers, [](size_t row) { return row; },
-            [&](size_t, size_t row, size_t) {
-                try
-                {
-                    parse(row);
-                }
-                catch (...)
-                {
-                    errors[row] = std::current_exception();
-                    throw;
-                }
-            });
+        for (size_t i = 1; i < workers && next.load(std::memory_order_relaxed) < count; ++i)
+            tasks.push_back(std::async(std::launch::async, run, i));
+        auto first = run(0);
+        for (auto &task : tasks)
+        {
+            auto failure = task.get();
+            if (failure.first < first.first)
+                first = std::move(failure);
+        }
+        if (first.second)
+            std::rethrow_exception(first.second);
     }
     catch (...)
     {
-        for (const auto &error : errors)
-            if (error)
-                std::rethrow_exception(error);
+        // A task launch may fail. Its predecessors join on future destruction.
+        next.store(count, std::memory_order_relaxed);
         throw;
     }
 }

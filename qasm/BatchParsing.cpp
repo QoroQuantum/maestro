@@ -24,7 +24,7 @@ template <typename Parse> std::vector<CircuitPtr> ParseRows(size_t count, size_t
     if (!input_indices.empty() && input_indices.size() != count)
         throw std::invalid_argument("input_indices must have one entry per QASM source.");
     std::vector<CircuitPtr> circuits(count);
-    Utils::ParseBatchRows(count, max_workers, [&](size_t row) {
+    Utils::RunBatchRows(count, max_workers, [&](size_t, size_t row) {
         QasmToCirc<> parser;
         try
         {

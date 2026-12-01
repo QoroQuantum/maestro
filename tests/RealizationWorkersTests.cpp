@@ -83,6 +83,28 @@ void OrderedPreparationAndPrivateWorkers()
     Require(Payload::maximum <= 2 * workers + 1, "producer exceeded its bounded payload budget");
 }
 
+void IndexedBatches()
+{
+    Utils::RunBatchRows(0, 4, [](size_t, size_t) { throw std::runtime_error("Empty batch dispatched a row"); });
+    for (size_t cap : {1u, 4u})
+    {
+        std::vector<std::pair<size_t, std::thread::id>> rows(127);
+        const auto workers = Utils::RealizationWorkerCount(rows.size(), cap);
+        Utils::RunBatchRows(rows.size(), cap, [&](size_t worker, size_t row) {
+            rows[row] = {worker, std::this_thread::get_id()};
+            if (workers > 1)
+                Require(Utils::RealizationWorkerCount(16, 8) == 1, "Nested work exceeded the indexed batch worker budget");
+        });
+        std::vector<std::thread::id> owners(workers);
+        for (const auto &[worker, thread] : rows)
+        {
+            Require(worker < workers && thread != std::thread::id{}, "Missing indexed batch row or invalid worker");
+            Require(owners[worker] == std::thread::id{} || owners[worker] == thread, "An indexed worker changed threads during execution");
+            owners[worker] = thread;
+        }
+    }
+}
+
 void FailuresJoinAndRelease()
 {
     for (const bool prepareFailure : {false, true})
@@ -1602,6 +1624,7 @@ int main()
     {
         BudgetsAndEmptyWork();
         OrderedPreparationAndPrivateWorkers();
+        IndexedBatches();
         FailuresJoinAndRelease();
         NestedRealizationsStaySerial();
 #if defined(_OPENMP) && defined(_MSC_VER) && !defined(__clang__) && !defined(_OPENMP_LLVM_RUNTIME)
