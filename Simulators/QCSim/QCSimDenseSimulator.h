@@ -43,12 +43,24 @@ template <class Operation> class QCSimDenseSimulator : public QCSimGateSimulator
 
     void AppendOperation(Operation operation)
     {
-        if (operations.size() == 128)
-            FlushBatch();
         operations.push_back(std::move(operation));
     }
 
   private:
+    std::size_t BeginSubmission() final
+    {
+        // Flush only completed submissions, before recording the rollback point.
+        if (!collecting && operations.size() >= 128)
+            FlushBatch();
+        return operations.size();
+    }
+
+    void RollbackSubmission(std::size_t start) noexcept final
+    {
+        while (operations.size() > start)
+            operations.pop_back();
+    }
+
     virtual void ApplyBatch(const std::vector<Operation> &batch) = 0;
     std::vector<Operation> operations;
 };

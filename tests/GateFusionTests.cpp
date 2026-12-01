@@ -1,4 +1,5 @@
 #include "Simulators/Core/Factory.h"
+#include "Simulators/Fusion/BackendOperationBatch.h"
 #include "Simulators/Fusion/FusionGate.h"
 #include <Eigen/QR>
 #include <algorithm>
@@ -1333,6 +1334,51 @@ void DefaultThreshold()
     }
 }
 
+void FailedDenseBatchSubmission()
+{
+    using Batch = Simulators::Private::BackendOperationBatch;
+    auto sim = SimulatorsFactory::CreateImmediateSimulatorUnique(Backend::kQCSim, Method::kStatevector);
+    auto *batch = dynamic_cast<Batch *>(sim.get());
+    Check(batch != nullptr, "statevector batch interface unavailable");
+    sim->SetMultithreading(true);
+    sim->AllocateQubits(22);
+    sim->Initialize();
+    for (size_t accepted : {1, 127, 128})
+    {
+        sim->Reset();
+        Batch::Submit(batch, [&] { sim->ApplyX(0); });
+        // The immediate backend executes directly when no parallel team is available.
+        const bool deferred = sim->Probability(0) == 1.;
+        if (!deferred && accepted > 1)
+            break;
+        for (size_t i = 1; i < accepted; ++i)
+            Batch::Submit(batch, [&] { sim->ApplyX(0); });
+
+        bool propagated = false;
+        try
+        {
+            Batch::Submit(batch, [&] {
+                sim->ApplyX(1);
+                sim->ApplyX(2); // With 127 accepted gates, this crosses the 128-operation batch limit.
+                throw std::domain_error("injected emit failure");
+            });
+        }
+        catch (const std::domain_error &error)
+        {
+            propagated = std::string(error.what()) == "injected emit failure";
+        }
+        Check(propagated, "batch submission lost the emitter's exception");
+        batch->FlushBatch();
+        const size_t expected = deferred ? accepted % 2 : 7;
+        Check(sim->Probability(expected) == 1., "failed emission changed the state after " + std::to_string(accepted) + " accepted gates");
+        sim->ApplyX(3);
+        Check(sim->Probability(expected | 8) == 1., "failed emission left the backend collecting immediate gates");
+        Batch::Submit(batch, [&] { sim->ApplyX(4); });
+        batch->FlushBatch();
+        Check(sim->Probability(expected | 24) == 1., "batch did not recover after an emitter threw");
+    }
+}
+
 void DenseOperationBatches()
 {
     for (auto method : {Method::kStatevector, Method::kDensityMatrix})
@@ -1827,6 +1873,7 @@ int main(int argc, char **argv)
         }
         Capabilities();
         DefaultThreshold();
+        FailedDenseBatchSubmission();
         DenseOperationBatches();
         CircuitBoundaries();
         SamplingAndObservers();

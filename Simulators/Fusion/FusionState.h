@@ -123,9 +123,18 @@ class FusionState : public ISimulator
     void FlushPendingGates() override
     {
         cache_.Flush([this](const auto &block) { Emit(block); });
-        // Pending blocks never share a qubit, so their order is free.
-        for (const auto &block : channelBlocks_)
-            EmitChannelBlock(block);
+        auto next = channelBlocks_.begin();
+        try
+        {
+            for (; next != channelBlocks_.end(); ++next)
+                EmitChannelBlock(*next);
+        }
+        catch (...)
+        {
+            // A retry starts at the failed block. Earlier submissions have already reached the backend.
+            channelBlocks_.erase(channelBlocks_.begin(), next);
+            throw;
+        }
         channelBlocks_.clear();
         FlushBackendBatch();
         if (!trajectoryBlocks_.empty())

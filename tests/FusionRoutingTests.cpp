@@ -137,6 +137,51 @@ struct Observer : ISimulatorObserver
     }
 };
 
+static void RetryChannelFlush()
+{
+    struct ChannelFailure
+    {
+    };
+
+    struct FailSecondChannel : Private::QCSimMPOSimulator
+    {
+        size_t submissions = 0;
+        Types::qubit_t firstTarget = 0;
+
+        void ApplySuperoperator(const Types::qubits_vector &targets, const Eigen::MatrixXcd &superoperator) override
+        {
+            ++submissions;
+            if (submissions == 1)
+                firstTarget = targets.front();
+            if (submissions == 2)
+                throw ChannelFailure{};
+            QCSimMPOSimulator::ApplySuperoperator(targets, superoperator);
+        }
+    };
+
+    auto raw = std::make_shared<FailSecondChannel>();
+    RecordingSimulator sim(raw);
+    sim.Configure("gate_fusion", "true");
+    sim.SetMultithreading(false);
+    sim.AllocateQubits(3);
+    sim.Initialize();
+    const auto flip = QuantumChannel::BitFlip(1.);
+    for (Types::qubit_t q = 0; q < 3; ++q)
+        sim.ApplyQuantumChannel({q}, flip);
+
+    try
+    {
+        sim.FlushPendingGates();
+        throw std::runtime_error("expected the second channel submission to fail");
+    }
+    catch (const ChannelFailure &)
+    {
+    }
+    Check(std::abs(raw->Probability(1ULL << raw->firstTarget) - 1.) < 1e-10, "the failed channel flush did not apply exactly its first channel");
+    sim.FlushPendingGates();
+    Check(std::abs(raw->Probability(7) - 1.) < 1e-10, "retrying a channel flush replayed its accepted prefix or lost its pending suffix");
+}
+
 static void BoundaryPlanning()
 {
     for (bool fusion : {false, true})
@@ -2336,6 +2381,7 @@ int main(int argc, char **argv)
             return 0;
         }
 #endif
+        RetryChannelFlush();
         BoundaryPlanning();
         LazyBoundedRoutingAndSharing<Private::QCSimMPSSimulator>(12);
         LazyBoundedRoutingAndSharing<Private::QCSimMPOSimulator>(6);

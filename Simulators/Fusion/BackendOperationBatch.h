@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 
 namespace Simulators::Private
 {
@@ -15,29 +16,43 @@ class BackendOperationBatch
     {
         if (!batch)
             return emit();
-        if (!batch->CanBatch())
+        if (!batch->collecting && !batch->CanBatch())
         {
             // OpenMP team availability can change between calls.
             batch->FlushBatch();
             return emit();
         }
 
+        const auto start = batch->BeginSubmission();
+
         struct Submission
         {
             bool &collecting;
+            bool previous;
 
             ~Submission()
             {
-                collecting = false;
+                collecting = previous;
             }
-        } submission{batch->collecting};
+        } submission{batch->collecting, batch->collecting};
 
         batch->collecting = true;
-        emit();
+        try
+        {
+            emit();
+        }
+        catch (...)
+        {
+            // Fusion retains a failed block for retry. Keep only the earlier successful submissions.
+            batch->RollbackSubmission(start);
+            throw;
+        }
     }
 
   protected:
     virtual bool CanBatch() const = 0;
+    virtual std::size_t BeginSubmission() = 0;
+    virtual void RollbackSubmission(std::size_t start) noexcept = 0;
     bool collecting = false;
 };
 } // namespace Simulators::Private
