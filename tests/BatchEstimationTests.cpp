@@ -11,6 +11,7 @@
 #include <cmath>
 #include <complex>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <tuple>
@@ -453,6 +454,29 @@ void TestWholeMpsBatch()
     RequireClose(MaestroExecution::EstimateCircuitBatch({truncated}, local, config).values, normal, 1e-10, "Batch changed configured MPS truncation");
 }
 
+void TestTensorRegisterMemory()
+{
+    using Method = Simulators::SimulationType;
+    constexpr size_t mib = 1 << 20;
+    auto config = CpuConfig();
+    config.simulation_type = Method::kMatrixProductState;
+    const auto fixed = MaestroExecution::MaxRealizationBytes(config, 20, 2);
+    Require(fixed > 256 * mib && fixed <= 512 * mib, "20-qubit MPS should fit two fixed workers in 1 GiB");
+    const auto automatic = MaestroExecution::MaxRealizationBytes(config, 20, 4);
+    Require(automatic > 512 * mib && automatic < 2 * fixed, "MPS checkpoint budgeting duplicated the active SVD workspace");
+    Require(MaestroExecution::MaxRealizationBytes(config, 20) == 0, "Batch admission changed uncapped trajectory admission");
+
+    config.simulation_type = Method::kMatrixProductOperator;
+    const auto mpo = MaestroExecution::MaxRealizationBytes(config, 8, 2);
+    Require(mpo > 64 * mib && mpo <= 128 * mib, "8-qubit MPO should fit eight fixed workers in 1 GiB");
+    config.max_bond_dimension = 1000;
+    Require(MaestroExecution::MaxRealizationBytes(config, 8, 2) == mpo, "Oversized configured cap overrode physical bond ranks");
+    config.max_bond_dimension = 8;
+    Require(MaestroExecution::MaxRealizationBytes(config, 8, 2) < mpo, "MPO admission ignored a smaller configured cap");
+    config.max_bond_dimension.reset();
+    Require(MaestroExecution::MaxRealizationBytes(config, std::numeric_limits<size_t>::max(), 2) == 0, "Unrepresentable tensor estimate was admitted");
+}
+
 void TestAdmissionAndReuse()
 {
     const auto ring = ParseQasm(QaoaQasm(18, RingEdges(18)));
@@ -479,7 +503,8 @@ void TestAdmissionAndReuse()
         }
         catch (const std::invalid_argument &e)
         {
-            Require(std::string(e.what()).find("exceeds memory_budget_mb") != std::string::npos, "Dense admission returned an unrelated error");
+            Require(std::string(e.what()).find("exceeds trajectory_max_memory_mb (effective budget 1 MiB)") != std::string::npos,
+                    "Dense admission did not identify the native option limiting the register");
         }
     }
 
@@ -522,6 +547,7 @@ int main()
         TestFallback();
         TestPathChoice();
         TestWholeMpsBatch();
+        TestTensorRegisterMemory();
         TestAdmissionAndReuse();
         TestFixedMpsGateDecomposition();
     }

@@ -45,10 +45,29 @@ size_t Width(const CircuitPtr &circuit, const std::vector<std::string> &terms)
     return std::max(size_t{1}, width);
 }
 
+struct BatchMemoryBudget
+{
+    size_t mb;
+    const char *limiting_options;
+};
+
+BatchMemoryBudget EffectiveBatchBudget(const SimulatorConfig &config, size_t batch_mb)
+{
+    if (config.trajectory_max_memory_mb || config.native_options.count("trajectory_max_memory_mb"))
+    {
+        const auto trajectory_mb = RealizationBudgetMB(config);
+        if (trajectory_mb < batch_mb)
+            return {trajectory_mb, "trajectory_max_memory_mb"};
+        if (trajectory_mb == batch_mb)
+            return {batch_mb, "memory_budget_mb and trajectory_max_memory_mb"};
+    }
+    return {batch_mb, "memory_budget_mb"};
+}
+
 // A wide source may reduce to small independent registers. Only preflight a
 // fallback plan when its unreduced dense register would exceed the budget.
 // Terminal channels may plan different registers for folded and sampled rows.
-size_t FallbackWidth(const CircuitPtr &circuit, const std::vector<std::string> &terms, const SimulatorConfig &config, size_t budget_bytes)
+size_t FallbackWidth(const CircuitPtr &circuit, const std::vector<std::string> &terms, const SimulatorConfig &config, const BatchMemoryBudget &budget)
 {
     using Method = Simulators::SimulationType;
     const auto may_run = [&](Method method) {
@@ -56,6 +75,7 @@ size_t FallbackWidth(const CircuitPtr &circuit, const std::vector<std::string> &
                                                       [&](const auto &candidate) { return candidate.second == method; })
                                         : config.simulation_type == method;
     };
+    const size_t budget_bytes = budget.mb << 20;
     size_t width = Width(circuit, terms);
     if (!may_run(Method::kDensityMatrix) && !may_run(Method::kStatevector))
         return width;
@@ -70,11 +90,15 @@ size_t FallbackWidth(const CircuitPtr &circuit, const std::vector<std::string> &
     }
     else
         width = PrepareEstimation(circuit, terms, config).qubits_after;
-    if (Utils::RealizationStateBytes(dense, width) > static_cast<long double>(budget_bytes))
+    const auto required_bytes = Utils::RealizationStateBytes(dense, width);
+    if (required_bytes > static_cast<long double>(budget_bytes))
     {
         const char *method = dense == Utils::RealizationState::kDensityMatrix ? "density matrix" : "statevector";
-        throw std::invalid_argument(std::to_string(width) + "-qubit " + method + " exceeds memory_budget_mb (effective budget " +
-                                    std::to_string(budget_bytes >> 20) + " MiB); increase the budget or choose a tensor-network method");
+        std::string message =
+            std::to_string(width) + "-qubit " + method + " exceeds " + budget.limiting_options + " (effective budget " + std::to_string(budget.mb) + " MiB)";
+        if (std::isfinite(required_bytes))
+            message += ". This register requires " + std::to_string(static_cast<size_t>(required_bytes / (1 << 20))) + " MiB";
+        throw std::invalid_argument(message + ". Increase " + budget.limiting_options + " or choose a tensor-network method");
     }
     return width;
 }
@@ -338,9 +362,8 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
     const auto configured_workers = EffectiveMaxSimulators(config);
     const size_t max_workers =
         configured_workers && options.max_workers ? std::min(*configured_workers, options.max_workers) : configured_workers.value_or(options.max_workers);
-    const size_t budget_mb = config.trajectory_max_memory_mb || config.native_options.count("trajectory_max_memory_mb")
-                                 ? std::min(RealizationBudgetMB(config), options.memory_budget_mb)
-                                 : options.memory_budget_mb;
+    const auto budget = EffectiveBatchBudget(config, options.memory_budget_mb);
+    const auto budget_mb = budget.mb;
     // Reserve room for both the dense cone state and its workspace.
     size_t memory_qubits = 0;
     for (size_t bytes = (budget_mb << 20) / (2 * sizeof(std::complex<double>)); bytes > 1; bytes >>= 1)
@@ -374,11 +397,12 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
     if (options.execution_mode == "whole")
         fallback_config.enable_causal_cone_reduction = false;
     size_t workers = Utils::RealizationWorkerCount(whole.size(), max_workers);
+    const size_t retained_copies = NetworkRealizationCopies(config, false);
     long double largest = 0;
     for (const auto c : whole)
     {
-        const auto width = FallbackWidth(circuits[c], fallback_terms[c], fallback_config, budget_mb << 20);
-        const auto bytes = MaxRealizationBytes(config, width, /*use_register_bond_bound=*/true);
+        const auto width = FallbackWidth(circuits[c], fallback_terms[c], fallback_config, budget);
+        const auto bytes = MaxRealizationBytes(config, width, retained_copies);
         if (!(bytes > 0))
         {
             workers = 1;
@@ -387,7 +411,7 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
         largest = std::max(largest, bytes);
     }
     if (largest > 0)
-        workers = Utils::LimitRealizationWorkersByMemory(workers, static_cast<size_t>(largest), budget_mb, 0, NetworkRealizationCopies(config, false));
+        workers = Utils::LimitRealizationWorkersByMemory(workers, static_cast<size_t>(largest), budget_mb);
     if (Simulators::IsDistributedGpuSimulator(config.simulator_type) || (!RunsRealizationWorkerBackends(config) && !options.max_workers))
         workers = 1;
     result.fallback_workers = whole.empty() ? 0 : workers;

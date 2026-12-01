@@ -450,15 +450,67 @@ inline std::optional<size_t> EffectiveMaxSimulators(const SimulatorConfig &confi
     return value == config.native_options.end() ? std::nullopt : std::optional<size_t>{static_cast<size_t>(std::stoull(value->second))};
 }
 
-// Bytes of one realization on `qubits` qubits, or 0 when unbounded or unknown.
-inline long double RealizationBytes(const SimulatorConfig &config, size_t qubits, bool use_register_bond_bound = false)
+// QCSim stores one d x left-bond x right-bond tensor per site (d=2 for
+// MPS, 4 for MPO). The bond at cut i cannot exceed d^min(i,n-i), or the
+// configured cap. Sum the rising/falling edges together and the plateau once.
+inline long double BatchTensorWorkerBytes(bool mpo, size_t qubits, size_t bond_cap, size_t copies)
+{
+    const unsigned site_bits = mpo ? 2 : 1;
+    const unsigned dimension = 1u << site_bits;
+    const auto cap = static_cast<long double>(bond_cap ? bond_cap : std::numeric_limits<size_t>::max());
+    long double rank = 1, adjacent_products = 0, squared_ranks = 0, ranks = 0;
+    size_t edge = 0;
+    while (edge < qubits / 2 && rank < cap)
+    {
+        const auto next = std::min(cap, rank * dimension);
+        adjacent_products += 2 * rank * next;
+        squared_ranks += 2 * rank * rank;
+        ranks += 2 * rank;
+        rank = next;
+        ++edge;
+    }
+    const long double middle = qubits - 2 * edge;
+    adjacent_products += middle * rank * rank;
+    squared_ranks += (middle + 1) * rank * rank;
+    ranks += (middle + 1) * rank;
+
+    // MPS may keep two square environments per bond. For MPO keep the
+    // calibrated eight site-tensor payloads, including temporary direct sums.
+    const long double tensor_bytes = 16 * dimension * adjacent_products;
+    const long double register_bytes = (mpo ? 8 * tensor_bytes : tensor_bytes + 32 * squared_ranks) + 8 * ranks;
+
+    // The largest adjacent block is central. A k-site contraction has
+    // d^k * left-bond * right-bond complex entries before any truncation.
+    const auto block = [&](size_t sites) {
+        sites = std::min(sites, qubits);
+        const size_t outside = qubits - sites;
+        const auto boundary_rank = [&](size_t distance) {
+            return std::min(cap, std::ldexp(1.L, static_cast<int>(site_bits * std::min(distance, edge))));
+        };
+        return std::ldexp(1.L, static_cast<int>(site_bits * sites)) * boundary_rank(outside / 2) * boundary_rank(outside - outside / 2);
+    };
+    // Allow room for the contracted and weighted blocks, split factors and
+    // thin-SVD solver scratch. MPO Hermitization can double both outer bonds
+    // of a two-site split. Register checkpoints do not contain SVD workspaces.
+    const auto peak_block = mpo ? std::max(block(3), 4 * block(2)) : block(3);
+    return copies * (register_bytes + (1 << 20)) + 16 * 16 * peak_block;
+}
+
+// Bytes of one realization, or 0 when unknown. Batch admission supplies the
+// number of retained register copies to include in a worker's estimate.
+inline long double RealizationBytes(const SimulatorConfig &config, size_t qubits, size_t batch_copies = 0)
 {
     const auto state = RealizationStateOf(config.simulation_type);
     if (!state)
         return 0;
     const bool tensor = *state == Utils::RealizationState::kMatrixProductState || *state == Utils::RealizationState::kMatrixProductOperator;
     size_t bond = tensor ? ConfiguredBondCap(config) : 0;
-    if (tensor && use_register_bond_bound)
+    if (tensor && batch_copies && config.simulator_type == Simulators::SimulatorType::kQCSim)
+    {
+        const auto bytes = BatchTensorWorkerBytes(*state == Utils::RealizationState::kMatrixProductOperator, qubits, bond, batch_copies);
+        return bytes < static_cast<long double>(std::numeric_limits<size_t>::max()) ? bytes : 0;
+    }
+    if (tensor && batch_copies)
     {
         // The largest Schmidt rank is at the central cut. Each site has
         // dimension two for a state and four for a vectorized operator.
@@ -471,7 +523,7 @@ inline long double RealizationBytes(const SimulatorConfig &config, size_t qubits
     }
     if (tensor && !bond)
         return 0;
-    const long double bytes = Utils::RealizationStateBytes(*state, qubits, bond);
+    const long double bytes = Utils::RealizationStateBytes(*state, qubits, bond) * std::max<size_t>(1, batch_copies);
     return std::isfinite(bytes) && bytes < static_cast<long double>(std::numeric_limits<size_t>::max()) ? bytes : 0;
 }
 
@@ -483,10 +535,10 @@ inline bool HasCandidateList(const SimulatorConfig &config)
 // The register bytes of the most demanding backend a request may run: a
 // candidate list replaces the requested pair, and selection may run any of
 // its entries. 0 when one of them has no known, representable bound.
-inline long double MaxRealizationBytes(const SimulatorConfig &config, size_t qubits, bool use_register_bond_bound = false)
+inline long double MaxRealizationBytes(const SimulatorConfig &config, size_t qubits, size_t batch_copies = 0)
 {
     if (!HasCandidateList(config))
-        return RealizationBytes(config, qubits, use_register_bond_bound);
+        return RealizationBytes(config, qubits, batch_copies);
     long double largest = 0;
     for (const auto &[type, method] : config.optimization_candidates)
     {
@@ -495,7 +547,7 @@ inline long double MaxRealizationBytes(const SimulatorConfig &config, size_t qub
         candidate.simulation_type = method;
         candidate.fixed_backend = true;
         candidate.optimization_candidates.clear();
-        const long double bytes = RealizationBytes(candidate, qubits, use_register_bond_bound);
+        const long double bytes = RealizationBytes(candidate, qubits, batch_copies);
         if (!(bytes > 0))
             return 0;
         largest = std::max(largest, bytes);

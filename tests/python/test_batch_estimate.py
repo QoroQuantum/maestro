@@ -288,15 +288,26 @@ def test_resolved_identity_padding_does_not_expand_fallback_state():
     assert actual["expectation_values"][0] == pytest.approx([math.cos(0.7), 1.0], abs=1e-10)
 
 
-def test_dense_budget_boundary_for_one_planned_register():
+@pytest.mark.parametrize("batch_mb,trajectory_mb,limiting", [
+    (1, None, "memory_budget_mb"),
+    (1, 8, "memory_budget_mb"),
+    (8, 1, "trajectory_max_memory_mb"),
+    (1, 1, "memory_budget_mb and trajectory_max_memory_mb"),
+])
+def test_dense_budget_boundary_for_one_planned_register(batch_mb, trajectory_mb, limiting):
     # A 17-qubit statevector needs 2 MiB at 16 bytes per amplitude.
     source = 'OPENQASM 2.0; include "qelib1.inc"; qreg q[17]; x q[16];'
-    config = maestro.SimulatorConfig(simulation_type=maestro.SimulationType.Statevector,
-                                    fixed_backend=True, auto_reduce=False)
+    def config(trajectory):
+        return maestro.SimulatorConfig(simulation_type=maestro.SimulationType.Statevector,
+                                       fixed_backend=True, auto_reduce=False,
+                                       trajectory_max_memory_mb=trajectory)
+
     terms = ["I" * 16 + "Z"]
-    with pytest.raises(ValueError, match=r"17-qubit statevector exceeds memory_budget_mb .*1 MiB"):
-        maestro.batch_estimate([source], terms, config, execution_mode="whole", memory_budget_mb=1)
-    result = maestro.batch_estimate([source], terms, config, execution_mode="whole", memory_budget_mb=2)
+    with pytest.raises(ValueError) as error:
+        maestro.batch_estimate([source], terms, config(trajectory_mb), execution_mode="whole", memory_budget_mb=batch_mb)
+    assert f"17-qubit statevector exceeds {limiting} (effective budget 1 MiB)" in str(error.value)
+    assert f"This register requires 2 MiB. Increase {limiting}" in str(error.value)
+    result = maestro.batch_estimate([source], terms, config(2), execution_mode="whole", memory_budget_mb=2)
     assert result["expectation_values"] == [[-1.0]]
 
 
@@ -323,6 +334,29 @@ def test_small_uncapped_tensor_registers_share_the_batch_worker_pool(method, can
     assert tensor["fallback_workers"] == dense["fallback_workers"]
     for row, expected in zip(tensor["expectation_values"], dense["expectation_values"]):
         assert row == pytest.approx(expected, abs=1e-10)
+
+
+@pytest.mark.parametrize("method,width,default_limit,one_worker_mb,two_workers_mb", [
+    (maestro.SimulationType.MatrixProductState, 20, 2, 896, 920),
+    (maestro.SimulationType.MatrixProductOperator, 8, 8, 192, 224),
+])
+def test_tensor_workers_follow_cut_ranks_and_budget(method, width, default_limit, one_worker_mb, two_workers_mb):
+    source = f'OPENQASM 2.0; include "qelib1.inc"; qreg q[{width}]; h q[0]; ' + " ".join(
+        f"cx q[{i - 1}],q[{i}];" for i in range(1, width))
+    rows = [source] * 8
+    terms = ["Z" * width]
+
+    def run(budget=1024, **options):
+        config = maestro.SimulatorConfig(simulation_type=method, fixed_backend=True, auto_reduce=False, **options)
+        result = maestro.batch_estimate(rows, terms, config, execution_mode="whole", max_workers=8, memory_budget_mb=budget)
+        for values in result["expectation_values"]:
+            assert values == pytest.approx([1.0], abs=1e-10)
+        return result["fallback_workers"]
+
+    available = run(max_bond_dimension=2)
+    assert run() == min(available, default_limit)
+    assert run(one_worker_mb) == 1
+    assert run(two_workers_mb) == min(available, 2)
 
 
 def test_explicit_cones_overrides_scalar_reduction_setting():

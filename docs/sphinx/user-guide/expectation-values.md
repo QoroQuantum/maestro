@@ -92,11 +92,17 @@ Increase the budget to run that register. An explicit `trajectory_max_memory_mb`
 also limits the effective budget. Workspace, parsing and other allocations can
 bring actual process memory above it.
 
-`max_workers` caps concurrency. MPS and MPO fallback use the register width
-and any configured bond cap to estimate memory per worker. Wide uncapped
-registers can therefore run one at a time. If any possible fallback method
-has no memory estimate, such as path integral, the fallback runs serially.
-The result reports the admitted count in `fallback_workers`.
+`max_workers` caps concurrency. For QCSim MPS and MPO, the batch estimates
+each site's storage from the maximum bond dimensions on its two sides,
+applies any configured bond cap, and reserves memory for register copies
+and gate workspace. With a fixed backend and the default 1024 MiB budget,
+an uncapped 20-qubit MPS uses an estimated 450 MiB per worker, allowing two
+workers. An uncapped 8-qubit MPO uses about 100 MiB per worker, allowing
+eight when `max_workers=8` and eight CPU workers are available. Automatic
+backend selection reserves additional checkpoint copies. Wider uncapped
+registers or a candidate method with unknown memory use, such as path
+integral, can reduce concurrency to one. The result reports the admitted
+count in `fallback_workers`.
 
 (py_circuit_estimate)=
 ## On a different simulation method

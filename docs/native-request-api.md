@@ -292,7 +292,9 @@ enables exact cones for eligible circuits even when that setting is false.
 
 The default `memory_budget_mb` is 1024 MiB. Each planned dense statevector
 or density matrix must fit this budget, including at one worker. An explicit
-`trajectory_max_memory_mb` can lower the effective budget. Memory estimates
+`trajectory_max_memory_mb` can lower the effective budget. A rejected register
+reports which setting limits it. When both settings are equal, both must be
+raised to admit a larger register. Memory estimates
 for simulator copies and workspace limit the number of workers. A single
 non-dense worker can exceed its estimate. MPS and MPO estimates use the
 physical register width and any configured bond cap. If any fallback candidate
