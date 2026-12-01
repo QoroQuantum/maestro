@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <random>
@@ -833,6 +834,64 @@ BOOST_AUTO_TEST_CASE(sampling_matches_marginals_and_does_not_collapse)
         BOOST_TEST(std::abs(after[outcome] - before[outcome]) < 1e-9);
 }
 
+BOOST_AUTO_TEST_CASE(nondestructive_readout_preserves_seeded_measurement_order)
+{
+    constexpr uint64_t seed = 9327;
+    const auto method = Simulators::SimulationType::kExtendedStabilizer;
+    for (size_t width : {4, 39, 40, 64, 65, 70})
+        for (bool clifford : {false, true})
+        {
+            auto sim = CreateQCSimInterfaceSimulator(method, width);
+            auto reference = CreateQCSimInterfaceSimulator(method, width);
+            for (const auto &state : {sim, reference})
+            {
+                state->SetSeed(seed);
+                if (clifford)
+                    state->ApplyH(0);
+                else
+                {
+                    state->ApplyRy(0, 0.71);
+                    for (size_t q = 4; q + 1 < width - 1; q += 2)
+                    {
+                        state->ApplyH(q);
+                        state->ApplyCX(q, q + 1);
+                    }
+                }
+                state->ApplyCX(0, width - 1);
+                state->ApplyH(width >= 64 ? 61 : 1);
+                state->SaveState();
+            }
+            // The live register and checkpoint differ on a deterministic spectator.
+            sim->ApplyX(2);
+            Types::qubits_vector qubits(width);
+            std::iota(qubits.begin(), qubits.end(), size_t{0});
+            std::mt19937_64 samplingSeeds(seed);
+            for (size_t shot = 0; shot < 6; ++shot)
+            {
+                reference->RestoreState();
+                reference->ApplyX(2);
+                reference->SetSeed(samplingSeeds());
+                const auto expected = reference->MeasureMany(qubits);
+                if (shot % 2 == 0)
+                    BOOST_CHECK(sim->MeasureNoCollapseMany() == expected);
+                else
+                {
+                    Types::qubit_t packed = 0;
+                    for (size_t q = 0; q < std::min<size_t>(width, std::numeric_limits<Types::qubit_t>::digits); ++q)
+                        if (expected[q])
+                            packed |= Types::BitAt(q);
+                    BOOST_CHECK_EQUAL(sim->MeasureNoCollapse(), packed);
+                }
+            }
+            reference->RestoreState();
+            reference->ApplyX(2);
+            reference->SetSeed(seed);
+            BOOST_CHECK(sim->MeasureMany(qubits) == reference->MeasureMany(qubits));
+            sim->RestoreState();
+            BOOST_CHECK_EQUAL(sim->Measure({2}), 0u);
+        }
+}
+
 BOOST_AUTO_TEST_CASE(measurement_reset_snapshots_and_clone)
 {
     auto extended = CreateQCSimInterfaceSimulator(Simulators::SimulationType::kExtendedStabilizer, 2);
@@ -867,6 +926,56 @@ BOOST_AUTO_TEST_CASE(measurement_reset_snapshots_and_clone)
     BOOST_CHECK_SMALL(extended->ExpectationValue("ZI") - 1.0, 1e-9);
     extended->Reset();
     BOOST_CHECK_CLOSE(extended->Probability(0), 1.0, 1e-7);
+}
+
+BOOST_AUTO_TEST_CASE(full_readout_follows_live_register_changes)
+{
+    auto sim = CreateQCSimInterfaceSimulator(Simulators::SimulationType::kExtendedStabilizer, 4);
+    const auto check = [&](size_t outcome) {
+        BOOST_CHECK_EQUAL(sim->MeasureNoCollapse(), outcome);
+        const auto bits = sim->MeasureNoCollapseMany();
+        BOOST_REQUIRE_EQUAL(bits.size(), sim->GetNumberOfQubits());
+        for (size_t q = 0; q < bits.size(); ++q)
+            BOOST_CHECK_EQUAL(bool(bits[q]), bool(outcome & Types::BitAt(q)));
+    };
+    sim->ApplyX(0);
+    sim->SaveState();
+    check(1);
+    sim->ApplyCX(0, 3);
+    check(9);
+    sim->SaveState(); // Replace the caller's checkpoint while the readout copy exists.
+    sim->ApplyReset({0});
+    check(8);
+    sim->RestoreState();
+    check(9);
+    sim->SetSeed(7);
+    check(9);
+    auto clone = sim->Clone();
+    clone->ApplyX(2);
+    BOOST_CHECK_EQUAL(clone->MeasureNoCollapse(), 13u);
+    check(9);
+    sim->ApplyH(0);
+    sim->MeasureMany({0});
+    check(8 | sim->Measure({0}));
+    sim->Reset();
+    check(0);
+    sim->Clear();
+    BOOST_CHECK(sim->MeasureNoCollapseMany().empty());
+    sim->AllocateQubits(6);
+    BOOST_CHECK_THROW(sim->MeasureNoCollapseMany(), std::runtime_error);
+    sim->Initialize();
+    check(0);
+    sim->ApplyX(5);
+    check(32);
+    sim->Initialize();
+    check(0);
+    sim->ApplyRy(0, 0.63);
+    sim->SaveState();
+    sim->MeasureNoCollapse(); // Prepare a multi-component readout workspace.
+    sim->Configure("extended_stabilizer_max_components", "1");
+    check(0);
+    sim->RestoreState();
+    check(0);
 }
 
 // ry(0.2)|0> = cos(0.1)|0> + sin(0.1)|1>: the |1> component has amplitude 0.0998.

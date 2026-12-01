@@ -137,6 +137,51 @@ struct Observer : ISimulatorObserver
     }
 };
 
+static void RetryChannelFlush()
+{
+    struct ChannelFailure
+    {
+    };
+
+    struct FailSecondChannel : Private::QCSimMPOSimulator
+    {
+        size_t submissions = 0;
+        Types::qubit_t firstTarget = 0;
+
+        void ApplySuperoperator(const Types::qubits_vector &targets, const Eigen::MatrixXcd &superoperator) override
+        {
+            ++submissions;
+            if (submissions == 1)
+                firstTarget = targets.front();
+            if (submissions == 2)
+                throw ChannelFailure{};
+            QCSimMPOSimulator::ApplySuperoperator(targets, superoperator);
+        }
+    };
+
+    auto raw = std::make_shared<FailSecondChannel>();
+    RecordingSimulator sim(raw);
+    sim.Configure("gate_fusion", "true");
+    sim.SetMultithreading(false);
+    sim.AllocateQubits(3);
+    sim.Initialize();
+    const auto flip = QuantumChannel::BitFlip(1.);
+    for (Types::qubit_t q = 0; q < 3; ++q)
+        sim.ApplyQuantumChannel({q}, flip);
+
+    try
+    {
+        sim.FlushPendingGates();
+        throw std::runtime_error("expected the second channel submission to fail");
+    }
+    catch (const ChannelFailure &)
+    {
+    }
+    Check(std::abs(raw->Probability(1ULL << raw->firstTarget) - 1.) < 1e-10, "the failed channel flush did not apply exactly its first channel");
+    sim.FlushPendingGates();
+    Check(std::abs(raw->Probability(7) - 1.) < 1e-10, "retrying a channel flush replayed its accepted prefix or lost its pending suffix");
+}
+
 static void BoundaryPlanning()
 {
     for (bool fusion : {false, true})
@@ -860,7 +905,7 @@ template <class Backend> static void VirtualHistoryBoundaries(const char *cap)
     sim.SetLookaheadDepth(2);
     const Types::qubits_vector all{0, 1, 2, 3, 4, 5, 6, 7, 8};
 
-    for (int boundary = 0; boundary < 11; ++boundary)
+    for (int boundary = 0; boundary < 9; ++boundary)
     {
         sim.Reset();
         GrowVirtualHistory(sim);
@@ -879,6 +924,7 @@ template <class Backend> static void VirtualHistoryBoundaries(const char *cap)
             sim.MeasureMany(all);
             break;
         case 3:
+            Check(sim.NativeMap()[8] != 0, "reordering requires a site away from the front");
             sim.MoveAtBeginningOfChain({8});
             Check(sim.NativeMap()[8] == 0, "explicit reorder did not move the requested qubit");
             break;
@@ -899,20 +945,6 @@ template <class Backend> static void VirtualHistoryBoundaries(const char *cap)
             sim.ApplyOperator({1}, Eigen::Matrix2cd::Identity());
             break;
         case 8:
-        case 9:
-            // These CPU MPS sampling paths reorder the selected sites.
-            if constexpr (std::is_base_of_v<Private::QCSimMPSSimulator, Backend>)
-            {
-                if (boundary == 8)
-                    sim.SampleCounts({7, 8}, 4);
-                else
-                    sim.SampleCountsMany({7, 8}, 4);
-                Check(sim.NativeMap()[7] == 0 && sim.NativeMap()[8] == 1, "sampling did not exercise chain reordering");
-            }
-            else
-                continue;
-            break;
-        case 10:
             if constexpr (std::is_base_of_v<Private::QCSimMPSSimulator, Backend>)
             {
                 // |00><ab| resets both sites. Unlike Z-basis dephasing,
@@ -1039,17 +1071,21 @@ template <class Backend> static void RoutingHistoryRecovery(const char *cap)
     {
         sim.Initialize();
         GrowVirtualHistory(sim);
-        sim.Configure("mps_sample_measure_algorithm", "mps_apply_measure");
         const auto beforeSampling = sim.VirtualBonds();
+        const auto map = sim.NativeMap();
         const auto probabilities = sim.AllProbabilities();
         sim.SaveState();
-        sim.SampleCounts({2, 3}, 8);
-        Check(sim.VirtualBonds() == beforeSampling, "measure/restore sampling discarded history");
-        sim.SampleCountsMany({2, 3}, 8);
-        Check(sim.VirtualBonds() == beforeSampling, "wide measure/restore sampling discarded history");
-        const auto after = sim.AllProbabilities();
-        for (size_t i = 0; i < after.size(); ++i)
-            Check(std::abs(after[i] - probabilities[i]) < 1e-10, "sampling changed the restored state");
+        for (const char *algorithm : {"mps_probabilities", "mps_apply_measure"})
+        {
+            sim.Configure("mps_sample_measure_algorithm", algorithm);
+            sim.SampleCounts({2, 3}, 8);
+            Check(sim.NativeMap() == map && sim.VirtualBonds() == beforeSampling, "packed sampling changed the routing map or history");
+            sim.SampleCountsMany({2, 3}, 8);
+            Check(sim.NativeMap() == map && sim.VirtualBonds() == beforeSampling, "wide sampling changed the routing map or history");
+            const auto after = sim.AllProbabilities();
+            for (size_t i = 0; i < after.size(); ++i)
+                Check(std::abs(after[i] - probabilities[i]) < 1e-10, "sampling changed the state");
+        }
         sim.Reset();
         sim.RestoreState();
         Check(sim.VirtualBonds() == beforeSampling, "sampling overwrote the caller's saved snapshot");
@@ -2345,6 +2381,7 @@ int main(int argc, char **argv)
             return 0;
         }
 #endif
+        RetryChannelFlush();
         BoundaryPlanning();
         LazyBoundedRoutingAndSharing<Private::QCSimMPSSimulator>(12);
         LazyBoundedRoutingAndSharing<Private::QCSimMPOSimulator>(6);

@@ -133,6 +133,50 @@ class QCSimTensorChainSimulator : public TensorChainRouting<QCSimGateSimulator>
     static constexpr const char *kDefaultTruncationThreshold = "1e-15";
     mutable std::unordered_map<std::string, std::string> effectiveConfig;
 
+    // QCSim packs size_t words. Count narrow records that way even for the bit-vector API,
+    // materializing one vector per occupied bin. Wider records retain every requested bit.
+    template <bool Many, class Chain> static Utils::Sampling::Counts<Many> NativeTensorCounts(Chain &chain, const Types::qubits_vector &qubits, size_t shots)
+    {
+        const std::vector<size_t> selected(qubits.begin(), qubits.end());
+        if (selected.size() <= std::numeric_limits<size_t>::digits)
+        {
+            auto counts = chain.SampleCounts(selected, shots);
+            if constexpr (!Many)
+            {
+                if constexpr (std::is_same_v<Types::qubit_t, size_t>)
+                    return counts;
+                else
+                    return {counts.begin(), counts.end()};
+            }
+            else
+            {
+                Utils::Sampling::Counts<true> result;
+                result.reserve(counts.size());
+                for (const auto &bin : counts)
+                    result.emplace(Utils::Sampling::Outcome<true>(selected.size(), [&bin](size_t i) { return (bin.first & Types::BitAt(i)) != 0; }),
+                                   bin.second);
+                return result;
+            }
+        }
+        auto counts = chain.SampleCountsMany(selected, shots);
+        if constexpr (Many)
+        {
+            if constexpr (std::is_same_v<Types::qubit_t, size_t>)
+                return counts;
+            else
+                return {counts.begin(), counts.end()};
+        }
+        else
+        {
+            // A Maestro word can be wider than size_t. The packed MPS API also
+            // historically drops bits above its result word after warning the caller.
+            Utils::Sampling::Counts<false> result;
+            for (const auto &bin : counts)
+                result[Utils::Sampling::Outcome<false>(bin.first.size(), [&bin](size_t i) { return bin.first[i]; })] += bin.second;
+            return result;
+        }
+    }
+
     // One distinct measured qubit, possibly repeated. Its marginal comes from a
     // single chain contraction and one binomial draw splits all shots; native
     // terminal sampling contracts once per shot instead. probabilityZero(q)
@@ -151,22 +195,27 @@ class QCSimTensorChainSimulator : public TensorChainRouting<QCSimGateSimulator>
         if (!std::isfinite(prob0))
             throw std::domain_error("Tensor-chain sampling requires a finite marginal probability");
         const size_t zeros = Utils::Sampling::BinomialCount(shots, std::clamp(prob0, 0., 1.), [&] { return Utils::RandomStream::Uniform(rng); });
+        StoreSingleQubitCounts<Many>(qubits.size(), shots, zeros, result);
+        NotifyObservers(qubits);
+        return true;
+    }
+
+    template <bool Many> static void StoreSingleQubitCounts(size_t width, size_t shots, size_t zeros, Utils::Sampling::Counts<Many> &result)
+    {
         if constexpr (Many)
         {
             if (zeros)
-                result.emplace(std::vector<bool>(qubits.size(), false), zeros);
+                result.emplace(std::vector<bool>(width, false), zeros);
             if (shots > zeros)
-                result.emplace(std::vector<bool>(qubits.size(), true), shots - zeros);
+                result.emplace(std::vector<bool>(width, true), shots - zeros);
         }
         else
         {
             if (zeros)
                 result.emplace(0, zeros);
             if (shots > zeros)
-                result.emplace(Types::BitAt(qubits.size()) - 1, shots - zeros);
+                result.emplace(Types::BitAt(width) - 1, shots - zeros);
         }
-        NotifyObservers(qubits);
-        return true;
     }
 
     explicit QCSimTensorChainSimulator(bool isOperatorChain) : TensorChainRouting(isOperatorChain, true)

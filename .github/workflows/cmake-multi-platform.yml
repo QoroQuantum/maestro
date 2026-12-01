@@ -3,8 +3,8 @@ name: Build and test
 # Two test suites:
 # - base: the Linux build with the quick C++ and Python tests. Runs on pull
 #   requests and, unless asked for full, before a release.
-# - full: base plus the slow randomized C++ suites and a Windows build of the
-#   Python bindings. Runs on every push to main, and on demand.
+# - full: base plus the slow randomized C++ suites. Runs on every push to main,
+#   and on demand. The Windows bindings build can be selected on a manual run.
 
 on:
   pull_request:
@@ -14,24 +14,30 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: "Test suite: base (quick) or full (adds slow tests and the Windows build)"
+        description: "Linux test suite: base (quick) or full (adds slow tests)"
         type: choice
         options: [ base, full ]
         default: base
+      platform:
+        description: Platform to build and test
+        type: choice
+        options: [linux, windows, both]
+        default: linux
   workflow_call:
     inputs:
       suite:
-        description: "Test suite: base (quick) or full (adds slow tests and the Windows build)"
+        description: "Linux test suite: base (quick) or full (adds slow tests)"
         type: string
         default: base
 
 env:
-  QCSIM_VERSION: "92d269bccf4e2c877b82186ed1a6450d7752622a"
+  QCSIM_VERSION: "396e11184c29f3cf4abf3ce2cec1da6ccc58ee84"
   CCACHE_DIR: ${{ github.workspace }}/.ccache
 
 jobs:
   linux:
     name: Linux
+    if: inputs.platform != 'windows'
     runs-on: ubuntu-latest
     env:
       # Pull requests run base; pushes to main run full.
@@ -89,6 +95,10 @@ jobs:
     # 4. BUILD WITH CCACHE + NINJA
     - name: Run CMake
       run: |
+        # The base suite covers Eigen. The wheel builds require LAPACKE.
+        # Full native suites use LAPACKE when the CI image has its headers.
+        lapacke=OFF
+        if [ "$SUITE" = full ] && [ -f /usr/include/lapacke.h ]; then lapacke=ON; fi
         export QCSIM_INCLUDE_DIR=$PWD/QCSim/QCSim/
         export JSON_INCLUDE_DIR=$PWD/json/single_include
         export AER_INCLUDE_DIR=$PWD/qiskit-aer/src/
@@ -96,6 +106,7 @@ jobs:
         cmake . -G Ninja \
           -DPython_EXECUTABLE="$(which python)" \
           -DBUILD_PYTHON_BINDINGS=ON \
+          -DQCSIM_USE_LAPACKE="$lapacke" \
           -DMAESTRO_ENABLE_COMPOSER=OFF \
           -DMAESTRO_BUILD_REQUEST_TESTS=ON \
           -DMAESTRO_BUILD_MPI_WORKER=ON \
@@ -126,7 +137,8 @@ jobs:
         python -m pip install -r tests/python/requirements.txt
         # The Sinter tests skip themselves when stim or sinter is missing; fail instead.
         python -c "import stim, sinter, pymatching"
-        python -m pytest tests/python/test_bindings.py tests/python/test_adjoint.py tests/python/test_pauli_propagation_config.py tests/python/test_truncation_config.py tests/python/test_sinter.py tests/python/test_sinter_clifford_gates.py tests/python/test_sampling_*.py -q -rs
+        PYTHONPATH=$PWD python .github/scripts/check_tensor_wheel.py
+        python -m pytest tests/python/test_bindings.py tests/python/test_adjoint.py tests/python/test_expectation_batches.py tests/python/test_pauli_propagation_config.py tests/python/test_truncation_config.py tests/python/test_sinter.py tests/python/test_sinter_clifford_gates.py tests/python/test_sampling_*.py -q -rs
 
     - name: Build the Python docs
       # Pages with code run against the module built above, and any Sphinx
@@ -158,12 +170,12 @@ jobs:
     - name: Check backend selection, tensor contractions, fusion, and sampling
       run: ctest --test-dir . --output-on-failure -R '^(backend_specialization|truncation_config|truncation_config_gpu|tensor_contractions|gate_fusion_tests|fusion_routing_tests|gpu_registry|gpu_pauli_legacy|gpu_pauli_checkpoints|sampling_order|causal_cone|parity_reduction|realization_workers|reference_frame_sampler|extended_frame_sampler|adaptive_sampling|network_jobs)$'
 
-  # Full suite only. An MSVC build of the bindings, running the adjoint tests that
+  # Manual MSVC build of the bindings, running the adjoint tests that
   # cover its Windows-specific memory guard and the sampling suites, including the
   # fresh-process seeded replay. The release wheels run them too.
   windows:
     name: Windows Python bindings
-    if: inputs.suite == 'full' || github.event_name == 'push'
+    if: github.event_name == 'workflow_dispatch' && (inputs.platform == 'windows' || inputs.platform == 'both')
     runs-on: windows-2022
     env:
       BOOST_ROOT: ${{ github.workspace }}/build/adjoint-deps/boost
@@ -204,7 +216,7 @@ jobs:
     - name: Configure CPU Python bindings
       run: >-
         cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-        -DCOMPILE_TESTS=OFF -DENABLE_QISKIT_AER=OFF -DBUILD_PYTHON_BINDINGS=ON
+        -DCOMPILE_TESTS=OFF -DENABLE_QISKIT_AER=OFF -DBUILD_PYTHON_BINDINGS=ON -DQCSIM_USE_LAPACKE=OFF
         "-DPython_EXECUTABLE=$((Get-Command python).Source)"
 
     - name: Build Python bindings

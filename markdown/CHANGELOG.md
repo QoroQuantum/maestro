@@ -16,6 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the exact solution; and T1, Ramsey and echo experiments under slow frequency
   drift.
 
+### Changed
+
+- QCSim statevector and density-matrix simulators can apply batches of fused
+  operations on cache-sized tiles. Density-matrix batches can include local
+  noise channels.
+- QCSim MPS and MPO sampling reuses conditional probabilities across shots.
+  Builds with LAPACKE can also accelerate larger tensor bond splits.
+- QCSim Pauli propagation can evaluate multiple observables on its configured
+  worker pool. The updated dependency also speeds up Clifford operations,
+  extended-stabilizer readout, and path-integral evolution on densely occupied
+  registers.
+
 ## [0.3.16] - 2026-11-27
 
 ### Added

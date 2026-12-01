@@ -77,11 +77,6 @@ cd boost_1_89_0
 ./b2 -j${NPROC} --with-program_options --with-json --with-container --with-serialization --prefix=. install
 cd ..
 
-if [ ! -d QCSim ]
-then
-     git clone https://github.com/QoroQuantum/QCSim.git
-fi
-
 if [ -z "${NO_QISKIT_AER}" ]; then
     if ! check_lblas; then
         install_blas
@@ -99,7 +94,6 @@ fi
 
 export EIGEN5_INCLUDE_DIR=$PWD/eigen-5.0.0
 export BOOST_ROOT=$PWD/boost_1_89_0
-export QCSIM_INCLUDE_DIR=$PWD/QCSim/QCSim
 export JSON_INCLUDE_DIR=$PWD/json/single_include
 export AER_INCLUDE_DIR=$PWD/qiskit-aer/src
 

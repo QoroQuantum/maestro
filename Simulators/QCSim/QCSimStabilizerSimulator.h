@@ -2,6 +2,7 @@
 #if defined(INCLUDED_BY_FACTORY)
 #include "Clifford.h"
 #include "ImmediateQCSimSimulator.h"
+#include <exception>
 #define _USE_MATH_DEFINES
 #include <math.h>
 
@@ -211,7 +212,50 @@ class QCSimStabilizerSimulator : public ImmediateQCSimSimulator
         std::string pauliString = pauliStringOrig;
         if (!RestrictPauliToRegister(pauliString, GetNumberOfQubits()))
             return 0.0;
-        return cliffordSimulator->ExpectationValue(pauliString);
+        return pauliString.empty() ? 1.0 : cliffordSimulator->ExpectationValue(pauliString);
+    }
+
+    std::vector<double> ExpectationValues(const std::vector<std::string> &paulis) override
+    {
+#ifdef _OPENMP
+        if (enableMultithreading && paulis.size() > 1)
+        {
+            size_t symbols = 0;
+            for (const auto &word : paulis)
+                symbols += word.size();
+            const int threads = static_cast<int>(std::min<size_t>(paulis.size(), Utils::Sampling::Threads(true, symbols)));
+            if (threads > 1)
+            {
+                // Each observable reads the same tableau with its own scratch.
+                // Report invalid inputs in caller order before launching workers.
+                ValidatePauliStrings(paulis);
+                const auto width = GetNumberOfQubits();
+                std::vector<double> values(paulis.size());
+                std::exception_ptr failure;
+#pragma omp parallel for num_threads(threads) schedule(static)
+                for (ptrdiff_t i = 0; i < static_cast<ptrdiff_t>(paulis.size()); ++i)
+                {
+                    try
+                    {
+                        const auto &word = paulis[i];
+                        values[i] = !word.empty() && word.size() <= width ? cliffordSimulator->ExpectationValue(word) : ExpectationValue(word);
+                    }
+                    catch (...)
+                    {
+#pragma omp critical(maestro_clifford_expectation_error)
+                        {
+                            if (!failure)
+                                failure = std::current_exception();
+                        }
+                    }
+                }
+                if (failure)
+                    std::rethrow_exception(failure);
+                return values;
+            }
+        }
+#endif
+        return ISimulator::ExpectationValues(paulis);
     }
 
     SimulationType GetSimulationType() const override

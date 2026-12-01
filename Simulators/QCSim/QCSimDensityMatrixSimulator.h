@@ -1,7 +1,7 @@
 #pragma once
 #if defined(INCLUDED_BY_FACTORY)
 #include "DensityMatrix.h"
-#include "QCSimGateSimulator.h"
+#include "QCSimDenseSimulator.h"
 #define _USE_MATH_DEFINES
 #include <math.h>
 
@@ -35,7 +35,7 @@ class SamplingDensityMatrix : public QC::DensityMatrix<>
 };
 
 // density_matrix backend. Owns exactly one native QCSim implementation.
-class QCSimDensityMatrixSimulator : public QCSimGateSimulator
+class QCSimDensityMatrixSimulator : public QCSimDenseSimulator<QC::DensityMatrix<>::Operation>
 {
   public:
     QCSimDensityMatrixSimulator()
@@ -278,7 +278,12 @@ class QCSimDensityMatrixSimulator : public QCSimGateSimulator
             throw std::invalid_argument("The superoperator size does not match its targets");
         if (!densityMatrix)
             throw std::runtime_error("QCSim density-matrix state is not initialized");
-        if (targets.size() == 1)
+        if (collecting)
+        {
+            const size_t second = targets.size() == 2 ? static_cast<size_t>(targets[1]) : 0;
+            AppendOperation(QC::DensityMatrix<>::AppliedSuperoperator{superoperator, static_cast<size_t>(targets[0]), second});
+        }
+        else if (targets.size() == 1)
             densityMatrix->ApplySuperoperator(superoperator, targets[0]);
         else
             densityMatrix->ApplySuperoperator(superoperator, targets[0], targets[1]);
@@ -776,8 +781,24 @@ class QCSimDensityMatrixSimulator : public QCSimGateSimulator
         return result;
     }
 
+    bool CanBatch() const override
+    {
+        return densityMatrix && CanBatchElements(static_cast<size_t>(densityMatrix->getDensityMatrix().size()));
+    }
+
+    void ApplyBatch(const std::vector<QC::DensityMatrix<>::Operation> &operations) override
+    {
+        densityMatrix->ApplyOperations(operations);
+    }
+
     template <class Gate, class... Qubits> void ApplyNativeGate(const Gate &gate, Qubits... qubits)
     {
+        if (collecting)
+        {
+            AppendOperation(QC::Gates::AppliedGate<>(gate, qubits...));
+            return;
+        }
+
         // Native density diagonal loops can contract complex products
         // differently when outlined by OpenMP. Preserve their serial rounding
         // in reproducible trajectories; terminal preparation keeps its existing

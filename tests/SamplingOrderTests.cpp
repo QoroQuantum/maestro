@@ -134,6 +134,222 @@ void SeededBatchSampling(SimulationType method, bool legacy = false)
     }
 }
 
+void TensorChainBatchSampling(SimulationType method)
+{
+    auto sim = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, method);
+    sim->AllocateQubits(6);
+    sim->Initialize();
+    sim->SetInitialQubitsMap({4, 1, 0, 5, 3, 2});
+    sim->ApplyH(2);
+    sim->ApplyCX(2, 4);
+    sim->ApplyX(1);
+    const Types::qubits_vector subset{4, 1, 2, 4};
+    Types::qubits_vector wide(69, 2);
+    wide[0] = 1;
+    wide[64] = 0;
+    wide[68] = 4;
+
+    constexpr size_t shots = 257;
+    for (const auto &selected : {subset, wide})
+    {
+        sim->SetSeed(213);
+        const auto batch = sim->SampleCountsMany(selected, shots);
+        const auto next = sim->MeasureNoCollapseMany();
+        sim->SetSeed(213);
+        Utils::Sampling::Counts<true> scalar;
+        for (size_t i = 0; i < shots; ++i)
+            ++scalar[sim->SampleCountsMany(selected, 1).begin()->first];
+        Require(scalar == batch && sim->MeasureNoCollapseMany() == next, "tensor-chain batch changed the seeded shot stream");
+        Require(batch.size() == 2, "tensor-chain batch lost a Bell outcome");
+        for (const auto &[bits, count] : batch)
+            for (size_t i = 0; i < selected.size(); ++i)
+                Require(bits[i] == (selected[i] == 1 || ((selected[i] == 2 || selected[i] == 4) && bits.back())), "tensor-chain bit order changed");
+    }
+
+    sim->SetSeed(213);
+    const auto packed = sim->SampleCounts(subset, shots);
+    sim->SetSeed(213);
+    const auto many = sim->SampleCountsMany(subset, shots);
+    Require(packed.at(2) == many.at({false, true, false, false}) && packed.at(15) == many.at({true, true, true, true}), "tensor-chain count formats disagree");
+    Require(std::abs(sim->ExpectationValue("IIXIXI") - 1.) < 1e-10, "tensor-chain sampling collapsed the Bell pair");
+}
+
+// Moving sites 0 and 2 together would cut across both Bell pairs and require
+// bond dimension 4. Sampling from the existing layout needs only dimension 2.
+void MPSSubsetPreservesTruncatedState()
+{
+    auto sim = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
+    sim->Configure("matrix_product_state_max_bond_dimension", "2");
+    sim->AllocateQubits(4);
+    sim->Initialize();
+    for (auto q : {0, 2})
+    {
+        sim->ApplyH(q);
+        sim->ApplyCX(q, q + 1);
+    }
+    const auto probabilities = sim->AllProbabilities();
+    sim->SetSeed(71);
+    const auto counts = sim->SampleCounts({0, 2}, 1024);
+    Require(counts.size() == 4 && sim->AllProbabilities() == probabilities, "sampling separated Bell pairs truncated the MPS");
+}
+
+void MPSSparseMarginalCounts()
+{
+    auto sim = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
+    sim->AllocateQubits(96);
+    Require(sim->SampleCounts({94, 95}, 0).empty() && sim->SampleCountsMany({}, 1).empty(), "an empty uninitialized sample should have no counts");
+    bool rejected = false;
+    try
+    {
+        sim->SampleCounts({94, 95}, 1);
+    }
+    catch (const std::runtime_error &)
+    {
+        rejected = true;
+    }
+    Require(rejected, "sampled an uninitialized MPS register");
+    sim->Initialize();
+    std::vector<long long> map(96);
+    std::iota(map.begin(), map.end(), 0LL);
+    std::swap(map[0], map[93]);
+    std::swap(map[12], map[94]);
+    sim->SetInitialQubitsMap(map);
+    sim->ApplyRy(0, 2 * std::asin(.5));
+    sim->ApplyCX(0, 12);
+    sim->ApplyX(12);
+    const Types::qubits_vector selected{0, 12, 0};
+    constexpr size_t shots = 4096;
+    sim->SetSeed(413);
+    const auto counts = sim->SampleCounts(selected, shots);
+    Require(counts.size() == 2 && counts.at(2) + counts.at(5) == shots && std::abs(double(counts.at(5)) - shots / 4.) < 7 * std::sqrt(shots * .1875),
+            "sparse marginal lost anticorrelation or the asymmetric Born weights");
+    Types::qubits_vector wide(72, 0);
+    wide[1] = 12;
+    std::vector<bool> low(72, false), high(72, true);
+    low[1] = true;
+    high[1] = false;
+    sim->Configure("counts_policy", "multinomial_v1");
+    sim->SetSeed(413);
+    const auto many = sim->SampleCountsMany(wide, shots);
+    Require(many.size() == 2 && many.at(low) == counts.at(2) && many.at(high) == counts.at(5), "sparse marginal changed the seeded wide outcomes");
+    Require(std::abs(sim->ExpectationValue("XIIIIIIIIIIIX") - std::sqrt(.75)) < 1e-10, "sparse marginal destroyed the coherence");
+    // Repeated short batches use the current state, including after a gate and a restore.
+    sim->Configure("counts_policy", "auto");
+    sim->SetSeed(39);
+    const auto shortCounts = sim->SampleCounts(selected, 200);
+    Require(shortCounts.size() == 2 && shortCounts.at(2) + shortCounts.at(5) == 200 && std::abs(double(shortCounts.at(5)) - 50.) < 30.,
+            "short sparse batches lost the asymmetric Born weights");
+    sim->SetSeed(39);
+    const auto smallWide = sim->SampleCountsMany(wide, 200);
+    Require(smallWide.at(low) == shortCounts.at(2) && smallWide.at(high) == shortCounts.at(5), "short sparse batches changed the seeded bit ordering");
+    sim->SetSeed(73);
+    const auto first = sim->SampleCounts(selected, 1);
+    const auto repeated = sim->SampleCounts(selected, 16);
+    sim->SetSeed(73);
+    Require(sim->SampleCounts(selected, 1) == first, "first sparse shot did not replay");
+    sim->ExpectationValue("XIIIIIIIIIIIX");
+    Require(sim->SampleCounts(selected, 16) == repeated, "an inspection changed the short sparse sampling stream");
+    sim->SaveState();
+    sim->ApplyX(12);
+    const auto flipped = sim->SampleCounts(selected, 200);
+    Require(flipped.size() == 2 && flipped.at(0) + flipped.at(7) == 200, "short sparse batch used the marginal before a gate");
+    sim->RestoreState();
+    sim->SetSeed(39);
+    Require(sim->SampleCounts(selected, 200) == shortCounts, "short sparse batch did not replay on the restored state");
+    auto clone = sim->Clone();
+    clone->SampleCounts(selected, 4);
+    clone->ApplyQuantumChannel({12}, QuantumChannel::BitFlip(1.));
+    const auto noisy = clone->SampleCounts(selected, 200);
+    Require(noisy.size() == 2 && noisy.at(0) + noisy.at(7) == 200, "a channel on a clone used the previous sparse weights");
+    sim->SetSeed(39);
+    Require(sim->SampleCounts(selected, 200) == shortCounts, "a clone changed its parent's short sparse samples");
+    std::swap(map[0], map[90]);
+    std::swap(map[12], map[91]);
+    sim->SetInitialQubitsMap(map);
+    Require(sim->SampleCounts(selected, 4) == Utils::Sampling::Counts<false>{{0, 4}}, "short sparse batch used the previous logical map");
+    std::swap(map[0], map[90]);
+    std::swap(map[12], map[91]);
+    sim->SetInitialQubitsMap(map);
+    sim->Configure("counts_policy", "legacy");
+    sim->SetSeed(413);
+    const auto legacy = sim->SampleCounts(selected, 256);
+    sim->SetSeed(413);
+    Utils::Sampling::Counts<false> scalar;
+    for (size_t i = 0; i < 256; ++i)
+        ++scalar[sim->SampleCounts(selected, 1).begin()->first];
+    Require(scalar == legacy, "legacy sparse sampling left the native shot stream");
+    sim->Configure("counts_policy", "auto");
+    sim->SampleCounts(selected, 4);
+    sim->Reset();
+    Require(sim->SampleCounts(selected, 4) == Utils::Sampling::Counts<false>{{0, 4}}, "reset kept the old sparse weights");
+}
+
+void MPSDistributedSubsetReplay()
+{
+    auto warm = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
+    auto inspected = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
+    constexpr size_t width = 60;
+    std::vector<long long> map(width);
+    std::iota(map.rbegin(), map.rend(), 0LL);
+    for (auto *sim : {warm.get(), inspected.get()})
+    {
+        sim->AllocateQubits(width);
+        sim->Initialize();
+        sim->SetInitialQubitsMap(map);
+        sim->ApplyRy(0, 2 * std::asin(.5));
+        for (size_t q = 1; q < width; ++q)
+            sim->ApplyCX(q - 1, q);
+        sim->ApplyX(3);
+        sim->ApplyX(15);
+        sim->SetSeed(2371);
+    }
+
+    const std::string coherence(width, 'X');
+    std::array<Types::qubits_vector, 2> selections{Types::qubits_vector{58, 3, 30, 58}, Types::qubits_vector{45, 59, 1, 30, 15}};
+    for (bool flipped : {false, true})
+    {
+        if (flipped)
+        {
+            warm->ApplyX(30);
+            inspected->ApplyX(30);
+            std::swap(selections[0], selections[1]); // Repeat the last subset immediately after the gate.
+        }
+        for (const auto &selected : selections)
+        {
+            // The cat state has two complementary outcomes, with probabilities 3/4 and 1/4.
+            Types::qubit_t common = 0;
+            for (size_t i = 0; i < selected.size(); ++i)
+                if (selected[i] == 3 || selected[i] == 15 || (flipped && selected[i] == 30))
+                    common |= Types::qubit_t{1} << i;
+            const auto rare = common ^ ((Types::qubit_t{1} << selected.size()) - 1);
+            for (size_t shots : {20, 20, 200, 500, 2048, 20, 20})
+            {
+                // These operations consume no draws. The state has no saved checkpoint.
+                inspected->RestoreState();
+                inspected->SetMultithreading(false);
+                Require(std::abs(inspected->ExpectationValue(coherence) - std::sqrt(.75)) < 1e-10, "distributed MPS sampling lost coherence");
+                const auto packed = warm->SampleCounts(selected, shots);
+                const auto many = inspected->SampleCountsMany(selected, shots);
+                Require(packed.size() == many.size(), "distributed MPS sampling changed the number of seeded outcomes after inspection");
+                size_t total = 0, rareCount = 0;
+                for (const auto &[row, count] : packed)
+                {
+                    Require(row == common || row == rare, "distributed MPS sampling changed a correlation or caller bit order");
+                    std::vector<bool> bits(selected.size());
+                    for (size_t i = 0; i < bits.size(); ++i)
+                        bits[i] = ((row >> i) & 1) != 0;
+                    Require(many.count(bits) && many.at(bits) == count, "distributed MPS seeded replay depends on prior sampling or inspection");
+                    total += count;
+                    if (row == rare)
+                        rareCount = count;
+                }
+                Require(total == shots && std::abs(double(rareCount) - .25 * shots) < 7 * std::sqrt(.1875 * shots),
+                        "distributed MPS sampling changed the shot count or Born weights");
+            }
+        }
+    }
+}
+
 void PathIntegralWideSampling()
 {
     for (const size_t width : {40, 64, 70, 130, 1024})
@@ -181,7 +397,7 @@ void MultinomialBackendCounts(SimulationType method)
         sim->Configure("matrix_product_operator_truncation_threshold", "0");
     sim->ApplyRy(1, 2. * std::asin(.5));
     sim->ApplyCX(1, 2);
-    // Tensor chains split counts for one distinct measured qubit only.
+    // This three-site tensor-chain fixture exercises the single-site count policy.
     const bool mps = method == SimulationType::kMatrixProductState || method == SimulationType::kMatrixProductOperator;
     const Types::qubits_vector qubits = mps ? Types::qubits_vector{1, 1, 1} : Types::qubits_vector{2, 1, 2};
     const auto draw = [&] {
@@ -1524,6 +1740,11 @@ int main(int argc, char **argv)
         for (const auto method : {SimulationType::kStatevector, SimulationType::kDensityMatrix, SimulationType::kPathIntegral,
                                   SimulationType::kMatrixProductState, SimulationType::kMatrixProductOperator})
             run("QCSim multinomial counts " + std::to_string(int(method)), [&] { MultinomialBackendCounts(method); });
+        for (const auto method : {SimulationType::kMatrixProductState, SimulationType::kMatrixProductOperator})
+            run("QCSim tensor-chain batch sampling " + std::to_string(int(method)), [&] { TensorChainBatchSampling(method); });
+        run("QCSim MPS subset keeps capped state", MPSSubsetPreservesTruncatedState);
+        run("QCSim wide sparse MPS marginal", MPSSparseMarginalCounts);
+        run("QCSim distributed MPS subset replay", MPSDistributedSubsetReplay);
         run("QCSim single-site MPS multinomial sampling", SingleSiteMPSMultinomial);
         run("QCSim multinomial statevector span", StatevectorSpanCounts);
         run("QCSim gathered statevector marginal", StatevectorGatheredMarginal);

@@ -98,6 +98,23 @@ Qiskit Aer support is enabled by default. CMake automatically fetches the bug-fi
 
 #### Custom Dependency Paths
 
+CPU MPS and MPO simulations can use LAPACKE for larger bond decompositions.
+CMake checks for the `lapacke.h` header and the `LAPACKE_zgesdd` function, and
+uses Eigen when either is unavailable. The older Windows x64 OpenBLAS 0.3.23
+DLL that fails valid MPO decompositions also selects Eigen. On Debian or Ubuntu, install
+`liblapacke-dev` alongside `libopenblas-dev` to enable this path.
+To require LAPACKE or select a provider outside the default search paths, use
+
+```bash
+cmake -S . -B build -DQCSIM_USE_LAPACKE=ON -DOpenBLAS_ROOT=/path/to/openblas
+```
+
+Use `-DQCSIM_USE_LAPACKE=OFF` for Eigen throughout. If both Aer and QCSim are
+enabled, select the same BLAS provider for both. With pthread OpenBLAS, setting
+`OPENBLAS_NUM_THREADS=1` before launching Maestro enables the single-worker
+LAPACKE path even when simulator multithreading is disabled. The setting
+applies to every OpenBLAS client in the process.
+
 If you have dependencies installed in non-standard locations, you can override the automatic fetching:
 
 ```bash

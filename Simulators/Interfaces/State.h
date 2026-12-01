@@ -1640,6 +1640,11 @@ class IState
         return notifyObservers;
     }
 
+    bool HasObserversOtherThan(const ISimulatorObserver *observer) const noexcept
+    {
+        return observers.size() > 1 || (!observers.empty() && observers.begin()->get() != observer);
+    }
+
   private:
     /** Stream id for the auxiliary RNG. Large so it cannot collide with the
      *  small per-job / per-sub-simulator stream ids passed to DeriveSeed. */
