@@ -6182,6 +6182,36 @@ class TestIncrementalEvolve:
         steps = list(result['steps'])
         assert steps == [1, 2, 7, 10]
 
+    @pytest.mark.skipif(not hasattr(maestro.SimulatorType, "QiskitAer"), reason="built without Aer")
+    @pytest.mark.parametrize("fusion", [False, True])
+    def test_aer_mps_preserves_disjoint_gate_order(self, fusion):
+        initial = maestro.circuits.QuantumCircuit()
+        initial.ry(2, -0.5)
+        initial.ry(5, -1.7)
+        initial.cx(2, 4)
+        initial.cx(5, 3)
+
+        step = maestro.circuits.QuantumCircuit()
+        step.cx(4, 0)
+        step.ry(0, 0.43)
+        step.cx(4, 0)
+        step.cx(1, 5)
+        step.cx(1, 2)
+        step.cx(2, 5)
+
+        config = maestro.SimulatorConfig(
+            simulator_type=maestro.SimulatorType.QiskitAer,
+            simulation_type=maestro.SimulationType.MatrixProductState,
+            fixed_backend=True,
+            precision="double",
+            max_bond_dimension=2,
+            singular_value_threshold=0,
+            gate_fusion=fusion,
+        )
+        # At bond cap 2, delaying the (4,0) group past the disjoint CNOTs gives 1.
+        result = maestro.incremental_evolve(initial, step, [1], ["IIIIZI"], config)
+        assert result["expectation_values"][0][0] == pytest.approx(math.cos(0.5), abs=1e-10)
+
     def test_mps_backend(self):
         """Test with explicit MPS backend configuration."""
         from maestro.circuits import QuantumCircuit

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../Circuit/Operations/QuantumGates.h"
+#include "../Interfaces/Simulator.h"
 #include <algorithm>
 #include <memory>
 #include <optional>
@@ -10,7 +11,14 @@
 
 namespace Simulators
 {
-// A disjoint routed gate can move the operands of a pending MPS pair far apart.
+inline bool UsesTwoSiteChainFusion(const ISimulator &sim)
+{
+    const auto method = sim.GetSimulationType();
+    return (method == SimulationType::kMatrixProductState || method == SimulationType::kMatrixProductOperator) && sim.IsGateFusionEnabled() &&
+           sim.GetGateFusionMaxQubits() == 2;
+}
+
+// A disjoint routed gate can move the operands of a pending MPS or MPO pair far apart.
 // Find pairs that have finished fusing before a later routed interaction.
 // Each result identifies the final source operation and one qubit of its pair.
 inline std::vector<std::pair<size_t, Types::qubit_t>> CompletedPairReleases(const std::vector<std::shared_ptr<Circuits::IOperation<>>> &operations,

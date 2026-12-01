@@ -226,7 +226,7 @@ static void BoundaryPlanning()
             }
 }
 
-static void CompletedPairRouting()
+static void CompletedPairRouting(bool mpo, bool gpu = false, bool doublePrecision = true)
 {
     const auto left = CF::CreateGate(Kind::kCXGateType, 0, 1), right = CF::CreateGate(Kind::kCXGateType, 2, 3);
     Check(CompletedPairReleases({left, right, left, right}, true).empty(), "disjoint fixed partners acquired a release schedule");
@@ -250,15 +250,40 @@ static void CompletedPairRouting()
     const std::vector<Types::qubits_vector> pairs{{0, 1}, {3, 5}, {3, 4}, {4, 5}};
     for (int depth : {0, 2})
     {
-        auto raw = MakeRecording("matrix_product_state");
+        auto raw = MakeRecording(mpo ? "matrix_product_operator" : "matrix_product_state", gpu);
         auto sim = std::make_shared<RecordingSimulator>(raw);
-        auto reference = MakeRecording("statevector");
+        auto reference = SimulatorsFactory::CreateSimulator(SimulatorType::kQCSim, mpo ? SimulationType::kDensityMatrix : SimulationType::kStatevector);
+        reference->Configure("gate_fusion", "false");
         sim->Configure("mps_routing_strategy", "legacy");
+        if (gpu)
+            sim->Configure("use_double_precision", doublePrecision ? "true" : "false");
+        if (mpo)
+        {
+            sim->Configure("matrix_product_operator_truncation_threshold", "0");
+            sim->Configure("matrix_product_operator_max_bond_dimension", "64");
+        }
         for (const auto &s : std::vector<std::shared_ptr<ISimulator>>{sim, reference})
         {
             s->AllocateQubits(6);
             s->Initialize();
+            if (mpo)
+            {
+                // Prepare a correlated 70/30 mixture before the gate-only layers.
+                s->ApplyQuantumChannel({0}, QuantumChannel::BitFlip(.3));
+                s->ApplyCX(0, 3);
+                s->ApplyCX(0, 5);
+                s->Flush();
+            }
         }
+        const auto tolerance = doublePrecision ? 1e-10 : 1e-5;
+        const auto checkState = [&] {
+            if (mpo)
+                Check((sim->GetDensityMatrix(false) - reference->PartialTrace({0, 1, 2, 3, 4, 5})).norm() < tolerance,
+                      "completed-pair routing changed the mixed density matrix");
+            else
+                for (size_t i = 0; i < 64; ++i)
+                    Check(std::abs(sim->Amplitude(i) - reference->Amplitude(i)) < tolerance, "completed-pair routing changed a state amplitude");
+        };
         sim->SetLookaheadDepth(depth);
         auto observer = std::make_shared<PairObserver>();
         raw->RegisterObserver(observer);
@@ -280,8 +305,24 @@ static void CompletedPairRouting()
                 Check(planned == pairs, "lookahead lost the executed fusion order");
             }
             step->ExecutePhysicalOperations(reference, state);
-            for (size_t i = 0; i < 64; ++i)
-                Check(std::abs(sim->Amplitude(i) - reference->Amplitude(i)) < 1e-10, "completed-pair routing changed a state amplitude");
+            checkState();
+        }
+        if (mpo && sim->SupportsSuperoperators())
+        {
+            // The late damping channel can still absorb the gates on (0,1).
+            // Other pairs route first; releasing (0,1) early would add a fifth update.
+            const auto noisy = CF::CreateCircuit(step->GetOperations());
+            noisy->AddOperation(std::make_shared<Circuits::QuantumChannelOperation<>>(Types::qubits_vector{0}, QuantumChannel::AmplitudeDamping(.35)));
+            MaestroExecution::IncrementalEvolution evolutionWithChannel(std::make_shared<Circuit>(), noisy, 1);
+            evolutionWithChannel.Start(sim, state, peak);
+            observer->pairs.clear();
+            const auto before = sim->GetGateFusionStatistics().backendGates;
+            evolutionWithChannel.Step(0, sim, state, peak);
+            Check(sim->GetGateFusionStatistics().backendGates == before + 4 &&
+                      observer->pairs == std::vector<Types::qubits_vector>{{3, 5}, {3, 4}, {4, 5}, {0, 1}},
+                  "MPO released a pair that should fuse with a later channel");
+            noisy->ExecutePhysicalOperations(reference, state);
+            checkState();
         }
         // A caller can supply a window and then take a different path. Its
         // release positions must not split a repeatedly revisited pair.
@@ -2434,6 +2475,8 @@ int main(int argc, char **argv)
             DecompositionAndFusionRanks(true);
             for (bool doublePrecision : {false, true})
             {
+                CompletedPairRouting(false, true, doublePrecision);
+                CompletedPairRouting(true, true, doublePrecision);
                 for (auto representation : {SwapRepresentation::Named, SwapRepresentation::Matrix})
                 {
                     LogicalSwapHistory<Private::GpuMPSSimulator>("2", representation, doublePrecision);
@@ -2452,7 +2495,8 @@ int main(int argc, char **argv)
 #endif
         RetryChannelFlush();
         BoundaryPlanning();
-        CompletedPairRouting();
+        CompletedPairRouting(false);
+        CompletedPairRouting(true);
         LazyBoundedRoutingAndSharing<Private::QCSimMPSSimulator>(12);
         LazyBoundedRoutingAndSharing<Private::QCSimMPOSimulator>(6);
         InactiveRoutingViewLifetime<Private::QCSimMPSSimulator>(12);

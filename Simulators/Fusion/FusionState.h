@@ -1862,8 +1862,7 @@ class FusionState : public ISimulator
 
     std::shared_ptr<const std::vector<bool>> PreparePairReleases() const
     {
-        if (sources_.empty() || !IsGateFusionEnabled() || GetType() != SimulatorType::kQCSim || GetSimulationType() != SimulationType::kMatrixProductState ||
-            GetGateFusionMaxQubits() != 2)
+        if (sources_.empty() || !UsesTwoSiteChainFusion(*this))
             return {};
 
         const auto releases = CompletedPairReleases(sources_, SwapGatesRelabelQubits());

@@ -35,8 +35,7 @@ class IncrementalEvolution
             return;
         if (sim->IsRoutingLookaheadEnabled())
             sim->SetUpcomingGates(circuit->GetOperations());
-        else if (completedPairs && !completedPairs->empty() && sim->GetType() == Simulators::SimulatorType::kQCSim &&
-                 sim->GetSimulationType() == Simulators::SimulationType::kMatrixProductState && sim->IsGateFusionEnabled())
+        else if (completedPairs && !completedPairs->empty() && Simulators::UsesTwoSiteChainFusion(*sim))
         {
             circuit->ExecuteWithFusionReleases(sim, state, &maxBond, *completedPairs);
             return;
@@ -144,8 +143,7 @@ class IncrementalEvolution
     {
         // The local router needs only the last uses in each fixed fragment.
         // Prepare these once so repeated layers with no releases take the ordinary path.
-        if (sim->GetType() == Simulators::SimulatorType::kQCSim && sim->GetSimulationType() == Simulators::SimulationType::kMatrixProductState &&
-            sim->IsGateFusionEnabled() && !sim->IsRoutingLookaheadEnabled())
+        if (Simulators::UsesTwoSiteChainFusion(*sim) && !sim->IsRoutingLookaheadEnabled())
         {
             if (initial_.events.empty())
                 initial_.completedPairs = Simulators::CompletedPairReleases(initial_.body->GetOperations(), sim->SwapGatesRelabelQubits());
