@@ -315,6 +315,38 @@ void TestInvalidInputs()
             "An earlier null circuit should precede a later invalid Pauli word");
 }
 
+void TestRowSeeds()
+{
+    auto config = CpuConfig();
+    config.fixed_backend = true;
+    config.auto_reduce = false;
+    config.enable_causal_cone_reduction = false;
+    config.terminal_channel_policy = "trajectories";
+    config.seed = 97;
+    const auto measured = ParseQasm(Header(2, true) + "h q[0];\nmeasure q[0] -> c[0];\ncx q[0],q[1];\n");
+    const std::vector<CircuitPtr> circuits{measured, measured};
+    const std::vector<Terms> terms{{"IZ"}, {"IZ"}};
+    const std::vector<std::optional<uint64_t>> seeds{5, 17};
+    const auto batch = MaestroExecution::EstimateCircuitBatch(circuits, terms, config, {}, seeds);
+    for (size_t c = 0; c < circuits.size(); ++c)
+    {
+        auto seeded = config;
+        seeded.seed = seeds[c];
+        Require(batch.values[c] == MaestroExecution::EstimateCircuit(circuits[c], terms[c], seeded).values, "A seeded row differs from its own estimate");
+    }
+
+    try
+    {
+        MaestroExecution::EstimateCircuitBatch(circuits, terms, config, {}, std::vector<std::optional<uint64_t>>{5});
+    }
+    catch (const std::invalid_argument &error)
+    {
+        Require(std::string(error.what()).find("one seed per circuit") != std::string::npos, "Missing seed count error");
+        return;
+    }
+    throw std::runtime_error("A short seed list was accepted");
+}
+
 void TestFallback()
 {
     const auto config = CpuConfig();
@@ -547,6 +579,7 @@ int main()
         TestQaoa();
         TestSharedAndEmpty();
         TestInvalidInputs();
+        TestRowSeeds();
         TestFallback();
         TestPathChoice();
         TestWholeMpsBatch();

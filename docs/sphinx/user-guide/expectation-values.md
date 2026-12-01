@@ -86,9 +86,9 @@ to enable exact cones for eligible circuits, even when
 `config.enable_causal_cone_reduction` is false. Use `"whole"` to disable
 causal-cone reduction for the call.
 
-`memory_budget_mb` defaults to 1024 MiB. Each planned dense register must fit
-after reductions. For example, a 27-qubit statevector is estimated at 2048 MiB.
-Increase the budget to run that register. An explicit `trajectory_max_memory_mb`
+`memory_budget_mb` defaults to half the machine's memory (1024 MiB when that
+is unknown). Each planned dense register must fit after reductions. For
+example, a 27-qubit statevector is estimated at 2048 MiB. An explicit `trajectory_max_memory_mb`
 also limits the effective budget. Workspace, parsing and other allocations can
 bring actual process memory above it.
 

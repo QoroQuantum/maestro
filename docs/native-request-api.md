@@ -290,7 +290,8 @@ selection and respects `enable_causal_cone_reduction`. Explicit `cones`
 enables exact cones for eligible circuits even when that setting is false.
 `whole` disables cone reduction. The worker cap defaults to 0 (automatic).
 
-The default `memory_budget_mb` is 1024 MiB. Each planned dense statevector
+The default `memory_budget_mb` is half the machine's memory, or 1024 MiB when
+that is unknown. Each planned dense statevector
 or density matrix must fit this budget, including at one worker. An explicit
 `trajectory_max_memory_mb` can lower the effective budget. A rejected register
 reports which setting limits it. When both settings are equal, both must be
