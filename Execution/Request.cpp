@@ -1160,7 +1160,12 @@ json::object RunBatchEstimate(const json::object &request, bool validate)
     size_t outputSize = 0;
     for (size_t row = 0; row < inputs.size(); ++row)
     {
-        const auto count = perRow ? Array(observables[row]).size() : observables.size();
+        // A malformed row has no elements to count. The row parser reports it
+        // in input order alongside any circuit and binding errors.
+        const auto *terms = perRow ? observables[row].if_array() : &observables;
+        if (!terms)
+            continue;
+        const auto count = terms->size();
         Require(count <= limit - outputSize, "Batch estimate exceeds max_output_elements");
         outputSize += count;
     }

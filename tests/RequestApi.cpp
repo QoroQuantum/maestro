@@ -462,6 +462,21 @@ void TestBatchEstimateRequests(const j::object &capabilities)
         const auto error = Call(batch, false, validate).at("error").as_object();
         Check(error.at("message").as_string().find("batch index 1:") != j::string::npos, "Parallel parsing must report the first invalid row");
     }
+    batch["circuits"] = j::array{Request("estimate", 1, "bad_first q[0];").at("circuit"), flip};
+    batch["observables"] = j::array{j::array{"Z"}, false};
+    for (const bool validate : {true, false})
+    {
+        const auto error = Call(batch, false, validate).at("error").as_object();
+        Check(error.at("message").as_string().find("batch index 0:") != j::string::npos, "An earlier QASM error must precede a later observable shape error");
+        auto validFirst = batch;
+        validFirst["circuits"].as_array()[0] = flip;
+        const auto laterError = Call(validFirst, false, validate).at("error").as_object();
+        Check(laterError.at("message").as_string().find("batch index 1:") != j::string::npos, "Malformed observable row must include its index");
+    }
+    batch["observables"].as_array()[1] = j::array{"Z"};
+    batch["max_output_elements"] = 1;
+    const auto limitError = Call(batch, false, true).at("error").as_object();
+    Check(limitError.at("message").as_string().find("max_output_elements") != j::string::npos, "Check the output limit before parsing invalid circuits");
 }
 
 j::object StabilizerEstimate(const std::string &selection, const std::string &body, const std::string &observable)

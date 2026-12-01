@@ -268,6 +268,9 @@ Each string has the row's `num_qubits` characters, qubit 0 first. An empty
 circuit list or an empty parameter sweep returns an empty result matrix.
 `max_output_elements` bounds the total number of returned values across rows
 (default 65536, maximum 1048576).
+After the request's outer shape and limits pass validation, errors in the
+circuits, parameter bindings and observable rows identify the earliest
+invalid row by its zero-based index.
 
 ```json
 {

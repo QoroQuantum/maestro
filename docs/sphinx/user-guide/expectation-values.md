@@ -61,6 +61,9 @@ Use `maestro.batch_estimate` for a list of independent circuits. Each item
 can be a circuit object, OpenQASM 2, or OpenQASM 3. Supply one list of
 observables to share across the batch, or one list per circuit.
 The result preserves both circuit order and observable order.
+After checking batch options, input shapes and shared observables, Maestro
+reports the first invalid row by its zero-based index. It checks each row's
+circuit or parameter bindings before its observables.
 
 ```{code-cell} python
 values = maestro.batch_estimate([ghz, ghz_qasm], [["XXX", "ZZI"], ["IZI"]])

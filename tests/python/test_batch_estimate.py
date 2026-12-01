@@ -170,6 +170,35 @@ def test_parallel_parsing_reports_first_invalid_qasm_row(workers):
         maestro.batch_estimate([valid, slow, fast], ["Z"], max_workers=workers)
 
 
+@pytest.mark.parametrize("workers", [1, 4])
+def test_earliest_invalid_row_across_python_conversion_and_parsing(workers):
+    bad = "OPENQASM 2.0; qreg q[1]; bad_gate q[0];"
+    valid = maestro.circuits.QuantumCircuit()
+    with pytest.raises(ValueError, match="batch index 0:.*bad_gate"):
+        maestro.batch_estimate([bad, None], ["Z"], max_workers=workers)
+    with pytest.raises(TypeError, match="batch index 0:.*Expected a circuit"):
+        maestro.batch_estimate([None, bad], ["Z"], max_workers=workers)
+    with pytest.raises(ValueError, match="batch index 0:.*Invalid Pauli"):
+        maestro.batch_estimate([valid, bad], [["?"], ["Z"]], max_workers=workers)
+    with pytest.raises(ValueError, match="batch index 0:.*bad_gate"):
+        maestro.batch_estimate([bad, valid], [["?"], None], max_workers=workers)
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_earliest_invalid_sweep_row_across_bindings_and_observables(workers):
+    with pytest.raises(ValueError, match="Failed to parse QASM at batch index 0"):
+        maestro.batch_estimate(TEMPLATE, ["Z"], parameter_sets=[{}, None], max_workers=workers)
+    with pytest.raises(TypeError, match="batch index 0:.*parameter_sets"):
+        maestro.batch_estimate(TEMPLATE, ["Z"], parameter_sets=[None, {}], max_workers=workers)
+    with pytest.raises(ValueError, match="batch index 0:.*Invalid Pauli"):
+        maestro.batch_estimate(TEMPLATE, [["?"], ["Z"]], parameter_sets=[{"theta": 0.1}, {}], max_workers=workers)
+
+
+def test_batch_shape_error_precedes_row_validation():
+    with pytest.raises(ValueError, match="one list of Pauli strings per circuit"):
+        maestro.batch_estimate(["bad qasm", None], [["Z"]])
+
+
 def test_mps_sweep_runs_whole_at_100_qubits():
     n = 100
     template = f"OPENQASM 3.0; input float theta; qubit[{n}] q; ry(theta) q[0];\n"

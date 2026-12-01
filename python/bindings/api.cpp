@@ -5,6 +5,7 @@
 #include "qasm/BatchParsing.h"
 #include "qasm/QasmCirc.h"
 #include "samples.h"
+#include <exception>
 
 namespace maestro_bindings
 {
@@ -16,42 +17,102 @@ CircuitPtr ParseQasmCircuit(const std::string &source)
     return qasm::ParseCircuit(source);
 }
 
-std::vector<CircuitPtr> ParseBatchCircuits(const nb::object &circuits, const nb::object &parameter_sets, size_t max_workers)
+struct EstimationBatch
 {
-    if (!parameter_sets.is_none())
-    {
-        if (!nb::isinstance<nb::str>(circuits))
-            throw nb::value_error("parameter_sets requires one QASM template string.");
-        const auto source = nb::cast<std::string>(circuits);
-        std::vector<qasm::ParameterBindings> rows;
-        if (!nb::try_cast(parameter_sets, rows))
-            throw nb::type_error("parameter_sets must be a sequence of dictionaries mapping QASM input names to numbers.");
-        nb::gil_scoped_release release;
-        return qasm::ParseCircuits(source, rows, max_workers);
-    }
-    if (!nb::isinstance<nb::list>(circuits))
+    std::vector<CircuitPtr> circuits;
+    std::vector<std::vector<std::string>> terms;
+};
+
+EstimationBatch ParseEstimationBatch(const nb::object &circuits, const nb::object &observables, const nb::object &parameter_sets, size_t max_workers)
+{
+    const bool sweep = !parameter_sets.is_none();
+    if (sweep && !nb::isinstance<nb::str>(circuits))
+        throw nb::value_error("parameter_sets requires one QASM template string.");
+    if (!sweep && !nb::isinstance<nb::list>(circuits))
         throw nb::value_error("circuits must be a list, or a QASM template with parameter_sets.");
-    const auto inputs = nb::borrow<nb::list>(circuits);
-    std::vector<CircuitPtr> parsed(inputs.size());
+
+    std::vector<nb::object> inputs;
+    if (!nb::try_cast(sweep ? parameter_sets : circuits, inputs))
+        throw nb::type_error("parameter_sets must be a sequence of dictionaries mapping QASM input names to numbers.");
+    const bool per_circuit =
+        nb::isinstance<nb::list>(observables) && nb::len(observables) > 0 && !nb::isinstance<nb::str>(nb::borrow<nb::list>(observables)[0]);
+    if (per_circuit && nb::len(observables) != inputs.size())
+        throw nb::value_error("observables needs one list of Pauli strings per circuit.");
+
+    EstimationBatch batch;
+    batch.circuits.resize(inputs.size());
+    if (!per_circuit)
+        batch.terms.assign(inputs.size(), ParseObservables(observables));
+    const auto source = sweep ? nb::cast<std::string>(circuits) : std::string{};
+    std::vector<qasm::ParameterBindings> bindings;
     std::vector<std::string> sources;
     std::vector<size_t> positions;
-    size_t i = 0;
-    for (const auto &item : inputs)
+    std::exception_ptr conversion_error;
+    size_t row = 0;
+    try
     {
-        if (nb::isinstance<nb::str>(item))
+        for (; row < inputs.size(); ++row)
         {
-            sources.push_back(nb::cast<std::string>(item));
-            positions.push_back(i);
+            const auto &item = inputs[row];
+            if (sweep)
+            {
+                qasm::ParameterBindings params;
+                if (!nb::try_cast(item, params))
+                    throw nb::type_error("parameter_sets must be a sequence of dictionaries mapping QASM input names to numbers.");
+                bindings.push_back(std::move(params));
+            }
+            else if (nb::isinstance<nb::str>(item))
+            {
+                sources.push_back(nb::cast<std::string>(item));
+                positions.push_back(row);
+            }
+            else if (!nb::try_cast(item, batch.circuits[row]) || !batch.circuits[row])
+                throw nb::type_error("Expected a circuit or QASM string");
+
+            if (per_circuit)
+            {
+                const nb::object entry = observables[row];
+                if (!nb::isinstance<nb::list>(entry))
+                    throw nb::type_error("Per-circuit observables must be lists of Pauli strings.");
+                batch.terms.push_back(ParseObservables(entry));
+            }
         }
-        else if (!nb::try_cast(item, parsed[i]) || !parsed[i])
-            throw nb::type_error(("Expected a circuit or QASM string at batch index " + std::to_string(i)).c_str());
-        ++i;
     }
-    nb::gil_scoped_release release;
-    auto translated = qasm::ParseCircuits(sources, max_workers, positions);
-    for (size_t row = 0; row < positions.size(); ++row)
-        parsed[positions[row]] = std::move(translated[row]);
-    return parsed;
+    catch (...)
+    {
+        conversion_error = std::current_exception();
+    }
+
+    // A native parse error in the extracted prefix takes precedence over a
+    // later Python conversion error. Workers only see owned C++ data.
+    {
+        nb::gil_scoped_release release;
+        if (sweep)
+            batch.circuits = qasm::ParseCircuits(source, bindings, max_workers);
+        else
+        {
+            auto translated = qasm::ParseCircuits(sources, max_workers, positions);
+            for (size_t i = 0; i < positions.size(); ++i)
+                batch.circuits[positions[i]] = std::move(translated[i]);
+        }
+    }
+    if (conversion_error)
+    {
+        const auto prefix = "At batch index " + std::to_string(row) + ": ";
+        try
+        {
+            std::rethrow_exception(conversion_error);
+        }
+        catch (const nb::builtin_exception &error)
+        {
+            throw nb::builtin_exception(error.type(), (prefix + error.what()).c_str());
+        }
+        catch (const std::invalid_argument &error)
+        {
+            throw std::invalid_argument(prefix + error.what());
+        }
+    }
+    return batch;
 }
 } // namespace
 
@@ -327,29 +388,12 @@ void bind_api(nb::module_ &m)
             const MaestroExecution::BatchEstimationOptions options{execution_mode, max_workers, memory_budget_mb};
             options.Validate();
             config.Validate();
-            auto parsed = ParseBatchCircuits(circuits, parameter_sets, max_workers);
-            std::vector<std::vector<std::string>> terms;
-            const bool per_circuit =
-                nb::isinstance<nb::list>(observables) && nb::len(observables) > 0 && !nb::isinstance<nb::str>(nb::borrow<nb::list>(observables)[0]);
-            if (per_circuit)
-            {
-                const auto rows = nb::borrow<nb::list>(observables);
-                if (rows.size() != parsed.size())
-                    throw nb::value_error("observables needs one list of Pauli strings per circuit.");
-                for (const auto &entry : rows)
-                {
-                    if (!nb::isinstance<nb::list>(entry))
-                        throw nb::type_error("Per-circuit observables must be lists of Pauli strings.");
-                    terms.push_back(ParseObservables(nb::borrow<nb::object>(entry)));
-                }
-            }
-            else
-                terms.assign(parsed.size(), ParseObservables(observables));
+            const auto batch = ParseEstimationBatch(circuits, observables, parameter_sets, max_workers);
 
             MaestroExecution::BatchEstimationResult result;
             {
                 nb::gil_scoped_release release;
-                result = MaestroExecution::EstimateCircuitBatch(parsed, terms, config, options);
+                result = MaestroExecution::EstimateCircuitBatch(batch.circuits, batch.terms, config, options);
             }
             nb::dict out;
             out["expectation_values"] = nb::cast(result.values);
