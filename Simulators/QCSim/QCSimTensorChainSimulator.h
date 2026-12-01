@@ -152,8 +152,9 @@ class QCSimTensorChainSimulator : public TensorChainRouting<QCSimGateSimulator>
             {
                 Utils::Sampling::Counts<true> result;
                 result.reserve(counts.size());
-                for (const auto &[outcome, count] : counts)
-                    result.emplace(Utils::Sampling::Outcome<true>(selected.size(), [&](size_t i) { return (outcome & Types::BitAt(i)) != 0; }), count);
+                for (const auto &bin : counts)
+                    result.emplace(Utils::Sampling::Outcome<true>(selected.size(), [&bin](size_t i) { return (bin.first & Types::BitAt(i)) != 0; }),
+                                   bin.second);
                 return result;
             }
         }
@@ -170,8 +171,8 @@ class QCSimTensorChainSimulator : public TensorChainRouting<QCSimGateSimulator>
             // A Maestro word can be wider than size_t. The packed MPS API also
             // historically drops bits above its result word after warning the caller.
             Utils::Sampling::Counts<false> result;
-            for (const auto &[bits, count] : counts)
-                result[Utils::Sampling::Outcome<false>(bits.size(), [&](size_t i) { return bits[i]; })] += count;
+            for (const auto &bin : counts)
+                result[Utils::Sampling::Outcome<false>(bin.first.size(), [&bin](size_t i) { return bin.first[i]; })] += bin.second;
             return result;
         }
     }
