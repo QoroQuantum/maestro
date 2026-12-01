@@ -2,6 +2,7 @@
 #include "Execution/Estimation.h"
 #include "Execution/SimulatorConfig.h"
 #include "Execution/Transforms/CausalConeTransform.h"
+#include "Execution/Transforms/ObservableClustering.h"
 #include "Execution/Transforms/TransformPipeline.h"
 #include "qasm/QasmCirc.h"
 
@@ -203,6 +204,23 @@ void TestConeMatchesUnion()
     MaestroExecution::TransformPipeline::Run(ctx);
     const auto joint = MaestroExecution::ReduceToCone(source, pair, false);
     Require(joint.paulis == paulis && joint.circuit->GetOperations().size() == copy->GetOperations().size(), "Union cone differs from the transform");
+}
+
+void TestPreparedEstimationGroup()
+{
+    using namespace MaestroExecution;
+    auto circuit = ParseQasm(Header(2) + "h q[0]; h q[1];");
+    Terms terms{"XI", "IX", "XI"};
+    ConeSource source;
+    const auto groups = ClusterObservables(circuit, terms, 1, false, 0, true, false, true, source);
+    Require(groups == PackObservableSupports({{0}, {1}, {0}}, 1, 0) && groups == std::vector<std::vector<size_t>>{{0, 2}, {1}},
+            "Prepared and pre-traced group membership differs");
+
+    Terms group{terms[groups[1][0]]};
+    const auto config = CpuConfig();
+    TransformContext ctx{circuit, group, Simulators::SimulatorType::kQCSim, config};
+    TightenEstimationGroup(ctx, 2, false, &source);
+    Require(ctx.qubits_after == 1 && group == Terms{"X"}, "Prepared group did not compact its observable");
 }
 
 void TestRandomCircuits()
@@ -543,6 +561,7 @@ int main()
     try
     {
         TestConeMatchesUnion();
+        TestPreparedEstimationGroup();
         TestRandomCircuits();
         TestQaoa();
         TestSharedAndEmpty();
