@@ -197,6 +197,17 @@ void MPSSparseMarginalCounts()
 {
     auto sim = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
     sim->AllocateQubits(96);
+    Require(sim->SampleCounts({94, 95}, 0).empty() && sim->SampleCountsMany({}, 1).empty(), "an empty uninitialized sample should have no counts");
+    bool rejected = false;
+    try
+    {
+        sim->SampleCounts({94, 95}, 1);
+    }
+    catch (const std::runtime_error &)
+    {
+        rejected = true;
+    }
+    Require(rejected, "sampled an uninitialized MPS register");
     sim->Initialize();
     std::vector<long long> map(96);
     std::iota(map.begin(), map.end(), 0LL);
@@ -222,6 +233,43 @@ void MPSSparseMarginalCounts()
     const auto many = sim->SampleCountsMany(wide, shots);
     Require(many.size() == 2 && many.at(low) == counts.at(2) && many.at(high) == counts.at(5), "sparse marginal changed the seeded wide outcomes");
     Require(std::abs(sim->ExpectationValue("XIIIIIIIIIIIX") - std::sqrt(.75)) < 1e-10, "sparse marginal destroyed the coherence");
+    // Repeated short batches use the current state, including after a gate and a restore.
+    sim->Configure("counts_policy", "auto");
+    sim->SetSeed(39);
+    const auto shortCounts = sim->SampleCounts(selected, 200);
+    Require(shortCounts.size() == 2 && shortCounts.at(2) + shortCounts.at(5) == 200 && std::abs(double(shortCounts.at(5)) - 50.) < 30.,
+            "short sparse batches lost the asymmetric Born weights");
+    sim->SetSeed(39);
+    const auto smallWide = sim->SampleCountsMany(wide, 200);
+    Require(smallWide.at(low) == shortCounts.at(2) && smallWide.at(high) == shortCounts.at(5), "short sparse batches changed the seeded bit ordering");
+    sim->SetSeed(73);
+    const auto first = sim->SampleCounts(selected, 1);
+    const auto repeated = sim->SampleCounts(selected, 16);
+    sim->SetSeed(73);
+    Require(sim->SampleCounts(selected, 1) == first, "first sparse shot did not replay");
+    sim->ExpectationValue("XIIIIIIIIIIIX");
+    Require(sim->SampleCounts(selected, 16) == repeated, "an inspection changed the short sparse sampling stream");
+    sim->SaveState();
+    sim->ApplyX(12);
+    const auto flipped = sim->SampleCounts(selected, 200);
+    Require(flipped.size() == 2 && flipped.at(0) + flipped.at(7) == 200, "short sparse batch used the marginal before a gate");
+    sim->RestoreState();
+    sim->SetSeed(39);
+    Require(sim->SampleCounts(selected, 200) == shortCounts, "short sparse batch did not replay on the restored state");
+    auto clone = sim->Clone();
+    clone->SampleCounts(selected, 4);
+    clone->ApplyQuantumChannel({12}, QuantumChannel::BitFlip(1.));
+    const auto noisy = clone->SampleCounts(selected, 200);
+    Require(noisy.size() == 2 && noisy.at(0) + noisy.at(7) == 200, "a channel on a clone used the previous sparse weights");
+    sim->SetSeed(39);
+    Require(sim->SampleCounts(selected, 200) == shortCounts, "a clone changed its parent's short sparse samples");
+    std::swap(map[0], map[90]);
+    std::swap(map[12], map[91]);
+    sim->SetInitialQubitsMap(map);
+    Require(sim->SampleCounts(selected, 4) == Utils::Sampling::Counts<false>{{0, 4}}, "short sparse batch used the previous logical map");
+    std::swap(map[0], map[90]);
+    std::swap(map[12], map[91]);
+    sim->SetInitialQubitsMap(map);
     sim->Configure("counts_policy", "legacy");
     sim->SetSeed(413);
     const auto legacy = sim->SampleCounts(selected, 256);
@@ -230,6 +278,10 @@ void MPSSparseMarginalCounts()
     for (size_t i = 0; i < 256; ++i)
         ++scalar[sim->SampleCounts(selected, 1).begin()->first];
     Require(scalar == legacy, "legacy sparse sampling left the native shot stream");
+    sim->Configure("counts_policy", "auto");
+    sim->SampleCounts(selected, 4);
+    sim->Reset();
+    Require(sim->SampleCounts(selected, 4) == Utils::Sampling::Counts<false>{{0, 4}}, "reset kept the old sparse weights");
 }
 
 void PathIntegralWideSampling()

@@ -1014,6 +1014,8 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         for (auto q : qubits)
             if (q >= nrQubits)
                 throw std::invalid_argument("Qubit index out of bounds");
+        if (!mpsSimulator || mpsSimulator.ReadForSampling().getNrQubits() != nrQubits)
+            throw std::runtime_error("The MPS register is not initialized at its allocated width");
         if (UseProbabilitySampling())
         {
             if (TrySingleQubitCounts<Many>(qubits, shots, result))
@@ -1086,15 +1088,77 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         return SingleQubitCounts<Many>(qubits, shots, result, [&](Types::qubit_t q) { return std::optional<double>(mpsSimulator->GetProbability(q)); });
     }
 
+    double ProjectorMass(const Types::qubits_vector &sites, size_t length, size_t row, std::vector<QC::Gates::AppliedGate<>> &projectors)
+    {
+        projectors.clear();
+        for (size_t i = 0; i < length; ++i)
+            projectors.emplace_back((row & Types::BitAt(i)) ? projectOne.getRawOperatorMatrix() : projectZero.getRawOperatorMatrix(), sites[i]);
+        const auto weight = mpsSimulator.ReadForSampling().ExpectationValue(projectors);
+        return std::abs(weight.imag()) <= kNormDeviationTolerance ? weight.real() : std::numeric_limits<double>::quiet_NaN();
+    }
+
+    // Only contract prefixes actually visited. Cache their Born weights, so inspecting or reseeding the
+    // simulator may discard the table without changing which random draws or probabilities a shot uses.
+    template <bool Many>
+    bool DrawSparsePrefixes(const Types::qubits_vector &sites, const std::vector<uint8_t> &positions, size_t shots, Utils::Sampling::Counts<Many> &result)
+    {
+        auto &chain = mpsSimulator.ReadForSampling();
+        auto &weights = mpsSimulator.Prefixes(sites);
+        auto nextRng = rng; // Fall back without advancing the stream if a contraction is invalid.
+        std::vector<QC::Gates::AppliedGate<>> projectors;
+        for (size_t shot = 0; shot < shots; ++shot)
+        {
+            size_t row = 0, node = 1;
+            for (size_t i = 0; i < sites.size(); ++i)
+            {
+                double &zero = weights[2 * node], &one = weights[2 * node + 1];
+                if (zero < 0.)
+                {
+                    projectors.reserve(sites.size());
+                    double p0, p1;
+                    if (i == 0)
+                    {
+                        p0 = chain.GetProbability(sites[i], true);
+                        p1 = chain.GetProbability(sites[i], false);
+                    }
+                    else
+                    {
+                        p0 = ProjectorMass(sites, i + 1, row, projectors);
+                        // Contract a small complement directly to preserve rare outcomes.
+                        p1 = p0 <= .5 * weights[node] ? weights[node] - p0 : ProjectorMass(sites, i + 1, row | Types::BitAt(i), projectors);
+                    }
+                    const double mass = p0 + p1;
+                    if (!std::isfinite(mass) || mass <= 0. || p0 < -mass * kNormDeviationTolerance || p1 < -mass * kNormDeviationTolerance ||
+                        std::abs(mass - weights[node]) > kNormDeviationTolerance * weights[node])
+                    {
+                        result.clear();
+                        return false;
+                    }
+                    zero = std::max(0., p0);
+                    one = std::max(0., p1);
+                }
+                const double draw = Utils::RandomStream::Uniform(nextRng), mass = zero + one;
+                const bool bit = one < zero ? draw < one / mass : draw >= zero / mass;
+                if (bit)
+                    row |= Types::BitAt(i);
+                node = 2 * node + bit;
+            }
+            ++result[Utils::Sampling::Outcome<Many>(positions.size(), [&](size_t i) { return (row & Types::BitAt(positions[i])) != 0; })];
+        }
+        rng = nextRng;
+        return true;
+    }
+
     // A small subset late in the physical chain can otherwise visit many unmeasured sites on every shot. Contract
     // projectors over the measured interval and draw from that joint marginal without moving or splitting a bond.
     template <bool Many> bool TrySparseMarginalCounts(const Types::qubits_vector &qubits, size_t shots, Utils::Sampling::Counts<Many> &result)
     {
-        if (nrQubits < 16 || !Utils::Sampling::PreferMultinomial(shots, 4) || !AllowMultinomialCounts())
+        if (nrQubits < 16 || !AllowMultinomialCounts())
             return false;
-        constexpr size_t maxSites = 8; // at most 256 projector contractions, independently of register width
+        constexpr size_t maxSites = 8; // at most 256 measured outcomes, independently of register width
         Types::qubits_vector sites;
-        const auto &map = mpsSimulator->getQubitsMap();
+        auto &chain = mpsSimulator.ReadForSampling();
+        const auto &map = chain.getQubitsMap();
         size_t first = nrQubits, last = 0;
         for (const auto q : qubits)
             if (std::find(sites.begin(), sites.end(), q) == sites.end())
@@ -1108,42 +1172,45 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             }
         const size_t outcomes = size_t{1} << sites.size();
         const size_t cachedPrefix = static_cast<size_t>(std::ilogb(static_cast<double>(shots)));
-        if (sites.size() < 2 || last + 1 <= std::max(cachedPrefix, sites.size() * 2) || !Utils::Sampling::PreferMultinomialRows(shots, outcomes))
+        if (sites.size() < 2 || last + 1 <= std::max(cachedPrefix, sites.size() * 2))
             return false;
         // A projector contracts two bond indices, while a native sample carries one vector. Only pay the extra
         // factor in bond dimension if it amortizes over the uncached part of the prefix. Bound workspace too.
         const double interval = static_cast<double>(last - first + 1), bond = static_cast<double>(curMaxBondDim);
         auto options = SamplingOptions();
-        if (outcomes * interval * bond > static_cast<double>(shots) * (last + 1 - cachedPrefix) ||
-            6 * sizeof(std::complex<double>) * bond * bond + interval * sizeof(Eigen::Matrix2cd) + qubits.size() + outcomes * sizeof(double) >
-                options.memoryBytes)
+        const bool multinomial = Utils::Sampling::PreferMultinomialRows(shots, outcomes);
+        const double contractions =
+            multinomial ? static_cast<double>(outcomes) : 2. * std::min(static_cast<double>(outcomes), static_cast<double>(shots) * sites.size());
+        const bool compactTail = static_cast<double>(first) >= 4 * interval && bond * interval <= last + 1;
+        if ((multinomial || !compactTail) && contractions * interval * bond > static_cast<double>(shots) * (last + 1 - cachedPrefix))
             return false;
+        // The largest prefix tree survives between calls. Include it even when a later high-shot
+        // marginal also materializes a probability table.
+        const size_t tableBytes = ((size_t{2} << maxSites) + outcomes) * sizeof(double);
+        if (6 * sizeof(std::complex<double>) * bond * bond + interval * sizeof(Eigen::Matrix2cd) + qubits.size() + tableBytes > options.memoryBytes)
+            return false;
+        const size_t bits = Many ? qubits.size() : std::min<size_t>(qubits.size(), std::numeric_limits<Types::qubit_t>::digits);
+        std::vector<uint8_t> positions(bits);
+        for (size_t i = 0; i < bits; ++i)
+            positions[i] = static_cast<uint8_t>(std::find(sites.begin(), sites.end(), qubits[i]) - sites.begin());
+        if (!multinomial)
+            return DrawSparsePrefixes<Many>(sites, positions, shots, result);
 
-        static const QC::Operators::ZeroProjection<> zero;
-        static const QC::Operators::OneProjection<> one;
         std::vector<double> probabilities(outcomes);
         std::vector<QC::Gates::AppliedGate<>> projectors;
         projectors.reserve(sites.size());
         double total = 0.;
         for (size_t row = 0; row < outcomes; ++row)
         {
-            projectors.clear();
-            for (size_t i = 0; i < sites.size(); ++i)
-                projectors.emplace_back((row & Types::BitAt(i)) ? one.getRawOperatorMatrix() : zero.getRawOperatorMatrix(), sites[i]);
-            const auto weight = mpsSimulator->ExpectationValue(projectors);
-            if (!std::isfinite(weight.real()) || !std::isfinite(weight.imag()) || weight.real() < -kNormDeviationTolerance ||
-                std::abs(weight.imag()) > kNormDeviationTolerance)
+            const double weight = ProjectorMass(sites, sites.size(), row, projectors);
+            if (!std::isfinite(weight) || weight < -kNormDeviationTolerance)
                 return false;
-            probabilities[row] = std::max(0., weight.real());
+            probabilities[row] = std::max(0., weight);
             total += probabilities[row];
         }
         // Leave abnormal states to QCSim's conditional sampler. No draws have been consumed.
         if (std::abs(total - 1.) > kNormDeviationTolerance)
             return false;
-        const size_t bits = Many ? qubits.size() : std::min<size_t>(qubits.size(), std::numeric_limits<Types::qubit_t>::digits);
-        std::vector<uint8_t> positions(bits);
-        for (size_t i = 0; i < bits; ++i)
-            positions[i] = static_cast<uint8_t>(std::find(sites.begin(), sites.end(), qubits[i]) - sites.begin());
         options.family = Utils::Sampling::Family::Multinomial;
         const Utils::Sampling::Prepared plan(
             outcomes, shots, [&](size_t row) { return probabilities[row]; }, options);
@@ -1157,7 +1224,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
     {
         if (!mpsSimulator)
             return {};
-        const auto dims = mpsSimulator->getBondDimensions();
+        const auto dims = mpsSimulator.get()->getBondDimensions();
         return {dims.begin(), dims.end()};
     }
 
@@ -1176,7 +1243,70 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             mpsSimulator->SetMeetingPositionCallback(active ? meetingPositionCallback : nullptr);
     }
 
-    std::unique_ptr<QC::TensorNetworks::MPSSimulator> mpsSimulator;
+    inline static const QC::Operators::ZeroProjection<> projectZero;
+    inline static const QC::Operators::OneProjection<> projectOne;
+
+    // Mutable access can change tensors or their mapping, including on an exception.
+    // Invalidate before granting it. Only the noncollapsing sparse readout
+    // bypasses it. Keep at most one subset of eight sites and 510 child weights.
+    class SampledMPS
+    {
+        using Chain = QC::TensorNetworks::MPSSimulator;
+        std::unique_ptr<Chain> chain;
+        Types::qubits_vector measured;
+        std::vector<double> weights;
+
+      public:
+        void operator=(std::unique_ptr<Chain> replacement)
+        {
+            measured.clear();
+            chain = std::move(replacement);
+        }
+
+        explicit operator bool() const
+        {
+            return static_cast<bool>(chain);
+        }
+
+        const Chain *get() const
+        {
+            return chain.get();
+        }
+
+        Chain *get()
+        {
+            measured.clear();
+            return chain.get();
+        }
+
+        Chain *operator->()
+        {
+            return get();
+        }
+
+        Chain &operator*()
+        {
+            return *get();
+        }
+
+        Chain &ReadForSampling()
+        {
+            return *chain;
+        }
+
+        std::vector<double> &Prefixes(const Types::qubits_vector &sites)
+        {
+            if (measured != sites)
+            {
+                measured.clear();
+                weights.assign(size_t{2} << sites.size(), -1.);
+                weights[1] = 1.;
+                measured = sites;
+            }
+            return weights;
+        }
+    } mpsSimulator;
+
     double normDeviation = 0.;      // how far the generic gates QCSim took for unitary may have moved its norm since it was last rebuilt
     double savedNormDeviation = 0.; // its value at SaveState
     bool normSaved = false;         // whether the chain holds a save
