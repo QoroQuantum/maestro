@@ -466,6 +466,64 @@ threshold, limited its accuracy there. Its best error was 0.043.
   where truncation is the point), and sampled results within statistical error.
   No Maestro result failed.
 
+## CPU batch estimation in Maestro
+
+This comparison measures 32 parameterized QAOA circuits supplied as bound
+QASM2 strings to Maestro's Python API. The generator uses seed 71 and requests
+one ZZ expectation per graph edge. The exact baseline calls `simple_estimate`
+from a persistent thread pool with an eight-qubit clustering budget.
+`batch_estimate` uses its default automatic cone planner. The MPS baseline
+runs each full circuit with a maximum bond dimension of 64.
+
+The host was an Intel Core i9-13900KS with 32 logical processors, running
+Windows x64, Python 3.11.4 and a Release build of Maestro `650cbfa0`
+with QCSim `396e1118` and OpenBLAS 0.3.34.
+All methods use double precision, gate fusion, `auto_reduce=False`
+and up to 32 outer workers. The thread pool uses one OpenMP thread per call.
+Native batching uses its 32-thread OpenMP budget to schedule workers.
+OpenBLAS uses one thread. Wall times include QASM parsing.
+
+| 100-qubit workload | ZZ terms per circuit | Whole MPS | Concurrent exact | Batch | Exact / batch |
+|---|---:|---:|---:|---:|---:|
+| 10 × 10 grid, p = 1 | 180 | 6,427.75 ms | 41.15 ms | 23.57 ms | 1.75× |
+| 10 × 10 grid, p = 2 | 180 | 25,150.73 ms | 350.98 ms | 286.49 ms | 1.23× |
+| Ring, p = 1 | 100 | 21.62 ms | 13.07 ms | 14.56 ms | 0.90× |
+
+These are medians of three trials after warmup. The batch ran 18, 50 and
+4 distinct cones per circuit, respectively. All 14,720 expectation values
+agreed with the concurrent exact baseline within `7.3e-15`. Whole MPS
+truncation gave maximum absolute differences of 0.505 and 0.529 on the two
+grids. On the ring, the MPS difference was below `1e-14` and the ordinary
+exact estimator was fastest.
+
+We also timed the ordinary estimator from Maestro `main` at commit
+`10abec42` with the same QCSim revision and 32 parameter rows. The
+comparison uses 16 qubits because the older cone planner can retain a full
+register for the QASM decomposition of RZZ. Medians of five trials show how
+the choice of entry point and circuit size affect the result.
+
+| 16-qubit workload | Concurrent exact on `10abec42` | Concurrent exact on `650cbfa0` | Batch on `650cbfa0` |
+|---|---:|---:|---:|
+| 4 × 4 grid, p = 1 | 16.63 ms | 21.76 ms | 10.82 ms |
+| 4 × 4 grid, p = 2 | 26.07 ms | 18.77 ms | 25.85 ms |
+| Ring, p = 1 | 14.42 ms | 9.57 ms | 8.02 ms |
+
+The script checks every batched value against the ordinary exact estimator.
+It also simulates three representative edges in the first and last parameter
+rows using an unreduced statevector on the surrounding graph. Each QAOA cost
+layer expands a ZZ observable's support by at most one graph hop, so this
+reference can run directly even for the 100-qubit workloads.
+
+Run the following commands from the repository root with the corresponding
+Maestro build installed. Each method runs in its own process with one warmup.
+
+```bash
+# 100 qubits, 32 rows, 32 workers, three measured trials
+python tests/python/benchmark_batch_estimate.py --methods exact batch mps
+# 16 qubits on the batch build, then repeat with --methods exact on 10abec42
+python tests/python/benchmark_batch_estimate.py --grid-side 4 --ring-qubits 16 --repeats 5
+```
+
 :::{note}
 More benchmarks are on the way, including GPU hardware.
 :::
