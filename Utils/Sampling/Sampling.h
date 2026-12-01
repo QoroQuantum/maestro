@@ -24,6 +24,20 @@
 
 namespace Utils::Sampling
 {
+// Unnormalized inverse Walsh-Hadamard transform of a power-of-two table of parity moments.
+inline void InverseParityTransform(std::vector<double> &weights)
+{
+    const size_t outcomes = weights.size();
+    for (size_t stride = 1; stride < outcomes; stride *= 2)
+        for (size_t block = 0; block < outcomes; block += 2 * stride)
+            for (size_t i = block; i < block + stride; ++i)
+            {
+                const double a = weights[i], b = weights[i + stride];
+                weights[i] = a + b;
+                weights[i + stride] = a - b;
+            }
+}
+
 // Reproducible policy v1. Family/layout choices never depend on physical teams.
 // The memory limit is explicit configuration, not fluctuating free system RAM.
 enum class Family

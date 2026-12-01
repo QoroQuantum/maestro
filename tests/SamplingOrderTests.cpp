@@ -284,6 +284,72 @@ void MPSSparseMarginalCounts()
     Require(sim->SampleCounts(selected, 4) == Utils::Sampling::Counts<false>{{0, 4}}, "reset kept the old sparse weights");
 }
 
+void MPSDistributedSubsetReplay()
+{
+    auto warm = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
+    auto inspected = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
+    constexpr size_t width = 60;
+    std::vector<long long> map(width);
+    std::iota(map.rbegin(), map.rend(), 0LL);
+    for (auto *sim : {warm.get(), inspected.get()})
+    {
+        sim->AllocateQubits(width);
+        sim->Initialize();
+        sim->SetInitialQubitsMap(map);
+        sim->ApplyRy(0, 2 * std::asin(.5));
+        for (size_t q = 1; q < width; ++q)
+            sim->ApplyCX(q - 1, q);
+        sim->ApplyX(3);
+        sim->ApplyX(15);
+        sim->SetSeed(2371);
+    }
+
+    const std::string coherence(width, 'X');
+    std::array<Types::qubits_vector, 2> selections{Types::qubits_vector{58, 3, 30, 58}, Types::qubits_vector{45, 59, 1, 30, 15}};
+    for (bool flipped : {false, true})
+    {
+        if (flipped)
+        {
+            warm->ApplyX(30);
+            inspected->ApplyX(30);
+            std::swap(selections[0], selections[1]); // Repeat the last subset immediately after the gate.
+        }
+        for (const auto &selected : selections)
+        {
+            // The cat state has two complementary outcomes, with probabilities 3/4 and 1/4.
+            Types::qubit_t common = 0;
+            for (size_t i = 0; i < selected.size(); ++i)
+                if (selected[i] == 3 || selected[i] == 15 || (flipped && selected[i] == 30))
+                    common |= Types::qubit_t{1} << i;
+            const auto rare = common ^ ((Types::qubit_t{1} << selected.size()) - 1);
+            for (size_t shots : {20, 20, 200, 500, 2048, 20, 20})
+            {
+                // These operations consume no draws. The state has no saved checkpoint.
+                inspected->RestoreState();
+                inspected->SetMultithreading(false);
+                Require(std::abs(inspected->ExpectationValue(coherence) - std::sqrt(.75)) < 1e-10, "distributed MPS sampling lost coherence");
+                const auto packed = warm->SampleCounts(selected, shots);
+                const auto many = inspected->SampleCountsMany(selected, shots);
+                Require(packed.size() == many.size(), "distributed MPS sampling changed the number of seeded outcomes after inspection");
+                size_t total = 0, rareCount = 0;
+                for (const auto &[row, count] : packed)
+                {
+                    Require(row == common || row == rare, "distributed MPS sampling changed a correlation or caller bit order");
+                    std::vector<bool> bits(selected.size());
+                    for (size_t i = 0; i < bits.size(); ++i)
+                        bits[i] = ((row >> i) & 1) != 0;
+                    Require(many.count(bits) && many.at(bits) == count, "distributed MPS seeded replay depends on prior sampling or inspection");
+                    total += count;
+                    if (row == rare)
+                        rareCount = count;
+                }
+                Require(total == shots && std::abs(double(rareCount) - .25 * shots) < 7 * std::sqrt(.1875 * shots),
+                        "distributed MPS sampling changed the shot count or Born weights");
+            }
+        }
+    }
+}
+
 void PathIntegralWideSampling()
 {
     for (const size_t width : {40, 64, 70, 130, 1024})
@@ -1678,6 +1744,7 @@ int main(int argc, char **argv)
             run("QCSim tensor-chain batch sampling " + std::to_string(int(method)), [&] { TensorChainBatchSampling(method); });
         run("QCSim MPS subset keeps capped state", MPSSubsetPreservesTruncatedState);
         run("QCSim wide sparse MPS marginal", MPSSparseMarginalCounts);
+        run("QCSim distributed MPS subset replay", MPSDistributedSubsetReplay);
         run("QCSim single-site MPS multinomial sampling", SingleSiteMPSMultinomial);
         run("QCSim multinomial statevector span", StatevectorSpanCounts);
         run("QCSim gathered statevector marginal", StatevectorGatheredMarginal);

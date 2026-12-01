@@ -706,7 +706,7 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
             return std::move(*weights);
         auto weights = FrameParityMoments(selected);
         const double norm = weights[0];
-        InverseParityTransform(weights);
+        Utils::Sampling::InverseParityTransform(weights);
         ClearRoundingResidue(weights, norm);
         return weights;
     }
@@ -776,21 +776,6 @@ class QCSimExtendedStabilizerSimulator : public ImmediateQCSimSimulator
             moments[mask] = extendedStabilizer->ExpectationValue(parity);
         }
         return moments;
-    }
-
-    // Inverse Walsh-Hadamard transform. The shared normalization factor
-    // 1/outcomes cancels in the count sampler.
-    static void InverseParityTransform(std::vector<double> &weights)
-    {
-        const size_t outcomes = weights.size();
-        for (size_t stride = 1; stride < outcomes; stride *= 2)
-            for (size_t block = 0; block < outcomes; block += 2 * stride)
-                for (size_t i = block; i < block + stride; ++i)
-                {
-                    const double a = weights[i], b = weights[i + stride];
-                    weights[i] = a + b;
-                    weights[i + stride] = a - b;
-                }
     }
 
     double ExtendedStabilizerBasisProbability(Types::qubit_t outcome) const

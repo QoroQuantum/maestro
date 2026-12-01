@@ -2,6 +2,7 @@
 #if defined(INCLUDED_BY_FACTORY)
 #include "MPSSimulator.h"
 #include "QCSimTensorChainSimulator.h"
+#include <boost/container/static_vector.hpp>
 #define _USE_MATH_DEFINES
 #include <math.h>
 
@@ -35,9 +36,9 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             InitializeSamplingSeed();
             {
                 mpsSimulator = std::make_unique<QC::TensorNetworks::MPSSimulator>(nrQubits, Utils::RandomStream::FreshNativeSeed());
-                mpsSimulator->setLimitEntanglement(std::stod(GetConfiguration("matrix_product_state_truncation_threshold")));
+                mpsSimulator.Read().setLimitEntanglement(std::stod(GetConfiguration("matrix_product_state_truncation_threshold")));
                 if (!useOptimalMeetingPosition)
-                    mpsSimulator->SetUseOptimalMeetingPosition(false);
+                    mpsSimulator.Read().SetUseOptimalMeetingPosition(false);
                 InstallBondSummary(*mpsSimulator, bondDimensionCallback);
                 curMaxBondDim = 1;
             }
@@ -85,7 +86,11 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
     void SetInitialQubitsMap(const std::vector<long long int> &initialMap) override
     {
         if (mpsSimulator)
-            RelabelQubitsMap(*mpsSimulator, initialMap);
+        {
+            const auto &current = mpsSimulator.Read().getQubitsMap();
+            if (initialMap.size() != nrQubits || !std::equal(current.begin(), current.end(), initialMap.begin(), initialMap.end()))
+                RelabelQubitsMap(*mpsSimulator, initialMap);
+        }
     }
 
     void SetUseOptimalMeetingPosition(bool enable) override
@@ -93,7 +98,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         useOptimalMeetingPosition = enable;
         RefreshRoutingSettings();
         if (mpsSimulator)
-            mpsSimulator->SetUseOptimalMeetingPosition(enable);
+            mpsSimulator.Read().SetUseOptimalMeetingPosition(enable);
         RefreshRoutingCallback();
     }
 
@@ -118,7 +123,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             if (std::string(key) == "matrix_product_state_max_bond_dimension")
             {
                 const auto limit = configuration.GetConfigurationAsInt(key);
-                mpsSimulator->setLimitBondDimension(limit);
+                mpsSimulator.Read().setLimitBondDimension(limit);
                 if (dummySim)
                     dummySim->SetMaxBondDimension(EffectiveLookaheadMaxBondDimension(dummySim->getNrQubits(), limit));
             }
@@ -126,14 +131,14 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             {
                 const double threshold = configuration.GetConfigurationAsDouble(key);
                 if (threshold >= 0.)
-                    mpsSimulator->setLimitEntanglement(threshold);
+                    mpsSimulator.Read().setLimitEntanglement(threshold);
             }
             else if (std::string(key) == "matrix_product_state_truncation_mode")
             {
                 if (std::string(value) == "relative_max")
-                    mpsSimulator->setTruncationMode(QC::TensorNetworks::MPSSimulator::TruncationMode::RelativeToMax);
+                    mpsSimulator.Read().setTruncationMode(QC::TensorNetworks::MPSSimulator::TruncationMode::RelativeToMax);
                 else if (std::string(value) == "discarded_weight")
-                    mpsSimulator->setTruncationMode(QC::TensorNetworks::MPSSimulator::TruncationMode::DiscardedWeight);
+                    mpsSimulator.Read().setTruncationMode(QC::TensorNetworks::MPSSimulator::TruncationMode::DiscardedWeight);
             }
         }
         if (std::string(key) == "pauli_propagator_workers")
@@ -150,7 +155,10 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         SeedAuxiliaryRng(seed);
         SeedSampling(seed);
         if (mpsSimulator)
-            SeedBackend(mpsSimulator.get(), seed);
+        {
+            mpsSimulator.ForgetWork();
+            SeedBackend(&mpsSimulator.Read(), seed);
+        }
     }
 
     size_t AllocateQubits(size_t num_qubits) override
@@ -421,7 +429,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         if (!nrQubits)
             return {};
         const auto count = TensorQueries::DenseSize(nrQubits);
-        const auto values = mpsSimulator->getRegisterStorage();
+        const auto values = mpsSimulator.Read().getRegisterStorage();
         if (static_cast<size_t>(values.size()) != count)
             throw std::runtime_error("QCSim statevector query returned an invalid size");
         return {values.data(), values.data() + values.size()};
@@ -436,7 +444,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         gates.reserve(qubits.size());
         for (size_t i = 0; i < qubits.size(); ++i)
             gates.emplace_back(matrices[i], qubits[i]);
-        return mpsSimulator->ExpectationValue(gates);
+        return mpsSimulator.Inspect().ExpectationValue(gates);
     }
 
     void Trim() override
@@ -461,7 +469,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
     {
         RequireBasisState(outcome);
         auto bits = BasisStateBits(outcome);
-        return mpsSimulator->getBasisStateProbability(bits);
+        return mpsSimulator.Read().getBasisStateProbability(bits);
     }
 
     double ProbabilityBits(const std::vector<bool> &bits) override
@@ -469,19 +477,19 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         if (!mpsSimulator || bits.size() != nrQubits)
             throw std::invalid_argument("The basis bitstring must match the initialized MPS register");
         auto label = bits;
-        return mpsSimulator->getBasisStateProbability(label);
+        return mpsSimulator.Read().getBasisStateProbability(label);
     }
 
     std::complex<double> Amplitude(Types::qubit_t outcome) override
     {
         RequireBasisState(outcome);
         std::vector<bool> bits = BasisStateBits(outcome);
-        return mpsSimulator->getBasisStateAmplitude(bits);
+        return mpsSimulator.Read().getBasisStateAmplitude(bits);
     }
 
     std::complex<double> ProjectOnZero() override
     {
-        return mpsSimulator->ProjectOnZero();
+        return mpsSimulator.Read().ProjectOnZero();
     }
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
@@ -500,7 +508,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         if (nrQubits >= sizeof(size_t) * 4)
             throw std::length_error("QCSim lists a matrix product state of at most " + std::to_string(sizeof(size_t) * 4 - 1) + " qubits, not " +
                                     std::to_string(nrQubits));
-        const Eigen::VectorXcd probs = mpsSimulator->getRegisterStorage().cwiseAbs2();
+        const Eigen::VectorXcd probs = mpsSimulator.Read().getRegisterStorage().cwiseAbs2();
         if (static_cast<size_t>(probs.size()) != ListableBasisStateCount(nrQubits))
             throw std::length_error("The basis states of a matrix product state of " + std::to_string(nrQubits) + " qubits cannot all be listed");
         std::vector<double> result(static_cast<size_t>(probs.size()));
@@ -545,7 +553,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         }
         if (selected.empty())
             return result;
-        const auto values = TensorExpectationBatch(*mpsSimulator, selected);
+        const auto values = TensorExpectationBatch(mpsSimulator.Inspect(), selected);
         for (size_t i = 0; i < indices.size(); ++i)
             result[indices[i]] = values[i].real();
         return result;
@@ -587,7 +595,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         }
         if (pauliStringVec.empty())
             return 1.0;
-        return mpsSimulator->ExpectationValue(pauliStringVec).real();
+        return mpsSimulator.Inspect().ExpectationValue(pauliStringVec).real();
     }
 
     SimulationType GetSimulationType() const override
@@ -597,7 +605,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     void SaveState() override
     {
-        mpsSimulator->SaveState();
+        mpsSimulator.Inspect().SaveState();
         SaveDummyState();
         savedNormDeviation = normDeviation;
         normSaved = true;
@@ -605,17 +613,19 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     void RestoreState() override
     {
-        mpsSimulator->RestoreState();
-        RestoreDummyState();
-        if (normSaved) // a restore with nothing saved leaves the state as it is
+        if (normSaved)
+        {
+            mpsSimulator->RestoreState();
             normDeviation = savedNormDeviation;
+        }
+        RestoreDummyState();
     }
 
     void SetMultithreading(bool multithreading = true) override
     {
         enableMultithreading = multithreading;
         if (mpsSimulator)
-            mpsSimulator->SetMultithreading(multithreading);
+            mpsSimulator.Read().SetMultithreading(multithreading);
     }
 
     Types::qubit_t MeasureNoCollapse() override
@@ -626,7 +636,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
                          "undefined"
                       << std::endl;
         {
-            const auto measured = mpsSimulator->MeasureNoCollapse();
+            const auto measured = mpsSimulator.Inspect().MeasureNoCollapse();
             Types::qubit_t result = 0;
             Types::qubit_t mask = 1;
             for (Types::qubit_t q = 0; q < measured.size(); ++q)
@@ -641,7 +651,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     std::vector<bool> MeasureNoCollapseMany() override
     {
-        const auto measured = mpsSimulator->MeasureNoCollapse();
+        const auto measured = mpsSimulator.Inspect().MeasureNoCollapse();
         std::vector<bool> res(nrQubits);
         for (size_t i = 0; i < nrQubits; ++i)
             res[i] = measured.at(i);
@@ -693,7 +703,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         if (nrQubits > 1)
             return ReCanonicalize();
         // One site has no bond to rebuild: it is scaled by its own weight, that of its two basis states.
-        const double weight = mpsSimulator->getBasisStateProbability(size_t{0}) + mpsSimulator->getBasisStateProbability(size_t{1});
+        const double weight = mpsSimulator.Read().getBasisStateProbability(size_t{0}) + mpsSimulator.Read().getBasisStateProbability(size_t{1});
         if (weight > 0. && std::isfinite(weight))
             mpsSimulator->ApplyGate(QC::Gates::AppliedGate<>(Eigen::Matrix2cd(Eigen::Matrix2cd::Identity() / std::sqrt(weight)), 0));
     }
@@ -980,11 +990,11 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         cloned->growthFactorSwap = growthFactorSwap;
         if (mpsSimulator)
         {
-            cloned->mpsSimulator = mpsSimulator->Clone();
+            cloned->mpsSimulator = mpsSimulator.Read().Clone();
             cloned->gateCounterObserver = std::make_shared<GateCounterObserver>(cloned->upcomingGateIndex);
             cloned->RegisterObserver(cloned->gateCounterObserver);
             cloned->curMaxBondDim = curMaxBondDim;
-            cloned->mpsSimulator->SetMeetingPositionCallback(cloned->meetingPositionCallback);
+            cloned->mpsSimulator.Read().SetMeetingPositionCallback(cloned->meetingPositionCallback);
             InstallBondSummary(*cloned->mpsSimulator, cloned->bondDimensionCallback);
         }
         for (const auto &[key, value] : configuration.GetConfigMap())
@@ -1014,12 +1024,15 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         for (auto q : qubits)
             if (q >= nrQubits)
                 throw std::invalid_argument("Qubit index out of bounds");
-        if (!mpsSimulator || mpsSimulator.ReadForSampling().getNrQubits() != nrQubits)
+        if (!mpsSimulator || mpsSimulator.Read().getNrQubits() != nrQubits)
             throw std::runtime_error("The MPS register is not initialized at its allocated width");
         if (UseProbabilitySampling())
         {
             if (TrySingleQubitCounts<Many>(qubits, shots, result))
+            {
+                mpsSimulator.ForgetWork();
                 return result;
+            }
             if (TrySparseMarginalCounts<Many>(qubits, shots, result))
             {
                 NotifyObservers(qubits);
@@ -1038,7 +1051,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             {
                 // The sampler follows the current logical-to-physical map. Moving a
                 // subset to the front would split bonds and could truncate a read.
-                result = NativeTensorCounts<Many>(*mpsSimulator, qubits, shots);
+                result = NativeTensorCounts<Many>(mpsSimulator.Read(), qubits, shots);
             }
         }
         else
@@ -1062,6 +1075,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
                 throw;
             }
         }
+        mpsSimulator.ForgetWork();
         NotifyObservers(qubits);
         return result;
     }
@@ -1088,21 +1102,23 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         return SingleQubitCounts<Many>(qubits, shots, result, [&](Types::qubit_t q) { return std::optional<double>(mpsSimulator->GetProbability(q)); });
     }
 
-    double ProjectorMass(const Types::qubits_vector &sites, size_t length, size_t row, std::vector<QC::Gates::AppliedGate<>> &projectors)
+    using SparseSites = boost::container::static_vector<Types::qubit_t, 8>;
+
+    double ProjectorMass(const SparseSites &sites, size_t length, size_t row, std::vector<QC::Gates::AppliedGate<>> &projectors)
     {
         projectors.clear();
         for (size_t i = 0; i < length; ++i)
             projectors.emplace_back((row & Types::BitAt(i)) ? projectOne.getRawOperatorMatrix() : projectZero.getRawOperatorMatrix(), sites[i]);
-        const auto weight = mpsSimulator.ReadForSampling().ExpectationValue(projectors);
+        const auto weight = mpsSimulator.Read().ExpectationValue(projectors);
         return std::abs(weight.imag()) <= kNormDeviationTolerance ? weight.real() : std::numeric_limits<double>::quiet_NaN();
     }
 
     // Only contract prefixes actually visited. Cache their Born weights, so inspecting or reseeding the
     // simulator may discard the table without changing which random draws or probabilities a shot uses.
     template <bool Many>
-    bool DrawSparsePrefixes(const Types::qubits_vector &sites, const std::vector<uint8_t> &positions, size_t shots, Utils::Sampling::Counts<Many> &result)
+    bool DrawSparsePrefixes(const SparseSites &sites, const std::vector<uint8_t> &positions, size_t shots, Utils::Sampling::Counts<Many> &result)
     {
-        auto &chain = mpsSimulator.ReadForSampling();
+        auto &chain = mpsSimulator.Read();
         auto &weights = mpsSimulator.Prefixes(sites);
         auto nextRng = rng; // Fall back without advancing the stream if a contraction is invalid.
         std::vector<QC::Gates::AppliedGate<>> projectors;
@@ -1149,74 +1165,151 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         return true;
     }
 
-    // A small subset late in the physical chain can otherwise visit many unmeasured sites on every shot. Contract
-    // projectors over the measured interval and draw from that joint marginal without moving or splitting a bond.
-    template <bool Many> bool TrySparseMarginalCounts(const Types::qubits_vector &qubits, size_t shots, Utils::Sampling::Counts<Many> &result)
+    // QCSim reuses common prefixes of the Z strings. Their inverse parity transform gives the joint
+    // Born probabilities. Contract rare rows directly: subtracting near-equal moments can lose their weight.
+    bool SparseProbabilities(const SparseSites &sites, bool useParity, std::vector<double> &probabilities)
     {
-        if (nrQubits < 16 || !AllowMultinomialCounts())
-            return false;
-        constexpr size_t maxSites = 8; // at most 256 measured outcomes, independently of register width
-        Types::qubits_vector sites;
-        auto &chain = mpsSimulator.ReadForSampling();
-        const auto &map = chain.getQubitsMap();
-        size_t first = nrQubits, last = 0;
-        for (const auto q : qubits)
-            if (std::find(sites.begin(), sites.end(), q) == sites.end())
-            {
-                if (sites.size() == maxSites)
-                    return false;
-                sites.push_back(q);
-                const size_t physical = static_cast<size_t>(map[q]);
-                first = std::min(first, physical);
-                last = std::max(last, physical);
-            }
-        const size_t outcomes = size_t{1} << sites.size();
-        const size_t cachedPrefix = static_cast<size_t>(std::ilogb(static_cast<double>(shots)));
-        if (sites.size() < 2 || last + 1 <= std::max(cachedPrefix, sites.size() * 2))
-            return false;
-        // A projector contracts two bond indices, while a native sample carries one vector. Only pay the extra
-        // factor in bond dimension if it amortizes over the uncached part of the prefix. Bound workspace too.
-        const double interval = static_cast<double>(last - first + 1), bond = static_cast<double>(curMaxBondDim);
-        auto options = SamplingOptions();
-        const bool multinomial = Utils::Sampling::PreferMultinomialRows(shots, outcomes);
-        const double contractions =
-            multinomial ? static_cast<double>(outcomes) : 2. * std::min(static_cast<double>(outcomes), static_cast<double>(shots) * sites.size());
-        const bool compactTail = static_cast<double>(first) >= 4 * interval && bond * interval <= last + 1;
-        if ((multinomial || !compactTail) && contractions * interval * bond > static_cast<double>(shots) * (last + 1 - cachedPrefix))
-            return false;
-        // The largest prefix tree survives between calls. Include it even when a later high-shot
-        // marginal also materializes a probability table.
-        const size_t tableBytes = ((size_t{2} << maxSites) + outcomes) * sizeof(double);
-        if (6 * sizeof(std::complex<double>) * bond * bond + interval * sizeof(Eigen::Matrix2cd) + qubits.size() + tableBytes > options.memoryBytes)
-            return false;
-        const size_t bits = Many ? qubits.size() : std::min<size_t>(qubits.size(), std::numeric_limits<Types::qubit_t>::digits);
-        std::vector<uint8_t> positions(bits);
-        for (size_t i = 0; i < bits; ++i)
-            positions[i] = static_cast<uint8_t>(std::find(sites.begin(), sites.end(), qubits[i]) - sites.begin());
-        if (!multinomial)
-            return DrawSparsePrefixes<Many>(sites, positions, shots, result);
-
-        std::vector<double> probabilities(outcomes);
         std::vector<QC::Gates::AppliedGate<>> projectors;
         projectors.reserve(sites.size());
-        double total = 0.;
-        for (size_t row = 0; row < outcomes; ++row)
+        if (useParity)
         {
-            const double weight = ProjectorMass(sites, sites.size(), row, projectors);
+            auto &chain = mpsSimulator.Read();
+            // QCSim returns one for an all-I string. Contract an actual identity to check the norm.
+            projectors.emplace_back(Eigen::Matrix2cd::Identity(), sites.front());
+            const auto norm = chain.ExpectationValue(projectors);
+            if (!(std::abs(norm - 1.) <= kNormDeviationTolerance))
+                return false;
+            probabilities[0] = norm.real();
+            std::vector<std::string> paulis;
+            paulis.reserve(probabilities.size() - 1);
+            for (size_t mask = 1; mask < probabilities.size(); ++mask)
+            {
+                auto &pauli = paulis.emplace_back(nrQubits, 'I');
+                for (size_t bit = 0; bit < sites.size(); ++bit)
+                    if (mask & Types::BitAt(bit))
+                        pauli[sites[bit]] = 'Z';
+            }
+            const auto moments = chain.ExpectationValues(paulis);
+            for (size_t i = 0; i < moments.size(); ++i)
+            {
+                if (!(std::abs(moments[i].imag()) <= kNormDeviationTolerance && std::abs(moments[i].real()) <= 1. + kNormDeviationTolerance))
+                    return false;
+                probabilities[i + 1] = moments[i].real();
+            }
+            Utils::Sampling::InverseParityTransform(probabilities);
+        }
+        double total = 0.;
+        for (size_t row = 0; row < probabilities.size(); ++row)
+        {
+            double weight = probabilities[row] / static_cast<double>(probabilities.size());
+            if (!useParity || weight <= std::sqrt(std::numeric_limits<double>::epsilon()))
+                weight = ProjectorMass(sites, sites.size(), row, projectors);
             if (!std::isfinite(weight) || weight < -kNormDeviationTolerance)
                 return false;
             probabilities[row] = std::max(0., weight);
             total += probabilities[row];
         }
-        // Leave abnormal states to QCSim's conditional sampler. No draws have been consumed.
-        if (std::abs(total - 1.) > kNormDeviationTolerance)
+        return std::abs(total - 1.) <= kNormDeviationTolerance;
+    }
+
+    // A dispersed subset or a small subset late in the physical chain can visit many unmeasured sites on
+    // every native shot. Contract the marginal without moving or splitting a bond.
+    template <bool Many> bool TrySparseMarginalCounts(const Types::qubits_vector &qubits, size_t shots, Utils::Sampling::Counts<Many> &result)
+    {
+        if (nrQubits < 16)
             return false;
-        options.family = Utils::Sampling::Family::Multinomial;
+        SparseSites sites, physical;
+        auto &chain = mpsSimulator.Read();
+        const auto &map = chain.getQubitsMap();
+        for (const auto q : qubits)
+            if (std::find(sites.begin(), sites.end(), q) == sites.end())
+            {
+                if (sites.size() == sites.capacity())
+                    return false;
+                sites.push_back(q);
+                physical.push_back(map[q]);
+            }
+        std::sort(physical.begin(), physical.end());
+        const size_t last = physical.back(), cachedPrefix = static_cast<size_t>(std::ilogb(static_cast<double>(shots)));
+        if (sites.size() < 2 || last + 1 <= std::max(cachedPrefix, sites.size() * 2) || !AllowMultinomialCounts())
+            return false;
+        const size_t outcomes = size_t{1} << sites.size();
+        const double interval = static_cast<double>(last - physical.front() + 1), bond = static_cast<double>(chain.getMaxBondDimension());
+        const bool compactTail = static_cast<double>(physical.front()) >= 4 * interval && bond * interval <= last + 1;
+        const bool multinomial = Utils::Sampling::PreferMultinomialRows(shots, outcomes);
+        const double nativeWork = static_cast<double>(shots) * (last + 1 - cachedPrefix);
+        // A full marginal is shared by every ordering of its selected sites. Output positions are
+        // mapped back to the caller below. Keep the existing conditional draw order for compact tails.
+        if (!compactTail || multinomial)
+            std::sort(sites.begin(), sites.end());
+        const double readWork = mpsSimulator.PreviousWork(sites) + nativeWork;
+        // A fresh table must clearly beat the native pass: a density environment contracts both ket
+        // and bra for each local branch. Repeated reads can amortize it against work already done.
+        const double preparationBudget = readWork - .5 * nativeWork;
+        // Beyond the j-th selected site, all nonempty prefixes on the first j sites can share the
+        // contraction through the next gap. A projector carries a matrix, a native shot a vector.
+        double parityVisits = static_cast<double>(outcomes - 1);
+        for (size_t j = 1; j < physical.size(); ++j)
+            parityVisits += static_cast<double>((size_t{1} << j) - 1) * (physical[j] - physical[j - 1]);
+        const double stringsBytes = 3. * outcomes * nrQubits;
+        const double parityWork = parityVisits * bond + stringsBytes / (sizeof(std::complex<double>) * bond * bond);
+        const double projectorWork = static_cast<double>(outcomes) * interval * bond;
+        auto sampleNative = [&] {
+            result = NativeTensorCounts<Many>(chain, qubits, shots);
+            // Credit only successful draws. Inspections can evict weights without changing this sampling
+            // history; reseeding or mutating the register starts the comparison afresh.
+            mpsSimulator.RecordWork(sites, readWork);
+            return true;
+        };
+        if (!compactTail && std::min(parityWork, projectorWork) > preparationBudget)
+            return sampleNative();
+        if (compactTail && multinomial && projectorWork > readWork)
+            return sampleNative();
+        auto options = SamplingOptions();
+        const double bondMatrixBytes = sizeof(Eigen::MatrixXcd) + sizeof(std::complex<double>) * bond * bond;
+        // Reserve lookup positions, one temporary output key and both retained tables before handing
+        // the remaining budget to the draw plan. A wide key packs its bits into machine words.
+        const size_t bits = Many ? qubits.size() : std::min<size_t>(qubits.size(), std::numeric_limits<Types::qubit_t>::digits);
+        const size_t keyBytes = Many ? bits / 8 + sizeof(size_t) + sizeof(std::vector<bool>) : sizeof(Types::qubit_t);
+        const size_t tableBytes = (size_t{3} << sites.capacity()) * sizeof(double);
+        if (bits > options.memoryBytes || keyBytes + tableBytes + 4096 > options.memoryBytes - bits)
+            return false;
+        options.memoryBytes -= bits + keyBytes + tableBytes;
+        // The batch also holds three copies of the Pauli labels and an environment at each shared prefix.
+        const double workspace = 6 * bondMatrixBytes + interval * sizeof(Eigen::Matrix2cd) + outcomes * sizeof(double);
+        if (workspace > options.memoryBytes)
+            return false;
+        const double prefixBytes = interval * bondMatrixBytes;
+        const bool useParity = !compactTail && parityWork <= projectorWork && prefixBytes <= QC::TensorNetworks::ObservableCacheBytes &&
+                               workspace + prefixBytes + stringsBytes + outcomes * (6 * sizeof(std::string) + 12 * sizeof(size_t)) <= options.memoryBytes;
+        if (!compactTail && !useParity && projectorWork > preparationBudget)
+            return sampleNative();
+        std::vector<uint8_t> positions(bits);
+        for (size_t i = 0; i < bits; ++i)
+            positions[i] = static_cast<uint8_t>(std::find(sites.begin(), sites.end(), qubits[i]) - sites.begin());
+        if (compactTail && !multinomial)
+        {
+            if (!DrawSparsePrefixes<Many>(sites, positions, shots, result))
+                return false;
+            mpsSimulator.RecordWork(sites, readWork);
+            return true;
+        }
+
+        auto &probabilities = mpsSimulator.Marginal(sites, useParity);
+        if (probabilities.empty())
+        {
+            std::vector<double> computed(outcomes);
+            if (!SparseProbabilities(sites, useParity, computed))
+                return false;
+            probabilities = std::move(computed);
+        }
+        options.family = multinomial ? Utils::Sampling::Family::Multinomial : Utils::Sampling::Family::Cdf;
         const Utils::Sampling::Prepared plan(
             outcomes, shots, [&](size_t row) { return probabilities[row]; }, options);
         result = Utils::Sampling::Count<Many>(
             plan, shots, bits, [&](size_t row, size_t bit) { return (row & Types::BitAt(positions[bit])) != 0; },
             [&] { return Utils::RandomStream::Uniform(rng); });
+        mpsSimulator.RecordWork(sites, readWork);
         return true;
     }
 
@@ -1240,25 +1333,38 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         RefreshBoundedRouting();
         const bool active = IsRoutingLookaheadEnabled() && !upcomingGates.empty();
         if (mpsSimulator)
-            mpsSimulator->SetMeetingPositionCallback(active ? meetingPositionCallback : nullptr);
+            mpsSimulator.Read().SetMeetingPositionCallback(active ? meetingPositionCallback : nullptr);
     }
 
     inline static const QC::Operators::ZeroProjection<> projectZero;
     inline static const QC::Operators::OneProjection<> projectOne;
 
-    // Mutable access can change tensors or their mapping, including on an exception.
-    // Invalidate before granting it. Only the noncollapsing sparse readout
-    // bypasses it. Keep at most one subset of eight sites and 510 child weights.
+    // A gate, restore, relabel or reseed starts a new sampling history, even if it later throws.
+    // Read-only queries retain that history, whether or not they rebuild the native representation.
+    // Only the most recent subset owns a table (at most 512 prefix and 256 joint weights).
     class SampledMPS
     {
         using Chain = QC::TensorNetworks::MPSSimulator;
         std::unique_ptr<Chain> chain;
-        Types::qubits_vector measured;
-        std::vector<double> weights;
+        SparseSites measured, previous;
+        double previousWork = 0.;
+        std::vector<double> weights, marginal;
+        bool parityMarginal = false;
+
+        void Select(const SparseSites &sites)
+        {
+            if (measured != sites)
+            {
+                weights.clear();
+                marginal.clear();
+                measured = sites;
+            }
+        }
 
       public:
         void operator=(std::unique_ptr<Chain> replacement)
         {
+            previous.clear();
             measured.clear();
             chain = std::move(replacement);
         }
@@ -1275,6 +1381,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
         Chain *get()
         {
+            previous.clear();
             measured.clear();
             return chain.get();
         }
@@ -1289,21 +1396,56 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             return *get();
         }
 
-        Chain &ReadForSampling()
+        // Observations and execution settings that leave the tensors and their map untouched.
+        Chain &Read()
         {
             return *chain;
         }
 
-        std::vector<double> &Prefixes(const Types::qubits_vector &sites)
+        // QCSim may rebuild environments or the canonical form for these observations. Drop weights
+        // conservatively while preserving the number of earlier samples used for dispatch.
+        Chain &Inspect()
         {
-            if (measured != sites)
+            measured.clear();
+            return *chain;
+        }
+
+        double PreviousWork(const SparseSites &sites) const
+        {
+            return previous == sites ? previousWork : 0.;
+        }
+
+        void RecordWork(const SparseSites &sites, double work)
+        {
+            previous = sites;
+            previousWork = work;
+        }
+
+        void ForgetWork()
+        {
+            previous.clear();
+        }
+
+        std::vector<double> &Prefixes(const SparseSites &sites)
+        {
+            Select(sites);
+            if (weights.empty())
             {
-                measured.clear();
                 weights.assign(size_t{2} << sites.size(), -1.);
                 weights[1] = 1.;
-                measured = sites;
             }
             return weights;
+        }
+
+        std::vector<double> &Marginal(const SparseSites &sites, bool useParity)
+        {
+            Select(sites);
+            if (parityMarginal != useParity)
+            {
+                marginal.clear();
+                parityMarginal = useParity;
+            }
+            return marginal;
         }
     } mpsSimulator;
 
