@@ -7,8 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.17] - 2026-12-01
+
 ### Added
 
+- `maestro.batch_estimate`, C++ `EstimateCircuitBatch` and the native
+  `batch_estimate` request evaluate Pauli expectations for up to 256
+  independent circuits, given as circuit objects, OpenQASM 2 or OpenQASM 3,
+  or as one OpenQASM 3 template bound to a list of `parameter_sets`.
+  Observables are shared across the batch or given per circuit, and results
+  keep circuit and observable order. On eligible QCSim CPU circuits, exact
+  statevector cones are simulated once and reused for every term they serve;
+  other rows use the configured estimator. `execution_mode` selects `auto`,
+  `cones` or `whole`, and `max_workers` and `memory_budget_mb` bound
+  concurrency and dense register size. Errors name the earliest invalid row
+  by its zero-based index. Native capabilities report the operation.
+- User guide pages on conventions and the execution model, sections on
+  statevectors and probabilities, adjoint observables and prefix
+  checkpointing, method overviews for `QuantumCircuit` and `Simulator`, and
+  a benchmarks page.
 - Six example notebooks in the Python documentation, grouped by topic on the
   examples page: a Stim repetition code under amplitude damping, compared with
   its Pauli twirl; training in PennyLane and running in Qiskit; VQE with adjoint
@@ -1553,7 +1570,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pre-commit hooks with clang-format code formatting
 - `CITATION.cff`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `INSTALL.md`
 
-[Unreleased]: https://github.com/QoroQuantum/maestro/compare/v0.3.16...HEAD
+[Unreleased]: https://github.com/QoroQuantum/maestro/compare/v0.3.17...HEAD
+[0.3.17]: https://github.com/QoroQuantum/maestro/compare/v0.3.16...v0.3.17
 [0.3.16]: https://github.com/QoroQuantum/maestro/compare/v0.3.15...v0.3.16
 [0.3.15]: https://github.com/QoroQuantum/maestro/compare/v0.3.14...v0.3.15
 [0.3.14]: https://github.com/QoroQuantum/maestro/compare/v0.3.13...v0.3.14
