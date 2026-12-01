@@ -2,6 +2,18 @@ name: Build and verify wheels
 
 on:
   workflow_call:
+    inputs:
+      release_build:
+        description: Build release wheels for all platforms and test every supported CPython.
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Platform to build and verify
+        type: choice
+        options: [ubuntu-latest, windows-2022, macos-15, all]
+        default: ubuntu-latest
   pull_request:
     branches: [main]
     paths:
@@ -39,10 +51,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      # One abi3 wheel per platform: cibuildwheel builds it for CPython 3.10 and
-      # reuses it, testing only, for the later versions.
+      # PR checks use Linux. Manual checks use the selected runners. Release
+      # packaging builds all platforms and tests each abi3 wheel across Python versions.
       matrix:
-        os: [ubuntu-latest, windows-2022, macos-15]
+        os: >-
+          ${{ fromJSON((inputs.release_build || inputs.runner == 'all')
+              && '["ubuntu-latest", "windows-2022", "macos-15"]'
+              || format('["{0}"]', inputs.runner || 'ubuntu-latest')) }}
 
     steps:
       - uses: actions/checkout@v5
@@ -243,7 +258,7 @@ jobs:
             pytest {project}/tests/python/test_sampling_counts.py {project}/tests/python/test_sampling_samples.py {project}/tests/python/test_sampling_checkpoint.py {project}/tests/python/test_sampling_statistics.py {project}/tests/python/test_sampling_replay.py -q &&
             sandbox-exec -p '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew") (subpath "/usr/local"))'
             python {project}/.github/scripts/check_macos_libomp.py maestro &&
-            if [ "${{ github.event_name }}" != "pull_request" ]; then
+            if [ "${{ inputs.release_build }}" = "true" ]; then
             python -m pip install scikit-learn &&
             python {project}/.github/scripts/check_macos_libomp.py sklearn maestro &&
             python {project}/.github/scripts/check_macos_libomp.py maestro sklearn &&
@@ -255,7 +270,7 @@ jobs:
             python {project}/.github/scripts/check_macos_libomp.py torch maestro;
             fi;
             fi
-          CIBW_BUILD: ${{ github.event_name == 'pull_request' && 'cp310-*' || 'cp310-* cp311-* cp312-* cp313-* cp314-*' }}
+          CIBW_BUILD: ${{ inputs.release_build && 'cp310-* cp311-* cp312-* cp313-* cp314-*' || 'cp310-*' }}
           CIBW_SKIP: "*-musllinux_* *i686 *ppc64le *s390x"
 
       # The cibuildwheel tests run on a runner with Homebrew installed, so also

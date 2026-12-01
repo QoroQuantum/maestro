@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       ci_suite:
-        description: "CI test suite: base (quick) or full (adds slow tests and the Windows build)"
+        description: "Linux CI test suite: base (quick) or full (adds slow tests)"
         type: choice
         options: [ base, full ]
         default: base
@@ -80,6 +80,8 @@ jobs:
     needs: [version]
     if: always() && !cancelled() && !inputs.from_run_id && needs.version.result == 'success'
     uses: ./.github/workflows/build-wheels.yml
+    with:
+      release_build: true
 
   upload_pypi:
     name: Upload to PyPI
