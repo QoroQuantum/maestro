@@ -2,6 +2,7 @@
 
     python tests/python/benchmark_qcsim.py > candidate.jsonl
     python tests/python/benchmark_qcsim.py --workloads statevector mps-sparse-wide --repeats 7
+    python tests/python/benchmark_qcsim.py --workloads extended-stabilizer-4q extended-stabilizer-10q mps-sparse-few-shots --repeats 15
 
 One warm-up precedes the measured trials. Each workload runs in a fresh process
 with four OpenMP workers (one for tensor sampling) and one OpenBLAS worker.
@@ -27,9 +28,12 @@ WORKLOADS = {
     "mpo": ("MatrixProductOperator", 10),
     "mps-sparse": ("MatrixProductState", 16),
     "mps-sparse-wide": ("MatrixProductState", 96),
+    "mps-sparse-few-shots": ("MatrixProductState", 60),
     "stabilizer": ("Stabilizer", 2048),
     "stabilizer-measure": ("Stabilizer", 2048),
     "extended-stabilizer": ("ExtendedStabilizer", 1024),
+    "extended-stabilizer-4q": ("ExtendedStabilizer", 4),
+    "extended-stabilizer-10q": ("ExtendedStabilizer", 10),
     "pauli-propagator": ("PauliPropagator", 128),
     "path-integral": ("PathIntegral", 18),
 }
@@ -92,6 +96,9 @@ def tensor(maestro, sim, measure):
     depth = 3 if measure["method"] == "MatrixProductOperator" else 4
     sparse = "sparse" in measure["workload"]
     shots = 8192 if sparse else 2048
+    few_shots = measure["workload"] == "mps-sparse-few-shots"
+    if few_shots:
+        shots = 200
     selected = [width - 1, width - 3] if sparse else list(reversed(range(width)))
     circuit = maestro.circuits.QuantumCircuit()
     for layer in range(depth):
@@ -121,8 +128,14 @@ def tensor(maestro, sim, measure):
         return packed
 
     params = dict(layers=depth, shots=shots, measured=selected)
+    if few_shots:
+        # Restore the prepared state outside the timer to measure the first read.
+        # The following direct-counts trials repeatedly read the same live chain.
+        sim.SaveState()
+        time_trials(measure, lambda: sim.SampleCounts(selected, shots), check,
+                    before=sim.RestoreState, entry="first-direct-counts", **params)
     time_trials(measure, lambda: sim.SampleCounts(selected, shots), check,
-                before=lambda: sim.set_seed(771), entry="direct-counts", **params)
+                before=None if few_shots else lambda: sim.set_seed(771), entry="direct-counts", **params)
     time_trials(measure, lambda: maestro.simple_execute(circuit, config=config, shots=shots)["counts"],
                 check, entry="circuit-counts", **params)
 
@@ -192,7 +205,16 @@ def other(sim, measure):
                 raise ValueError("Non-collapsing measurement lost a Bell-pair correlation")
             return bits
 
-        time_trials(measure, sim.MeasureNoCollapseMany, bell_pairs, entry="measure-no-collapse")
+        if width <= 10:
+            # Time groups of short calls so timer resolution does not hide the crossover.
+            calls = 256
+            time_trials(measure, lambda: [sim.MeasureNoCollapseMany() for _ in range(calls)],
+                        lambda rows: [bell_pairs(bits) for bits in rows], entry="wide-readout", calls=calls)
+            time_trials(measure, lambda: [sim.MeasureNoCollapse() for _ in range(calls)],
+                        lambda rows: [bell_pairs([bool(word & (1 << q)) for q in range(width)]) for word in rows],
+                        entry="packed-readout", calls=calls)
+        else:
+            time_trials(measure, sim.MeasureNoCollapseMany, bell_pairs, entry="measure-no-collapse")
         return
 
     if method == "Stabilizer":
