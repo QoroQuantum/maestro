@@ -1,6 +1,6 @@
 #pragma once
 #if defined(INCLUDED_BY_FACTORY)
-#include "QCSimGateSimulator.h"
+#include "QCSimDenseSimulator.h"
 #include "QubitRegister.h"
 #define _USE_MATH_DEFINES
 #include <math.h>
@@ -175,7 +175,7 @@ class SamplingQubitRegister : public QC::QubitRegister<>
 };
 
 // statevector backend. Owns exactly one native QCSim implementation.
-class QCSimStatevectorSimulator : public QCSimGateSimulator
+class QCSimStatevectorSimulator : public QCSimDenseSimulator<QC::Gates::AppliedGate<>>
 {
   public:
     QCSimStatevectorSimulator()
@@ -1221,7 +1221,8 @@ class QCSimStatevectorSimulator : public QCSimGateSimulator
         return chosen;
     }
 
-    // Runs a state update other than a gate with the kernel threading rule of ApplyNativeGate.
+    // Use the serial dispatcher when no team can run. Its rounding differs
+    // from the parallel dispatcher's one-worker fallback on some compilers.
     template <class Function> void RunNative(Function &&function)
     {
         state->InvalidateMeasurements();
@@ -1246,32 +1247,22 @@ class QCSimStatevectorSimulator : public QCSimGateSimulator
         function();
     }
 
+    bool CanBatch() const override
+    {
+        return state && CanBatchElements(state->getNrBasisStates());
+    }
+
+    void ApplyBatch(const std::vector<QC::Gates::AppliedGate<>> &gates) override
+    {
+        RunNative([&] { state->ApplyGates(gates); });
+    }
+
     template <class Gate, class... Qubits> void ApplyNativeGate(const Gate &gate, Qubits... qubits)
     {
-        state->InvalidateMeasurements();
-
-        // The native parallel dispatcher's one-thread fallback can contract
-        // complex products differently from its serial/actual-team kernels.
-        // Use the serial dispatcher when no team will run, including builds
-        // without OpenMP. Keep the public permission flag unchanged.
-        struct RestoreThreading
-        {
-            SamplingQubitRegister &state;
-            bool enabled;
-
-            ~RestoreThreading()
-            {
-                state.SetMultithreading(enabled);
-            }
-        } restore{*state, state->GetMultithreading()};
-
-        bool hasTeam = false;
-#ifdef _OPENMP
-        hasTeam = !omp_in_parallel() && omp_get_max_threads() > 1;
-#endif
-        if (!LegacySampling() && !hasTeam)
-            state->SetMultithreading(false);
-        state->ApplyGate(gate, qubits...);
+        if (collecting)
+            AppendOperation(QC::Gates::AppliedGate<>(gate, qubits...));
+        else
+            RunNative([&] { state->ApplyGate(gate, qubits...); });
         ((samplingSupportQubits = std::max(samplingSupportQubits, size_t(qubits) + 1)), ...);
     }
 };

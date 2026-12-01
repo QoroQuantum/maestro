@@ -164,7 +164,7 @@ if(NOT DEFINED QCSIM_INCLUDE_DIR)
         FetchContent_Declare(
             qcsim
             GIT_REPOSITORY https://github.com/QoroQuantum/QCSim.git
-            GIT_TAG 92d269bccf4e2c877b82186ed1a6450d7752622a
+            GIT_TAG 396e11184c29f3cf4abf3ce2cec1da6ccc58ee84
         )
         FetchContent_GetProperties(qcsim)
         if(NOT qcsim_POPULATED)
@@ -172,6 +172,20 @@ if(NOT DEFINED QCSIM_INCLUDE_DIR)
         endif()
         set(QCSIM_INCLUDE_DIR ${qcsim_SOURCE_DIR}/QCSim)
         message(STATUS "QCSim fetched to: ${QCSIM_INCLUDE_DIR}")
+    endif()
+endif()
+
+# Homebrew's keg-only OpenBLAS can serve both QCSim and Qiskit Aer.
+if(APPLE AND NOT OpenBLAS_ROOT AND "$ENV{OpenBLAS_ROOT}" STREQUAL "")
+    find_program(BREW_CMD brew)
+    if(BREW_CMD)
+        execute_process(COMMAND ${BREW_CMD} --prefix openblas
+                        OUTPUT_VARIABLE OPENBLAS_BREW_PREFIX
+                        OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(OPENBLAS_BREW_PREFIX)
+            list(PREPEND CMAKE_PREFIX_PATH "${OPENBLAS_BREW_PREFIX}")
+            set(OpenBLAS_ROOT "${OPENBLAS_BREW_PREFIX}")
+        endif()
     endif()
 endif()
 
@@ -222,18 +236,7 @@ if(QAER)
         message(STATUS "Using Qiskit Aer include directory: ${AER_INCLUDE_DIR}")
     endif()
 
-    if(APPLE AND NOT OpenBLAS_ROOT AND "$ENV{OpenBLAS_ROOT}" STREQUAL "")
-        find_program(BREW_CMD brew)
-        if(BREW_CMD)
-            execute_process(COMMAND ${BREW_CMD} --prefix openblas
-                            OUTPUT_VARIABLE OPENBLAS_BREW_PREFIX
-                            OUTPUT_STRIP_TRAILING_WHITESPACE)
-            if(OPENBLAS_BREW_PREFIX)
-                list(PREPEND CMAKE_PREFIX_PATH "${OPENBLAS_BREW_PREFIX}")
-                set(OpenBLAS_ROOT "${OPENBLAS_BREW_PREFIX}")
-            endif()
-        endif()
-    elseif(WIN32)
+    if(WIN32)
         if(DEFINED ENV{VCPKG_ROOT} AND EXISTS "$ENV{VCPKG_ROOT}/installed/x64-windows")
             list(PREPEND CMAKE_PREFIX_PATH "$ENV{VCPKG_ROOT}/installed/x64-windows")
         elseif(EXISTS "C:/vcpkg/installed/x64-windows")
@@ -458,6 +461,8 @@ set(MAESTROEXESRC maestroexe/MaestroExe.cpp)
 
 # Define core library and executable
 add_library(maestro SHARED ${MAESTROSRC})
+include(cmake/QCSimLapacke.cmake)
+target_link_libraries(maestro PUBLIC maestro_qcsim_lapacke)
 if(MAESTRO_ENABLE_COMPOSER)
     target_link_libraries(maestro PUBLIC maestro_composer)
 endif()
@@ -827,7 +832,7 @@ if(COMPILE_TESTS)
     # registers two destructors for the same object and aborts at process exit.
     # Link the shared estimation implementation without inheriting Maestro's
     # blanket Boost DLL macros: Tests.cpp supplies Boost.Test inside this exe.
-    target_link_libraries(tests PRIVATE "$<TARGET_LINKER_FILE:maestro>" Boost::serialization)
+    target_link_libraries(tests PRIVATE "$<TARGET_LINKER_FILE:maestro>" maestro_qcsim_lapacke Boost::serialization)
     add_dependencies(tests maestro)
     # Check the process exit status, after Boost.Test reports its assertions.
     add_test(NAME tests_shutdown COMMAND tests --run_test=main_tests)
@@ -911,6 +916,9 @@ if(COMPILE_TESTS)
         # compiles its own factory and the realization budget instead.
         add_executable(sampling_order_tests ${MAESTRO_FACTORY_SRC} Utils/Threads/RealizationWorkers.cpp tests/SamplingOrderTests.cpp)
         set_target_properties(sampling_order_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 0)
+        # Aer declares Fortran LAPACK routines differently from lapacke.h.
+        # Keep its headers and QCSim's tensor SVD in separate translation units.
+        set_source_files_properties(Simulators/Core/FactoryQCSimTensorChain.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
         # The budget's entry point is declared for libmaestro's DLL boundary.
         target_compile_definitions(sampling_order_tests PRIVATE MAESTRO_EXPORTS)
         target_link_libraries(sampling_order_tests PRIVATE Boost::serialization ${CMAKE_DL_LIBS}

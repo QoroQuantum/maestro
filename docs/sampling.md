@@ -536,9 +536,8 @@ With `sampling_policy=reproducible_v1`, the other supported QCSim terminal
 samplers use fixed logical batches when a full-request adaptive sampler does
 not apply: 256 shots each, or at most 256 larger batches for longer requests.
 Stabilizer, extended-stabilizer, MPS and MPO circuits are evolved once. The
-first batch samples that prepared state itself, so what its sampler sets up
-once (an MPS moves the measured sites to the head of its chain) is not repeated
-per batch. One worker keeps sampling the same state, and several workers sample
+first batch samples that prepared state directly. MPS subset sampling preserves
+the physical order of the sites. One worker keeps sampling the same state, and several workers sample
 private copies taken after the first batch. Each batch's seed follows
 its logical index, so changing the worker count changes concurrency without
 changing its seeded histogram. This also preserves worker invariance for raw

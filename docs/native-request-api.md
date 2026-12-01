@@ -1179,7 +1179,7 @@ postselection fails. These state-changing operators require QCSim or GPU MPO.
 Optional `move_qubits` supports QCSim and GPU MPS as well as MPO, and moves those
 logical qubits to the start of the chain, preserving their current physical
 relative order. Routing swaps use the configured cutoff and bond cap and can
-truncate the state. GPU MPS sampling does not insert these moves automatically.
+truncate the state. QCSim and GPU MPS subset sampling preserve the chain order.
 Operators run after the circuit, followed by explicit routing, maintenance,
 and diagnostics.
 

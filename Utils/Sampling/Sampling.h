@@ -24,6 +24,20 @@
 
 namespace Utils::Sampling
 {
+// Unnormalized inverse Walsh-Hadamard transform of a power-of-two table of parity moments.
+inline void InverseParityTransform(std::vector<double> &weights)
+{
+    const size_t outcomes = weights.size();
+    for (size_t stride = 1; stride < outcomes; stride *= 2)
+        for (size_t block = 0; block < outcomes; block += 2 * stride)
+            for (size_t i = block; i < block + stride; ++i)
+            {
+                const double a = weights[i], b = weights[i + stride];
+                weights[i] = a + b;
+                weights[i + stride] = a - b;
+            }
+}
+
 // Reproducible policy v1. Family/layout choices never depend on physical teams.
 // The memory limit is explicit configuration, not fluctuating free system RAM.
 enum class Family
@@ -669,23 +683,28 @@ template <class Probability> class Prepared
 
 template <bool Many> using Counts = std::unordered_map<std::conditional_t<Many, std::vector<bool>, Types::qubit_t>, Types::qubit_t>;
 
-template <bool Many, class Bit> Counts<Many> Single(size_t bits, const Bit &bit)
+template <bool Many, class Bit> auto Outcome(size_t bits, const Bit &bit)
 {
     if constexpr (Many)
     {
         std::vector<bool> outcome(bits);
         for (size_t i = 0; i < bits; ++i)
             outcome[i] = bit(i);
-        return {{std::move(outcome), 1}};
+        return outcome;
     }
     else
     {
         Types::qubit_t outcome = 0;
-        for (size_t i = 0; i < bits; ++i)
+        for (size_t i = 0; i < std::min<size_t>(bits, std::numeric_limits<Types::qubit_t>::digits); ++i)
             if (bit(i))
                 outcome |= Types::qubit_t{1} << i;
-        return {{outcome, 1}};
+        return outcome;
     }
+}
+
+template <bool Many, class Bit> Counts<Many> Single(size_t bits, const Bit &bit)
+{
+    return {{Outcome<Many>(bits, bit), 1}};
 }
 
 template <class Qubits> void ValidateQubits(const Qubits &qubits, size_t width, bool many)

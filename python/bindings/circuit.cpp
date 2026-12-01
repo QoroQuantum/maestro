@@ -289,15 +289,19 @@ void bind_circuit(nb::module_ &m)
                                           "A quantum circuit built gate by gate. Qubits and classical bits are numbered from 0 "
                                           "with no upfront register declaration required.")
         .def(nb::init<>())
-        .def_prop_ro("num_qubits", [](const Circuits::Circuit<double> &c) { return c.GetMaxQubitIndex() + 1; },
-                     "Number of qubits spanned by the circuit (highest used qubit index plus one).")
+        .def_prop_ro(
+            "num_qubits", [](const Circuits::Circuit<double> &c) { return c.GetMaxQubitIndex() + 1; },
+            "Number of qubits spanned by the circuit (highest used qubit index plus one).")
         // Standard Gates
-        .def("x", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::XGate<>>(q)); },
-             "Apply a Pauli-X (NOT) gate to qubit.")
-        .def("y", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::YGate<>>(q)); },
-             "Apply a Pauli-Y gate to qubit.")
-        .def("z", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::ZGate<>>(q)); },
-             "Apply a Pauli-Z gate to qubit.")
+        .def(
+            "x", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::XGate<>>(q)); },
+            "Apply a Pauli-X (NOT) gate to qubit.")
+        .def(
+            "y", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::YGate<>>(q)); },
+            "Apply a Pauli-Y gate to qubit.")
+        .def(
+            "z", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::ZGate<>>(q)); },
+            "Apply a Pauli-Z gate to qubit.")
         // h, s and sdg are the basis changes of non-Z measurements and resets;
         // noiseless=True keeps noise models from treating them as gates.
         .def(
@@ -331,29 +335,41 @@ void bind_circuit(nb::module_ &m)
             "qubit"_a, "noiseless"_a = false,
             "Apply an S-dagger gate. With noiseless=True, noise models add no "
             "gate noise after it (for basis changes of a measurement or reset).")
-        .def("t", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::TGate<>>(q)); },
-             "Apply a T (pi/8 phase) gate: diag(1, exp(i*pi/4)).")
-        .def("tdg", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::TdgGate<>>(q)); },
-             "Apply a T-dagger gate: diag(1, exp(-i*pi/4)).")
-        .def("sx", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::SxGate<>>(q)); },
-             "Apply a sqrt(X) gate: [[1+i, 1-i], [1-i, 1+i]] / 2.")
-        .def("sxdg", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::SxDagGate<>>(q)); },
-             "Apply a sqrt(X)-dagger gate.")
-        .def("k", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::KGate<>>(q)); },
-             "Apply a K (H_YZ) Clifford gate: (Y + Z) / sqrt(2) = [[1, -i], [i, -1]] / sqrt(2).")
+        .def(
+            "t", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::TGate<>>(q)); },
+            "Apply a T (pi/8 phase) gate: diag(1, exp(i*pi/4)).")
+        .def(
+            "tdg", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::TdgGate<>>(q)); },
+            "Apply a T-dagger gate: diag(1, exp(-i*pi/4)).")
+        .def(
+            "sx", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::SxGate<>>(q)); },
+            "Apply a sqrt(X) gate: [[1+i, 1-i], [1-i, 1+i]] / 2.")
+        .def(
+            "sxdg", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::SxDagGate<>>(q)); },
+            "Apply a sqrt(X)-dagger gate.")
+        .def(
+            "k", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::KGate<>>(q)); },
+            "Apply a K (H_YZ) Clifford gate: (Y + Z) / sqrt(2) = [[1, -i], [i, -1]] / sqrt(2).")
 
         // Single Qubit Gates (Parametric)
-        .def("p", [](Circuits::Circuit<double> &s, Types::qubit_t q, double lambda) { s.AddOperation(std::make_shared<Circuits::PhaseGate<>>(q, lambda)); },
-             "Apply a phase gate diag(1, exp(i*lambda)) with angle in radians.")
-        .def("rx", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RxGate<>>(q, theta)); },
-             "Apply an X-axis rotation exp(-i * theta * X / 2) with theta in radians.")
-        .def("ry", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RyGate<>>(q, theta)); },
-             "Apply a Y-axis rotation exp(-i * theta * Y / 2) with theta in radians.")
-        .def("rz", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RzGate<>>(q, theta)); },
-             "Apply a Z-axis rotation exp(-i * theta * Z / 2) with theta in radians.")
-        .def("u", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta, double phi,
-                     double lambda) { s.AddOperation(std::make_shared<Circuits::UGate<>>(q, theta, phi, lambda)); },
-             "Apply a general single-qubit unitary U(theta, phi, lambda) using the OpenQASM/Qiskit Euler convention (radians).")
+        .def(
+            "p", [](Circuits::Circuit<double> &s, Types::qubit_t q, double lambda) { s.AddOperation(std::make_shared<Circuits::PhaseGate<>>(q, lambda)); },
+            "Apply a phase gate diag(1, exp(i*lambda)) with angle in radians.")
+        .def(
+            "rx", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RxGate<>>(q, theta)); },
+            "Apply an X-axis rotation exp(-i * theta * X / 2) with theta in radians.")
+        .def(
+            "ry", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RyGate<>>(q, theta)); },
+            "Apply a Y-axis rotation exp(-i * theta * Y / 2) with theta in radians.")
+        .def(
+            "rz", [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta) { s.AddOperation(std::make_shared<Circuits::RzGate<>>(q, theta)); },
+            "Apply a Z-axis rotation exp(-i * theta * Z / 2) with theta in radians.")
+        .def(
+            "u",
+            [](Circuits::Circuit<double> &s, Types::qubit_t q, double theta, double phi, double lambda) {
+                s.AddOperation(std::make_shared<Circuits::UGate<>>(q, theta, phi, lambda));
+            },
+            "Apply a general single-qubit unitary U(theta, phi, lambda) using the OpenQASM/Qiskit Euler convention (radians).")
         .def(
             "delay", [](Circuits::Circuit<double> &s, Types::qubit_t q, double duration) { s.Delay(q, duration); }, "qubit"_a, "duration"_a,
             "Append a delay idle operation on a qubit for a given duration in seconds.")
@@ -374,40 +390,64 @@ void bind_circuit(nb::module_ &m)
         .def("cz", &AddTwoQubitGate<Circuits::CZGate<>>, "control_qubit"_a, "target_qubit"_a, "noiseless"_a = false,
              "Apply a controlled-Z gate. With noiseless=True, noise models add "
              "no gate noise after it (for the leading gates of a decomposed gate).")
-        .def("ch", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CHGate<>>(c, t)); },
-             "Apply a controlled-Hadamard gate with control c and target t.")
-        .def("csx", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CSxGate<>>(c, t)); },
-             "Apply a controlled-sqrt(X) gate with control c and target t.")
-        .def("csxdg", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CSxDagGate<>>(c, t)); },
-             "Apply a controlled-sqrt(X)-dagger gate with control c and target t.")
+        .def(
+            "ch", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CHGate<>>(c, t)); },
+            "Apply a controlled-Hadamard gate with control c and target t.")
+        .def(
+            "csx", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CSxGate<>>(c, t)); },
+            "Apply a controlled-sqrt(X) gate with control c and target t.")
+        .def(
+            "csxdg", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CSxDagGate<>>(c, t)); },
+            "Apply a controlled-sqrt(X)-dagger gate with control c and target t.")
         .def("swap", &AddTwoQubitGate<Circuits::SwapGate<>>, "qubit1"_a, "qubit2"_a, "noiseless"_a = false,
              "Apply a SWAP gate. With noiseless=True, noise models add no gate "
              "noise after it (for the leading gates of a decomposed gate).")
 
         // Controlled Parametric Gates
-        .def("cp", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t,
-                      double lambda) { s.AddOperation(std::make_shared<Circuits::CPGate<>>(c, t, lambda)); },
-             "Apply a controlled-phase gate with angle lambda (radians).")
-        .def("crx", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t,
-                       double theta) { s.AddOperation(std::make_shared<Circuits::CRxGate<>>(c, t, theta)); },
-             "Apply a controlled-Rx(theta) rotation (radians).")
-        .def("cry", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t,
-                       double theta) { s.AddOperation(std::make_shared<Circuits::CRyGate<>>(c, t, theta)); },
-             "Apply a controlled-Ry(theta) rotation (radians).")
-        .def("crz", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t,
-                       double theta) { s.AddOperation(std::make_shared<Circuits::CRzGate<>>(c, t, theta)); },
-             "Apply a controlled-Rz(theta) rotation (radians).")
-        .def("cu", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t, double theta, double phi, double lambda,
-                      double gamma) { s.AddOperation(std::make_shared<Circuits::CUGate<>>(c, t, theta, phi, lambda, gamma)); },
-             "Apply a controlled-U gate exp(i*gamma)*U(theta, phi, lambda) to target when control is |1> (radians).")
+        .def(
+            "cp",
+            [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t, double lambda) {
+                s.AddOperation(std::make_shared<Circuits::CPGate<>>(c, t, lambda));
+            },
+            "Apply a controlled-phase gate with angle lambda (radians).")
+        .def(
+            "crx",
+            [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t, double theta) {
+                s.AddOperation(std::make_shared<Circuits::CRxGate<>>(c, t, theta));
+            },
+            "Apply a controlled-Rx(theta) rotation (radians).")
+        .def(
+            "cry",
+            [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t, double theta) {
+                s.AddOperation(std::make_shared<Circuits::CRyGate<>>(c, t, theta));
+            },
+            "Apply a controlled-Ry(theta) rotation (radians).")
+        .def(
+            "crz",
+            [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t, double theta) {
+                s.AddOperation(std::make_shared<Circuits::CRzGate<>>(c, t, theta));
+            },
+            "Apply a controlled-Rz(theta) rotation (radians).")
+        .def(
+            "cu",
+            [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t t, double theta, double phi, double lambda, double gamma) {
+                s.AddOperation(std::make_shared<Circuits::CUGate<>>(c, t, theta, phi, lambda, gamma));
+            },
+            "Apply ``exp(i*gamma)*U(theta, phi, lambda)`` to the target when the control is ``|1>``. Angles are in radians.")
 
         // Three Qubit Gates
-        .def("ccx", [](Circuits::Circuit<double> &s, Types::qubit_t c1, Types::qubit_t c2,
-                       Types::qubit_t t) { s.AddOperation(std::make_shared<Circuits::CCXGate<>>(c1, c2, t)); },
-             "Apply a Toffoli (CCX) gate with controls c1, c2 and target t.")
-        .def("cswap", [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t a,
-                         Types::qubit_t b) { s.AddOperation(std::make_shared<Circuits::CSwapGate<>>(c, a, b)); },
-             "Apply a Fredkin (controlled-SWAP) gate with control c and targets a, b.")
+        .def(
+            "ccx",
+            [](Circuits::Circuit<double> &s, Types::qubit_t c1, Types::qubit_t c2, Types::qubit_t t) {
+                s.AddOperation(std::make_shared<Circuits::CCXGate<>>(c1, c2, t));
+            },
+            "Apply a Toffoli (CCX) gate with controls c1, c2 and target t.")
+        .def(
+            "cswap",
+            [](Circuits::Circuit<double> &s, Types::qubit_t c, Types::qubit_t a, Types::qubit_t b) {
+                s.AddOperation(std::make_shared<Circuits::CSwapGate<>>(c, a, b));
+            },
+            "Apply a Fredkin (controlled-SWAP) gate with control c and targets a, b.")
         // Measurement
         .def(
             "measure",
@@ -423,16 +463,17 @@ void bind_circuit(nb::module_ &m)
             "Measure each (qubit, classical bit) pair.\n\n"
             "readout_error flips each recorded result with that probability, "
             "like Stim's M(p); a NoiseModel's readout error is applied on top.")
-        .def("measure_all",
-             [](Circuits::Circuit<double> &s) {
-                 size_t n = s.GetMaxQubitIndex() + 1;
-                 std::vector<std::pair<Types::qubit_t, size_t>> pairs;
-                 pairs.reserve(n);
-                 for (size_t i = 0; i < n; ++i)
-                     pairs.emplace_back(static_cast<Types::qubit_t>(i), i);
-                 s.AddOperation(std::make_shared<Circuits::MeasurementOperation<>>(pairs));
-             },
-             "Measure every qubit 0..num_qubits-1 into the classical bit of the same index.")
+        .def(
+            "measure_all",
+            [](Circuits::Circuit<double> &s) {
+                size_t n = s.GetMaxQubitIndex() + 1;
+                std::vector<std::pair<Types::qubit_t, size_t>> pairs;
+                pairs.reserve(n);
+                for (size_t i = 0; i < n; ++i)
+                    pairs.emplace_back(static_cast<Types::qubit_t>(i), i);
+                s.AddOperation(std::make_shared<Circuits::MeasurementOperation<>>(pairs));
+            },
+            "Measure every qubit 0..num_qubits-1 into the classical bit of the same index.")
         // Reset
         .def(
             "reset", [](Circuits::Circuit<double> &s, Types::qubit_t q) { s.AddOperation(std::make_shared<Circuits::Reset<>>(Types::qubits_vector{q})); },
@@ -490,8 +531,9 @@ void bind_circuit(nb::module_ &m)
              "containing 'counts' (or 'samples' when return_samples=True), 'time_taken', 'simulator', and 'method'.")
         .def(
             "estimate",
-            [](std::shared_ptr<Circuits::Circuit<double>> self, const nb::object &observables,
-               const SimulatorConfig &config) { return estimate_core(self, ParseObservables(observables), config); },
+            [](std::shared_ptr<Circuits::Circuit<double>> self, const nb::object &observables, const SimulatorConfig &config) {
+                return estimate_core(self, ParseObservables(observables), config);
+            },
             "observables"_a, "config"_a = SimulatorConfig{},
             "Expectation values of Pauli observables after the circuit (terminal measurements are ignored).\n\n"
             "Mid-circuit measurements and classical control select a branch per execution: such circuits average "
@@ -524,18 +566,17 @@ void bind_circuit(nb::module_ &m)
             "Compute the inner product ``<psi_self|psi_other> = <0|U_self^dag "
             "U_other|0>`` between this circuit's state and another circuit's "
             "state, using ProjectOnZero. " MAESTRO_UNITARY_PREPARATION_DOC)
-        .def(
-            "prob", &state_probability_core, "target_state"_a,
-            "Compute the probability of a specific output state using the "
-            "Pauli path integral simulator. " MAESTRO_UNITARY_PREPARATION_DOC "\n\n"
-            "Example: qc.prob('111') returns the probability of ``|111>``.\n\n"
-            "Args:\n"
-            "    target_state: Bitstring like '10001001' (qubit 0 leftmost).\n\n"
-            "Returns:\n"
-            "    dict with 'probability', 'amplitude', 'target_state', "
-            "'time_taken'.")
-        .def("noisy_prob", &NoisyProb, "target_state"_a, "noise_model"_a, "noise_realizations"_a = nb::none(), "noise_seed"_a = nb::none(), "config"_a = nb::none(),
-              "mode"_a = "combined", "evaluation"_a = "auto", NoisyProbDoc)
+        .def("prob", &state_probability_core, "target_state"_a,
+             "Compute the probability of a specific output state using the "
+             "Pauli path integral simulator. " MAESTRO_UNITARY_PREPARATION_DOC "\n\n"
+             "Example: qc.prob('111') returns the probability of ``|111>``.\n\n"
+             "Args:\n"
+             "    target_state: Bitstring like '10001001' (qubit 0 leftmost).\n\n"
+             "Returns:\n"
+             "    dict with 'probability', 'amplitude', 'target_state', "
+             "'time_taken'.")
+        .def("noisy_prob", &NoisyProb, "target_state"_a, "noise_model"_a, "noise_realizations"_a = nb::none(), "noise_seed"_a = nb::none(),
+             "config"_a = nb::none(), "mode"_a = "combined", "evaluation"_a = "auto", NoisyProbDoc)
 
         // ---- Bound Methods for Noisy Execution ----
         .def("noisy_execute", &NoisyExecute, "noise_model"_a, "config"_a = SimulatorConfig{}, "shots"_a = 1024, "noise_realizations"_a = nb::none(),
@@ -544,26 +585,25 @@ void bind_circuit(nb::module_ &m)
              "methods, exact Pauli channels on the QCSim Pauli propagator "
              "(which samples T1), or sampled trajectories for pure-state methods.\n\n"
              "Example: qc.noisy_execute(nm, shots=1000)" MAESTRO_NOISY_EXECUTE_DOC)
-        .def("noisy_estimate", &NoisyEstimate,
-            "observables"_a, "noise_model"_a, "config"_a = SimulatorConfig{},
-            "Single-layer analytical noisy estimation (zero simulation "
-            "overhead). Applies per-qubit Pauli damping to the ideal "
-            "expectation values.\n\n"
-            "WARNING -- this is a SINGLE-LAYER approximation, not an exact "
-            "result. The damping factor is exact only for one Pauli layer applied "
-            "immediately before measurement. A circuit that carries noise after "
-            "every gate is not modelled: Pauli channels do not commute through "
-            "non-Clifford gates, and the damping does not compound with the number "
-            "of noisy layers acting on each qubit. The returned values therefore "
-            "UNDERESTIMATE the noise, increasingly so with circuit depth.\n\n"
-            "Only the all-gates Pauli layer is modelled; a NoiseModel with any "
-            "other layer (T1, thermal, coherent, correlated, gate-type or "
-            "two-qubit noise) raises ValueError, see "
-            "compute_damping_covers_model(). Use noisy_estimate_montecarlo(), "
-            "full_noise_estimate(), or noisy_execute() with a density-matrix "
-            "or MPO method, when the magnitude of the noise matters."
-            "\n\n"
-            "Example: qc.noisy_estimate(['ZZ', 'XX'], nm)")
+        .def("noisy_estimate", &NoisyEstimate, "observables"_a, "noise_model"_a, "config"_a = SimulatorConfig{},
+             "Single-layer analytical noisy estimation (zero simulation "
+             "overhead). Applies per-qubit Pauli damping to the ideal "
+             "expectation values.\n\n"
+             "WARNING -- this is a SINGLE-LAYER approximation, not an exact "
+             "result. The damping factor is exact only for one Pauli layer applied "
+             "immediately before measurement. A circuit that carries noise after "
+             "every gate is not modelled: Pauli channels do not commute through "
+             "non-Clifford gates, and the damping does not compound with the number "
+             "of noisy layers acting on each qubit. The returned values therefore "
+             "UNDERESTIMATE the noise, increasingly so with circuit depth.\n\n"
+             "Only the all-gates Pauli layer is modelled; a NoiseModel with any "
+             "other layer (T1, thermal, coherent, correlated, gate-type or "
+             "two-qubit noise) raises ValueError, see "
+             "compute_damping_covers_model(). Use noisy_estimate_montecarlo(), "
+             "full_noise_estimate(), or noisy_execute() with a density-matrix "
+             "or MPO method, when the magnitude of the noise matters."
+             "\n\n"
+             "Example: qc.noisy_estimate(['ZZ', 'XX'], nm)")
         .def("noisy_estimate_montecarlo", &NoisyEstimateMonteCarlo, "observables"_a, "noise_model"_a, "noise_realizations"_a = nb::none(),
              "config"_a = SimulatorConfig{}, "noise_seed"_a = nb::none(),
              "Estimate Pauli expectations with gate-by-gate noise. Statevectors average eligible final channels exactly on each incoming trajectory.\n\n"
@@ -588,18 +628,19 @@ void bind_circuit(nb::module_ &m)
              "Example: qc.full_noise_execute(nm, shots=1000)" MAESTRO_NOISY_EXECUTE_DOC)
         .def("full_noise_estimate", &FullNoiseEstimate, "observables"_a, "noise_model"_a, "noise_realizations"_a = nb::none(), "config"_a = SimulatorConfig{},
              "noise_seed"_a = nb::none(),
-             "Estimate with combined noise (coherent + crosstalk + T1 + Pauli). Statevectors average eligible final channels exactly on each incoming trajectory.\n\n"
+             "Estimate with combined noise (coherent + crosstalk + T1 + Pauli). Statevectors average eligible final channels exactly on each incoming "
+             "trajectory.\n\n"
              "Example: qc.full_noise_estimate(['ZZ', 'XX'], nm)")
         // ---- Noisy Fidelity (inner-product) ----
-        .def("noisy_fidelity", &NoisyFidelity,
-            "noise_model"_a, "noise_realizations"_a = nb::none(), "config"_a = SimulatorConfig{}, "noise_seed"_a = nb::none(),
-            "Compute fidelity to the ideal unitary circuit state under noise.\n\n"
-            "Injects all configured noise types (correlated, coherent, "
-            "crosstalk, T1, Pauli) and averages ``|<psi_ideal|psi_noisy>|^2`` "
-            "over noise realizations.\n\n"
-            "Returns dict with 'fidelity', 'infidelity', 'std_error', "
-            "'time_taken', 'noise_realizations'.\n\n"
-            "Example: qc.noisy_fidelity(nm, noise_realizations=200)");
+        .def("noisy_fidelity", &NoisyFidelity, "noise_model"_a, "noise_realizations"_a = nb::none(), "config"_a = SimulatorConfig{},
+             "noise_seed"_a = nb::none(),
+             "Compute fidelity to the ideal unitary circuit state under noise.\n\n"
+             "Injects all configured noise types (correlated, coherent, "
+             "crosstalk, T1, Pauli) and averages ``|<psi_ideal|psi_noisy>|^2`` "
+             "over noise realizations.\n\n"
+             "Returns dict with 'fidelity', 'infidelity', 'std_error', "
+             "'time_taken', 'noise_realizations'.\n\n"
+             "Example: qc.noisy_fidelity(nm, noise_realizations=200)");
     m.def("noisy_prob", &NoisyProb, "circuit"_a, "target_state"_a, "noise_model"_a, "noise_realizations"_a = nb::none(), "noise_seed"_a = nb::none(),
           "config"_a = nb::none(), "mode"_a = "combined", "evaluation"_a = "auto", NoisyProbDoc);
 }
