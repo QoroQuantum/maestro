@@ -2,6 +2,7 @@
 
 #include "../../Circuit/Operations/QuantumGates.h"
 #include "../Interfaces/Simulator.h"
+#include "../TensorNetworks/RoutingConfig.h"
 #include <algorithm>
 #include <memory>
 #include <unordered_map>
@@ -14,7 +15,8 @@ inline bool UsesTwoSiteChainFusion(const ISimulator &sim)
 {
     const auto method = sim.GetSimulationType();
     return (method == SimulationType::kMatrixProductState || method == SimulationType::kMatrixProductOperator) && sim.IsGateFusionEnabled() &&
-           sim.GetGateFusionMaxQubits() == 2;
+           sim.GetGateFusionMaxQubits() == 2 && dynamic_cast<const ICompletedFusionWindow *>(&sim) &&
+           sim.GetConfiguration(RoutingConfig::kFusionBranchRelease) == "true";
 }
 
 // Follow two-site blocks to their next change of partner, including across repeated layers.

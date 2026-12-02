@@ -543,6 +543,14 @@ Options go under `simulator.options`; the native-name alias is also accepted.
 Unknown options, duplicate aliases, incompatible families, and invalid values
 are rejected. Small floating-point thresholds retain their precision.
 
+For Anderson impurity chain sweeps on QCSim or GPU MPS/MPO, set
+`"mps_fusion_branch_release": true` in `simulator.options` to let a fused
+two-qubit interaction finish before a disjoint gate moves its operands apart.
+This option requires gate fusion. Other circuits can take longer with early
+release, and a different routing order can change truncated observables.
+Omitting the option keeps the existing fusion order. Aer MPS already submits
+these gates in source order.
+
 | Name | Native alias | Type | Applicability |
 |---|---|---|---|
 | `max_bond_dimension` | `matrix_product_state_max_bond_dimension` | positive_integer | tensor |
@@ -555,6 +563,7 @@ are rejected. Small floating-point thresholds retain their precision.
 | `disable_optimized_swapping` | `` | boolean | mps, mpo |
 | `lookahead_depth` | `` | lookahead | mps, mpo |
 | `mps_routing_strategy` | same | string | QCSim MPS and MPO |
+| `mps_fusion_branch_release` | same | boolean, default `false` | QCSim/GPU MPS and MPO |
 | `mps_routing_virtual_bonds` | same | boolean | QCSim/GPU MPS and MPO |
 | `mps_routing_truncation_weight` | same | nonnegative | QCSim/GPU MPS and MPO |
 | `mps_routing_legacy_cap` | same | boolean | QCSim/GPU MPS and MPO |

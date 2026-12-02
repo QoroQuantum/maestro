@@ -6249,10 +6249,18 @@ class TestIncrementalEvolve:
                                          precision="double", max_bond_dimension=128,
                                          singular_value_threshold=1e-8, truncation_mode="discarded_weight")
         args = (initial, step, [6 // layers_per_step], ["I" * (10 if feedback else 9) + "Z"])
+        assert not config.mps_fusion_branch_release
+        original = maestro.incremental_evolve(*args, config)
+        config.mps_fusion_branch_release = False
+        disabled = maestro.incremental_evolve(*args, config)
+        assert disabled["expectation_values"] == original["expectation_values"]
+        assert disabled["dynamic_bond_dims"] == original["dynamic_bond_dims"]
+        config.mps_fusion_branch_release = True
         result = maestro.incremental_evolve(*args, config)
         reference = maestro.incremental_evolve(*args, maestro.SimulatorConfig(
             simulator_type=maestro.SimulatorType.QCSim, simulation_type=maestro.SimulationType.Statevector))
         assert result["max_bond_dim_reached"] <= 6
+        assert result["max_bond_dim_reached"] < original["max_bond_dim_reached"]
         assert result["expectation_values"][0] == pytest.approx(reference["expectation_values"][0], abs=2e-5)
 
     def test_mps_backend(self):
@@ -6455,6 +6463,7 @@ NON_DEFAULT_CONFIG_FIELDS = {
     "extended_stabilizer_norm_estimation_samples": 50,
     "extended_stabilizer_norm_estimation_repetitions": 5,
     "gate_fusion": False,
+    "mps_fusion_branch_release": True,
     "enable_causal_cone_reduction": False,
     "enable_observable_clustering": False,
     "max_cluster_qubits": 35,
@@ -6541,13 +6550,14 @@ class TestSimulatorConfigFields:
             circuit.execute(config=config, shots=32)
 
     @pytest.mark.parametrize("value", [0, 1, "false", None])
-    def test_circuit_optimization_requires_a_boolean(self, value):
+    @pytest.mark.parametrize("field", ["optimize_circuit", "mps_fusion_branch_release"])
+    def test_config_field_requires_a_boolean(self, field, value):
         with pytest.raises(TypeError):
-            maestro.SimulatorConfig(optimize_circuit=value)
-        config = maestro.SimulatorConfig(optimize_circuit=False)
+            maestro.SimulatorConfig(**{field: value})
+        config = maestro.SimulatorConfig(**{field: False})
         with pytest.raises(TypeError):
-            config.optimize_circuit = value
-        assert config.optimize_circuit is False
+            setattr(config, field, value)
+        assert getattr(config, field) is False
 
     def test_constructor_accepts_every_field(self):
         config = maestro.SimulatorConfig(**NON_DEFAULT_CONFIG_FIELDS)

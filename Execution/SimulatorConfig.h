@@ -234,6 +234,22 @@ struct SimulatorConfig
     // overrides this member, as it does for optimize_circuit. The default is auto.
     std::optional<std::string> measurement_order;
 
+    // Both the typed and JSON interfaces use the same backend option, without
+    // adding a data member to this public configuration structure.
+    bool MpsFusionBranchRelease() const
+    {
+        const auto setting = native_options.find(Simulators::RoutingConfig::kFusionBranchRelease);
+        return setting != native_options.end() && Simulators::RoutingConfig::ParseFlag(setting->second);
+    }
+
+    void SetMpsFusionBranchRelease(bool enable)
+    {
+        if (enable)
+            native_options[Simulators::RoutingConfig::kFusionBranchRelease] = "true";
+        else
+            native_options.erase(Simulators::RoutingConfig::kFusionBranchRelease);
+    }
+
     // Whether the configuration may run this backend and method. With
     // automatic selection a candidate list names every backend allowed and
     // replaces the requested pair (ConfigureNetwork); otherwise only the
@@ -338,6 +354,8 @@ struct SimulatorConfig
         bool nativePruning = false, nativeAer = false;
         for (const auto &[key, value] : native_options)
         {
+            if (key == Simulators::RoutingConfig::kFusionBranchRelease)
+                Simulators::RoutingConfig::ParseFlag(value);
             Settings::Validate(key, value);
             nativePruning = nativePruning || Settings::IsPruningKey(key);
             nativeAer = nativeAer || Settings::IsAerKey(key);
@@ -864,6 +882,8 @@ inline std::shared_ptr<Network::INetwork<double>> ConfigureNetwork(unsigned long
         return nullptr;
 
     network->Configure("gate_fusion", !config.gate_fusion ? "auto" : *config.gate_fusion ? "true" : "false");
+    if (!config.native_options.count(Simulators::RoutingConfig::kFusionBranchRelease))
+        network->RemoveConfiguration(Simulators::RoutingConfig::kFusionBranchRelease);
     network->SetOptimizeSimulator(!config.fixed_backend);
     network->Configure("counts_policy", config.counts_policy.c_str());
     network->Configure("terminal_channel_policy", config.terminal_channel_policy.c_str());

@@ -50,6 +50,22 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         const bool oldEnabled = IsGateFusionEnabled();
         const bool oldLookahead = IsRoutingLookaheadEnabled();
         const auto seed = name == "seed" ? std::optional<uint64_t>(std::stoull(setting)) : std::nullopt;
+        if (name == RoutingConfig::kFusionBranchRelease)
+        {
+            const bool enabled = RoutingConfig::ParseFlag(setting);
+            if (enabled != branchRelease_.value_or(false))
+            {
+                Flush();
+                // Gates in an unplanned, partly consumed window were not checked against the source.
+                if (sourceIndex_ != 0)
+                    completeFusionWindow_ = false;
+                branchRelease_ = enabled;
+                RebuildPlan();
+            }
+            else
+                branchRelease_ = enabled; // Keep explicitly configured false for worker simulators.
+            return;
+        }
         if (name == "gate_fusion")
         {
             if (setting != "true" && setting != "false" && setting != "1" && setting != "0" && setting != "auto")
@@ -83,6 +99,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     {
         if (std::string(key) == "gate_fusion")
             return RequestedSetting();
+        if (std::string(key) == RoutingConfig::kFusionBranchRelease)
+            return branchRelease_.value_or(false) ? "true" : "false";
         if (std::string(key) == kReadBlocksFirst)
             return readBlocksFirst_ ? "true" : "false";
         return immediate_->GetConfiguration(key);
@@ -92,6 +110,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     {
         config_ = immediate_->GetConfigMap();
         config_["gate_fusion"] = RequestedSetting();
+        if (branchRelease_)
+            config_[RoutingConfig::kFusionBranchRelease] = *branchRelease_ ? "true" : "false";
         return config_;
     }
 
@@ -99,6 +119,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     {
         explicitConfig_ = immediate_->GetExplicitConfigMap();
         explicitConfig_["gate_fusion"] = RequestedSetting();
+        if (branchRelease_)
+            explicitConfig_[RoutingConfig::kFusionBranchRelease] = *branchRelease_ ? "true" : "false";
         return explicitConfig_;
     }
 
@@ -153,7 +175,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
 
     void FlushCompletedFusionPair(Types::qubit_t qubit) override
     {
-        ReleaseCompletedPair(cache_, qubit, [this](const auto &block) { Emit(block); });
+        if (branchRelease_.value_or(false))
+            ReleaseCompletedPair(cache_, qubit, [this](const auto &block) { Emit(block); });
     }
 
     // A mixed-state backend that applies a local map in one pass fuses a
@@ -332,7 +355,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     {
         Flush();
         immediate_->SaveState();
-        saved_ = Context{sourceIndex_, sources_, normKnown_, completeFusionWindow_};
+        saved_ = Context{sourceIndex_, sources_, normKnown_, CanResumeCompleteWindow()};
     }
 
     void RestoreState() override
@@ -359,7 +382,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         Flush();
         immediate_->SaveStateToInternalDestructive();
         if (UsesDestructiveStateStorage())
-            destructiveSaved_ = Context{sourceIndex_, sources_, normKnown_, completeFusionWindow_};
+            destructiveSaved_ = Context{sourceIndex_, sources_, normKnown_, CanResumeCompleteWindow()};
     }
 
     void RestoreInternalDestructiveSavedState() override
@@ -1002,6 +1025,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         copy.batch_ = dynamic_cast<BackendOperationBatch *>(copy.immediate_.get());
         copy.localPairPolicy_ = dynamic_cast<const ILocalFusionPairPolicy *>(copy.immediate_.get());
         copy.requested_ = requested_;
+        copy.branchRelease_ = branchRelease_;
         copy.stats_ = stats_;
         copy.ready_ = ready_;
         copy.sources_ = sources_;
@@ -1076,38 +1100,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
             throw std::invalid_argument("Non-finite gate matrix");
         ++stats_.submittedGates;
         const auto width = GetGateFusionMaxQubits();
-        if (planValid_ || pairReleases_)
-        {
-            const auto index = static_cast<size_t>(sourceIndex_);
-            const auto *source = index < sources_.size() ? sources_[index].get() : nullptr;
-            const bool conditional = source && source->GetType() == Circuits::OperationType::kConditionalGate;
-            if (conditional)
-                source = static_cast<const Circuits::IConditionalOperation<> *>(source)->GetOperation().get();
-            const auto *expected = dynamic_cast<const Circuits::IQuantumGate<> *>(source);
-            // Local release positions depend only on gate kind and support. An installed routing plan
-            // also depends on the gate parameters and, for a generic gate, its matrix.
-            bool matches = expected && expected->GetGateType() == gate.kind && expected->GetNumQubits() == gate.qubits.size();
-            if (matches && planValid_)
-                matches = FusionGate::FromCircuit(*expected).Matches(gate);
-            else if (matches)
-                for (unsigned j = 0; j < expected->GetNumQubits(); ++j)
-                    if (expected->GetQubit(j) != gate.qubits[j])
-                        matches = false;
-            if (!matches)
-                InvalidatePlan();
-            else if (conditional && planValid_)
-            {
-                const auto routingIndex = routingPlan_->boundaries.at(index);
-                FlushPendingGates();
-                if (planValid_)
-                    immediate_->SetGatesCounter(static_cast<long long>(routingIndex));
-                gate.Apply(*immediate_);
-                ++stats_.backendGates;
-                ++sourceIndex_;
-                NotifyObservers(gate.qubits);
-                return;
-            }
-        }
+        if (pairReleases_ && !MatchesReleaseSource(gate))
+            InvalidatePlan();
         if (gate.kind == FusionGate::Kind::kNone && gate.qubits.size() > width)
         {
             FlushPendingGates();
@@ -1129,6 +1123,28 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
             ++sourceIndex_;
             NotifyObservers(gate.qubits);
             return;
+        }
+        if (planValid_)
+        {
+            const auto index = static_cast<size_t>(sourceIndex_);
+            const auto boundary = routingPlan_->boundaries.find(index);
+            if (boundary != routingPlan_->boundaries.end() && sources_[index]->GetType() == Circuits::OperationType::kConditionalGate)
+            {
+                // A conditional gate that fires is a boundary of the plan: apply it on
+                // its own, at its routing position, and keep the plan.
+                const auto routingIndex = boundary->second;
+                FlushPendingGates();
+                if (planValid_)
+                    immediate_->SetGatesCounter(static_cast<long long>(routingIndex));
+                gate.Apply(*immediate_);
+                ++stats_.backendGates;
+                ++sourceIndex_;
+                NotifyObservers(gate.qubits);
+                return;
+            }
+            const auto original = index < sources_.size() ? std::dynamic_pointer_cast<Circuits::IQuantumGate<>>(sources_[index]) : nullptr;
+            if (!original || !FusionGate::FromCircuit(*original).Matches(gate))
+                InvalidatePlan();
         }
         if ((!channelBlocks_.empty() && FuseGateWithChannelBlocks(gate)) || (!trajectoryBlocks_.empty() && FuseGateWithTrajectoryBlocks(gate)))
         {
@@ -1153,11 +1169,32 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         NotifyObservers(gate.qubits);
     }
 
+    bool MatchesReleaseSource(const FusionGate &gate) const
+    {
+        const auto index = static_cast<size_t>(sourceIndex_);
+        const auto *source = index < sources_.size() ? sources_[index].get() : nullptr;
+        const bool conditional = source && source->GetType() == Circuits::OperationType::kConditionalGate;
+        if (conditional)
+            source = static_cast<const Circuits::IConditionalOperation<> *>(source)->GetOperation().get();
+        const auto *expected = dynamic_cast<const Circuits::IQuantumGate<> *>(source);
+        if (!expected || expected->GetGateType() != gate.kind || expected->GetNumQubits() != gate.qubits.size())
+            return false;
+        // A firing conditional bypasses the ordinary planned gate check.
+        if (conditional && planValid_)
+            return FusionGate::FromCircuit(*expected).Matches(gate);
+        for (unsigned j = 0; j < gate.qubits.size(); ++j)
+            if (expected->GetQubit(j) != gate.qubits[j])
+                return false;
+        return true;
+    }
+
     bool MatchesBoundary(Circuits::OperationType type, const Types::qubits_vector *targets) const
     {
         if (!AtBoundary())
             return false;
         const auto *source = sources_[sourceIndex_].get();
+        if (!pairReleases_)
+            return source->GetType() == type;
         if (source->IsConditional())
         {
             const auto *conditional = dynamic_cast<const Circuits::IConditionalOperation<> *>(source);
@@ -1165,7 +1202,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         }
         if (!source || source->GetType() != type)
             return false;
-        if (!pairReleases_ || !targets)
+        if (!targets)
             return true;
         const auto wires = source->AffectedQubits();
         return wires == *targets || (type == Circuits::OperationType::kMeasurement && Utils::MeasurementTargets(wires).Physical(wires) == *targets);
@@ -1927,9 +1964,14 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         }
     }
 
+    bool CanResumeCompleteWindow() const
+    {
+        return completeFusionWindow_ && (sourceIndex_ == 0 || branchRelease_.value_or(false));
+    }
+
     std::shared_ptr<const std::vector<bool>> PreparePairReleases() const
     {
-        if (!completeFusionWindow_ || sources_.empty() || !UsesTwoSiteChainFusion(*this))
+        if (!branchRelease_.value_or(false) || !completeFusionWindow_ || sources_.empty() || !UsesTwoSiteChainFusion(*this))
             return {};
 
         const auto releases = CompletedPairReleases(sources_, SwapGatesRelabelQubits());
@@ -2025,7 +2067,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         return !requested_ ? "auto" : *requested_ ? "true" : "false";
     }
 
-    std::optional<bool> requested_; // unset: the backend default
+    std::optional<bool> branchRelease_; // unset: preserve the ordinary fusion order
+    std::optional<bool> requested_;     // unset: the backend default
     bool ready_ = false;
     Cache cache_;
     // Pending fused maps of a mixed state; no qubit is in two pending blocks of either kind.

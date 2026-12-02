@@ -116,6 +116,8 @@ inline json::object OptionCapability(const Option &option)
     }
     if (name == "mps_routing_strategy")
         result["default"] = "legacy";
+    if (name == Simulators::RoutingConfig::kFusionBranchRelease)
+        result["default"] = false;
     if (name == "trajectory_policy")
     {
         result["enum"] = json::array{"block_v1", "shot_v1"};

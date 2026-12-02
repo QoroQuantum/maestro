@@ -43,6 +43,7 @@ The constructor takes every option by keyword only.
 | `gpu_device` | `int` or `None` | `None` | CUDA device for single-GPU execution (GPU access only) |
 | `distributed_options` | `dict[str, str]` | `{}` | Settings for `DistributedGpu` and `DistributedMpiGpu`, such as `distributed_devices`, `distributed_global_qubits`, `mpi_communicator` and `mpi_p2p_bits` (GPU access only). See {doc}`/user-guide/scaling`. |
 | `gate_fusion` | `bool` or `None` | `None` | Fuse compatible gates. `None` uses each backend's default: on, except CPU statevectors below 11 qubits and CPU density matrices below 5. Truncated MPS/MPO results can change. |
+| `mps_fusion_branch_release` | `bool` | `False` | Allow QCSim and GPU MPS/MPO to release a fused chain-branch interaction before a disjoint gate moves its qubits. Requires gate fusion. This can speed up chain sweeps or increase routing work on other circuits. With truncation it can change observables. |
 | `disable_optimized_swapping` | `bool` | `False` | Turn off swap-cost and initial qubit-map optimization |
 | `lookahead_depth` | `int` | `-1` | Swap optimization lookahead depth; `-1` uses the default |
 | `mps_routing_strategy` | `str` or `None` | `None` | CPU MPS/MPO routing: `"legacy"` (default) or opt-in `"combined"`. An explicit lookahead overrides it. |

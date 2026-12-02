@@ -9,10 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Gate fusion on QCSim and GPU MPS/MPO simulators can finish a chain-branch
-  interaction before disjoint gates move its qubits apart. This reduces routing
-  work on Anderson impurity circuits, including steps containing several
-  Trotter layers or ending in one-qubit rotations.
+- QCSim and GPU MPS/MPO users can opt in to early release of fused chain
+  branches with `mps_fusion_branch_release=True`. This reduces routing work on
+  Anderson impurity circuits, including grouped Trotter layers and closing
+  one-qubit rotations. The default retains the existing fusion order.
 
 ### Fixed
 

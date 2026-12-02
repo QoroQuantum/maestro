@@ -260,6 +260,10 @@ static void CompletedPairRouting(bool mpo, bool gpu = false, bool doublePrecisio
         auto sim = std::make_shared<RecordingSimulator>(raw);
         auto reference = SimulatorsFactory::CreateSimulator(SimulatorType::kQCSim, mpo ? SimulationType::kDensityMatrix : SimulationType::kStatevector);
         reference->Configure("gate_fusion", "false");
+        Check(sim->GetConfiguration(RoutingConfig::kFusionBranchRelease) == "false" && !sim->GetExplicitConfigMap().count(RoutingConfig::kFusionBranchRelease),
+              "the default adapter opted into branch release");
+        sim->Configure(RoutingConfig::kFusionBranchRelease, "true");
+        Check(sim->GetExplicitConfigMap().at(RoutingConfig::kFusionBranchRelease) == "true", "worker configuration lost the explicit branch option");
         sim->Configure("mps_routing_strategy", "legacy");
         if (gpu)
             sim->Configure("use_double_precision", doublePrecision ? "true" : "false");
@@ -388,15 +392,31 @@ static void GroupedBranchRouting()
             auto observer = std::make_shared<PairObserver>();
             raw->RegisterObserver(observer);
             Stats(raw).SetNotificationsForTest(true);
+            const auto run = [&] {
+                observer->pairs.clear();
+                Circuits::OperationState state(7);
+                CF::CreateCircuit(ops)->ExecutePhysicalOperations(sim, state);
+                std::vector<Types::qubits_vector> selected;
+                for (const auto &pair : observer->pairs)
+                    if (pair == Types::qubits_vector{0, 1} || pair == Types::qubits_vector{3, 4})
+                        selected.push_back(pair);
+                return selected;
+            };
+            if (!boundary || boundary == read)
+            {
+                const std::vector<Types::qubits_vector> ordinary{{3, 4}, {0, 1}, {3, 4}, {0, 1}};
+                sim->SetUpcomingGatesThroughFlush(ops);
+                Check(run() == ordinary, "the default changed grouped routing on an eligible branch");
+                if (boundary == read && depth)
+                    Check(Stats(raw).installed.empty(), "default lookahead stayed installed after a conditional readout");
+                sim->Configure(RoutingConfig::kFusionBranchRelease, "true");
+                sim->SetUpcomingGatesThroughFlush(ops);
+                sim->Configure(RoutingConfig::kFusionBranchRelease, "false");
+                Check(run() == ordinary, "disabling branch release retained an installed schedule");
+            }
+            sim->Configure(RoutingConfig::kFusionBranchRelease, "true");
             sim->SetUpcomingGatesThroughFlush(ops);
-            Circuits::OperationState state(7);
-            CF::CreateCircuit(ops)->ExecutePhysicalOperations(sim, state);
-            std::vector<Types::qubits_vector> selected;
-            for (const auto &pair : observer->pairs)
-                if (pair == Types::qubits_vector{0, 1} || pair == Types::qubits_vector{3, 4})
-                    selected.push_back(pair);
-            Check(selected == std::vector<Types::qubits_vector>{{0, 1}, {3, 4}, {0, 1}, {3, 4}},
-                  "disjoint routing overtook a branch in a grouped or mixed window");
+            Check(run() == std::vector<Types::qubits_vector>{{0, 1}, {3, 4}, {0, 1}, {3, 4}}, "disjoint routing overtook an opted-in grouped branch");
             if (boundary == read)
             {
                 auto suffix = layer;
@@ -404,6 +424,7 @@ static void GroupedBranchRouting()
                 sim->SetUpcomingGatesThroughFlush(suffix);
                 sim->Measure({5}); // The conditional measurement reads qubit 6.
                 observer->pairs.clear();
+                Circuits::OperationState state(7);
                 CF::CreateCircuit(layer)->ExecutePhysicalOperations(sim, state);
                 const auto early = std::find(observer->pairs.begin(), observer->pairs.end(), Types::qubits_vector{0, 1});
                 const auto other = std::find(observer->pairs.begin(), observer->pairs.end(), Types::qubits_vector{3, 4});
@@ -422,46 +443,90 @@ static void GroupedBranchRouting()
     Check(CompletedPairReleases(isolated, true).empty(), "an isolated pair was mistaken for a branch sweep");
 }
 
+// Every interaction is already adjacent in the initial map. Holding (0,1) lets both
+// closing rotations join it, while early release needs two additional one-site updates.
+static void AdjacentBranchUpdates()
+{
+    const auto left = CF::CreateGate(Kind::kCXGateType, 0, 1);
+    const auto layer = CF::CreateCircuit({CF::CreateGate(Kind::kCXGateType, 1, 2), left, CF::CreateGate(Kind::kRyGateType, 1, 0, 0, .43), left,
+                                          CF::CreateGate(Kind::kCXGateType, 3, 4), CF::CreateGate(Kind::kCXGateType, 4, 5),
+                                          CF::CreateGate(Kind::kRzGateType, 0, 0, 0, .37), CF::CreateGate(Kind::kRyGateType, 1, 0, 0, .27)});
+    const std::vector<Types::qubits_vector> ordinary{{1, 2}, {3, 4}, {0, 1}, {4, 5}};
+    const std::vector<Types::qubits_vector> early{{1, 2}, {0, 1}, {3, 4}, {4, 5}, {0}, {1}};
+    for (const char *setting : std::vector<const char *>{nullptr, "false", "true"})
+    {
+        auto raw = MakeRecording("matrix_product_state");
+        auto sim = std::make_shared<RecordingSimulator>(raw);
+        if (setting)
+            sim->Configure(RoutingConfig::kFusionBranchRelease, setting);
+        sim->AllocateQubits(6);
+        sim->Initialize();
+        sim->SetLookaheadDepth(0);
+        auto observer = std::make_shared<PairObserver>();
+        raw->RegisterObserver(observer);
+        Stats(raw).SetNotificationsForTest(true);
+        MaestroExecution::IncrementalEvolution evolution(CF::CreateCircuit(), layer, 1);
+        Circuits::OperationState state(6);
+        size_t peak = 0;
+        evolution.Start(sim, state, peak);
+        evolution.Step(0, sim, state, peak);
+        const auto &expected = setting && std::string(setting) == "true" ? early : ordinary;
+        Check(sim->GetGateFusionStatistics().backendGates == expected.size() && observer->pairs == expected,
+              "an already-adjacent branch changed its expected backend work");
+    }
+}
+
 static void CompletedPairRoutingSnapshots()
 {
     const auto left = CF::CreateGate(Kind::kCXGateType, 0, 1);
     const std::vector<Op> ops{CF::CreateGate(Kind::kHadamardGateType, 5), CF::CreateGate(Kind::kCXGateType, 1, 2), left, left,
                               CF::CreateGate(Kind::kCXGateType, 3, 4),    CF::CreateGate(Kind::kCXGateType, 3, 5)};
-    for (const bool matches : {false, true})
-    {
-        auto sim = SimulatorsFactory::CreateSimulator(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
-        sim->AllocateQubits(6);
-        sim->Initialize();
-        sim->SetLookaheadDepth(0);
-        sim->SetUpcomingGatesThroughFlush(ops);
-        if (matches)
-            sim->ApplyH(5);
-        else
-            sim->ApplyX(5);
-        sim->SaveState();
-        auto copy = sim->Clone();
-
-        const auto checkSuffix = [&](ISimulator &target) {
-            target.ApplyCX(1, 2);
-            target.ApplyCX(0, 1);
-            const auto before = target.GetGateFusionStatistics().backendGates;
-            target.ApplyCX(0, 1);
-            Check(target.GetGateFusionStatistics().backendGates == before + (matches ? 1 : 0),
-                  "a clone or restore lost the validity of the completed-pair schedule");
-            target.ApplyCX(3, 4);
-            target.ApplyCX(3, 5);
-            target.Flush();
-        };
-        checkSuffix(*sim);
-        checkSuffix(*copy);
-        // Replace the current window before restoring its saved predecessor.
-        if (matches)
-            sim->SetUpcomingGates({});
-        else
+    for (bool enabledAtSave : {false, true})
+        for (const bool matches : {false, true})
+        {
+            auto sim = SimulatorsFactory::CreateSimulator(SimulatorType::kQCSim, SimulationType::kMatrixProductState);
+            sim->AllocateQubits(6);
+            sim->Initialize();
+            sim->SetLookaheadDepth(0);
+            if (enabledAtSave)
+                sim->Configure(RoutingConfig::kFusionBranchRelease, "1");
             sim->SetUpcomingGatesThroughFlush(ops);
-        sim->RestoreState();
-        checkSuffix(*sim);
-    }
+            if (matches)
+                sim->ApplyH(5);
+            else
+                sim->ApplyX(5);
+            sim->SaveState();
+            auto copy = sim->Clone();
+            Check(copy->GetConfiguration(RoutingConfig::kFusionBranchRelease) == (enabledAtSave ? "true" : "false"),
+                  "cloning changed the branch-release setting");
+            if (!enabledAtSave)
+            {
+                // Enabling after a source was consumed cannot validate the previous stream.
+                sim->Configure(RoutingConfig::kFusionBranchRelease, "true");
+                copy->Configure(RoutingConfig::kFusionBranchRelease, "true");
+            }
+
+            const auto checkSuffix = [&](ISimulator &target) {
+                target.ApplyCX(1, 2);
+                target.ApplyCX(0, 1);
+                const auto before = target.GetGateFusionStatistics().backendGates;
+                target.ApplyCX(0, 1);
+                Check(target.GetGateFusionStatistics().backendGates == before + (enabledAtSave && matches ? 1 : 0),
+                      "a clone or restore lost the validity of the completed-pair schedule");
+                target.ApplyCX(3, 4);
+                target.ApplyCX(3, 5);
+                target.Flush();
+            };
+            checkSuffix(*sim);
+            checkSuffix(*copy);
+            // Replace the current window before restoring its saved predecessor.
+            if (matches)
+                sim->SetUpcomingGates({});
+            else
+                sim->SetUpcomingGatesThroughFlush(ops);
+            sim->RestoreState();
+            checkSuffix(*sim);
+        }
 }
 
 static void LocalFusionPairPlacement(bool gpu = false)
@@ -491,6 +556,7 @@ static void LocalFusionPairPlacement(bool gpu = false)
                 auto probe = gpu ? nullptr : std::make_shared<Probe>();
                 auto raw = gpu ? MakeRecording("matrix_product_state", true) : std::static_pointer_cast<ISimulator>(probe);
                 auto sim = std::make_shared<RecordingSimulator>(raw);
+                sim->Configure(RoutingConfig::kFusionBranchRelease, "true");
                 sim->AllocateQubits(6);
                 sim->Initialize();
                 sim->SetLookaheadDepth(depth);
@@ -532,7 +598,28 @@ static void LocalFusionPairPlacement(bool gpu = false)
 
 static void FusionWindowCapabilityFallback()
 {
-    auto raw = MakeRecording("matrix_product_state");
+    struct StrictBackend : RecordingImmediate<Private::QCSimMPSSimulator>
+    {
+        unsigned GetGateFusionMaxQubits() const override
+        {
+            return 2;
+        }
+
+        bool IsGateFusionEnabled() const override
+        {
+            return true;
+        }
+
+        std::string GetConfiguration(const char *key) const override
+        {
+            if (std::string(key) == RoutingConfig::kFusionBranchRelease)
+                throw std::invalid_argument("Unknown configuration key");
+            return QCSimMPSSimulator::GetConfiguration(key);
+        }
+    };
+
+    auto raw = std::make_shared<StrictBackend>();
+    Check(!UsesTwoSiteChainFusion(*raw), "a backend without the optional window capability entered branch routing");
     const std::vector<Op> ops{CF::CreateGate(Kind::kCXGateType, 0, 1)};
     raw->SetUpcomingGatesThroughFlush(ops);
     raw->FlushCompletedFusionPair(0);
@@ -2703,6 +2790,7 @@ int main(int argc, char **argv)
         CompletedPairRouting(false);
         CompletedPairRouting(true);
         GroupedBranchRouting();
+        AdjacentBranchUpdates();
         CompletedPairRoutingSnapshots();
         LocalFusionPairPlacement();
         FusionWindowCapabilityFallback();

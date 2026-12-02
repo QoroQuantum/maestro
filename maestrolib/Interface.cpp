@@ -93,7 +93,7 @@ static bool ConfigureLegacyRouting(Network::INetwork<> &network, const boost::js
 {
     using namespace Simulators::RoutingConfig;
     std::string strategy = "legacy";
-    bool enabled = false, legacy = false;
+    bool enabled = false, legacy = false, branchRelease = false;
     double weight = 1.;
     if (config.is_object())
     {
@@ -111,7 +111,7 @@ static bool ConfigureLegacyRouting(Network::INetwork<> &network, const boost::js
                 return false;
             }
         }
-        for (const auto &[key, target] : {std::pair{kVirtualBonds, &enabled}, std::pair{kLegacyCap, &legacy}})
+        for (const auto &[key, target] : {std::pair{kVirtualBonds, &enabled}, std::pair{kLegacyCap, &legacy}, std::pair{kFusionBranchRelease, &branchRelease}})
             if (const auto *value = config.as_object().if_contains(key))
             {
                 if (!value->is_bool())
@@ -128,6 +128,7 @@ static bool ConfigureLegacyRouting(Network::INetwork<> &network, const boost::js
         }
     }
     network.Configure(kStrategy, strategy.c_str());
+    network.Configure(kFusionBranchRelease, branchRelease ? "true" : "false");
     network.Configure(kVirtualBonds, enabled ? "true" : "false");
     network.Configure(kLegacyCap, legacy ? "true" : "false");
     network.Configure(kTruncationWeight, boost::json::serialize(weight).c_str());

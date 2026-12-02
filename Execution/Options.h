@@ -104,6 +104,7 @@ inline const std::vector<Option> &Options()
         {"disable_optimized_swapping", "", "boolean", "routing"},
         {"lookahead_depth", "", "lookahead", "routing"},
         {"mps_routing_strategy", "mps_routing_strategy", "string", "cpu_routing"},
+        {Simulators::RoutingConfig::kFusionBranchRelease, Simulators::RoutingConfig::kFusionBranchRelease, "boolean", "native_routing"},
         {"mps_routing_virtual_bonds", "mps_routing_virtual_bonds", "boolean", "native_routing"},
         {"mps_routing_truncation_weight", "mps_routing_truncation_weight", "nonnegative", "native_routing"},
         {"mps_routing_legacy_cap", "mps_routing_legacy_cap", "boolean", "native_routing"},

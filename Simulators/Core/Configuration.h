@@ -295,7 +295,7 @@ class Configuration
             RoutingConfig::ParseStrategy(value);
         else if (key == kMeasurementOrderOption)
             IsWrittenMeasurementOrder(value);
-        else if (key == RoutingConfig::kVirtualBonds || key == RoutingConfig::kLegacyCap)
+        else if (key == RoutingConfig::kVirtualBonds || key == RoutingConfig::kLegacyCap || key == RoutingConfig::kFusionBranchRelease)
             RoutingConfig::ParseFlag(value);
         else if (key == RoutingConfig::kTruncationWeight)
             RoutingConfig::ParseWeight(value);
