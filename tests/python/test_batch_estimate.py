@@ -299,7 +299,8 @@ def grid_qaoa(side):
     return source, [zz(n, a, b) for a, b in edges]
 
 
-def test_automatic_mps_oversized_observable_routes_entire_row_to_fallback():
+@pytest.mark.parametrize("release", [False, True])
+def test_automatic_mps_oversized_observable_routes_entire_row_to_fallback(release):
     source = (
         'OPENQASM 2.0; include "qelib1.inc"; qreg q[24]; '
         + " ".join(f"h q[{q}];" for q in range(24))
@@ -310,6 +311,7 @@ def test_automatic_mps_oversized_observable_routes_entire_row_to_fallback():
         simulation_type=maestro.SimulationType.MatrixProductState,
         max_bond_dimension=16,
         max_cluster_qubits=4,
+        mps_fusion_branch_release=release,
     )
     local = "X" + "I" * 23
     fits = maestro.batch_estimate([source], ["y" * 4 + "i" * 20, local], config)

@@ -709,6 +709,48 @@ static void MultishotNetwork()
             }
 }
 
+static void RetainedWorkerShotRouting()
+{
+    const auto left = CF::CreateGate(Kind::kCXGateType, 0, 1);
+    auto circuit = CF::CreateCircuit({CF::CreateGate(Kind::kXGateType, 0), CF::CreateMeasurement({{0, 0}, {1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 5}}),
+                                      CF::CreateGate(Kind::kCXGateType, 1, 2), left, left, CF::CreateGate(Kind::kCXGateType, 3, 4),
+                                      CF::CreateGate(Kind::kCXGateType, 3, 5)});
+    auto net = std::make_shared<Network::SimpleDisconnectedNetwork<>>(Types::qubits_vector{6}, std::vector<size_t>{6});
+    net->SetMPSOptimizeSwaps(false);
+    for (bool release : {false, true})
+    {
+        auto raw = MakeRecording("matrix_product_state");
+        auto sim = std::make_shared<RecordingSimulator>(raw);
+        sim->Configure(RoutingConfig::kFusionBranchRelease, release ? "true" : "false");
+        sim->AllocateQubits(6);
+        sim->Initialize();
+        sim->SetLookaheadDepth(0);
+        auto observer = std::make_shared<PairObserver>();
+        raw->RegisterObserver(observer);
+        Stats(raw).SetNotificationsForTest(true);
+
+        Circuits::Circuit<>::ExecuteResults results;
+        std::mutex mutex;
+        Network::ExecuteJob<> job(circuit, results, 2, 6, 6, 6, SimulatorType::kQCSim, SimulationType::kMatrixProductState, mutex);
+        job.network = net;
+        job.optSim = sim;
+        job.executedGates.assign(circuit->size(), false);
+        job.DoWork();
+        Check(results.size() == 1 && results.at({true, false, false, false, false, false}) == 2, "retained shots lost the state of the shared prefix");
+
+        // The readout defers both branches to each shot. Restoring the shared X prefix
+        // must reinstall the same suffix ordering that the first shot used.
+        const Types::qubits_vector leaf{0, 1}, competing{3, 4};
+        std::vector<Types::qubits_vector> order;
+        for (const auto &pair : observer->pairs)
+            if (pair == leaf || pair == competing)
+                order.push_back(pair);
+        const std::vector<Types::qubits_vector> expected =
+            release ? std::vector<Types::qubits_vector>{leaf, competing, leaf, competing} : std::vector<Types::qubits_vector>{competing, leaf, competing, leaf};
+        Check(order == expected, "restoring a retained worker changed the fusion order between shots");
+    }
+}
+
 static void FlushScopeAndRoutingSettings()
 {
     auto raw = MakeRecording("statevector");
@@ -2792,6 +2834,7 @@ int main(int argc, char **argv)
         GroupedBranchRouting();
         AdjacentBranchUpdates();
         CompletedPairRoutingSnapshots();
+        RetainedWorkerShotRouting();
         LocalFusionPairPlacement();
         FusionWindowCapabilityFallback();
         LazyBoundedRoutingAndSharing<Private::QCSimMPSSimulator>(12);

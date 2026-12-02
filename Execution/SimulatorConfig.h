@@ -238,7 +238,10 @@ struct SimulatorConfig
     // adding a data member to this public configuration structure.
     bool MpsFusionBranchRelease() const
     {
-        const auto setting = native_options.find(Simulators::RoutingConfig::kFusionBranchRelease);
+        if (native_options.empty())
+            return false;
+        static const std::string option = Simulators::RoutingConfig::kFusionBranchRelease;
+        const auto setting = native_options.find(option);
         return setting != native_options.end() && Simulators::RoutingConfig::ParseFlag(setting->second);
     }
 
@@ -248,6 +251,14 @@ struct SimulatorConfig
             native_options[Simulators::RoutingConfig::kFusionBranchRelease] = "true";
         else
             native_options.erase(Simulators::RoutingConfig::kFusionBranchRelease);
+    }
+
+    bool SupportsFusionBranchRelease() const
+    {
+        if (fixed_backend || optimization_candidates.empty())
+            return Simulators::SupportsNativeChainRouting(simulator_type, simulation_type);
+        return std::all_of(optimization_candidates.begin(), optimization_candidates.end(),
+                           [](const auto &candidate) { return Simulators::SupportsNativeChainRouting(candidate.first, candidate.second); });
     }
 
     // Whether the configuration may run this backend and method. With
@@ -264,6 +275,15 @@ struct SimulatorConfig
     // Throws std::invalid_argument for an unsupported combination or value.
     void Validate() const
     {
+        if (MpsFusionBranchRelease())
+        {
+            if (!SupportsFusionBranchRelease())
+                throw std::invalid_argument("mps_fusion_branch_release requires QCSim or GPU MPS/MPO for every selected backend");
+            const auto native = native_options.find("gate_fusion");
+            const bool fusionOff = native == native_options.end() ? gate_fusion == false : (native->second == "false" || native->second == "0");
+            if (fusionOff)
+                throw std::invalid_argument("mps_fusion_branch_release requires gate_fusion to be enabled");
+        }
         if ((simulator_type == Simulators::SimulatorType::kCompositeQCSim
 #ifndef NO_QISKIT_AER
              || simulator_type == Simulators::SimulatorType::kCompositeQiskitAer
@@ -354,8 +374,6 @@ struct SimulatorConfig
         bool nativePruning = false, nativeAer = false;
         for (const auto &[key, value] : native_options)
         {
-            if (key == Simulators::RoutingConfig::kFusionBranchRelease)
-                Simulators::RoutingConfig::ParseFlag(value);
             Settings::Validate(key, value);
             nativePruning = nativePruning || Settings::IsPruningKey(key);
             nativeAer = nativeAer || Settings::IsAerKey(key);

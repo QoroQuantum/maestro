@@ -23,7 +23,8 @@ inline bool UsesTwoSiteChainFusion(const ISimulator &sim)
 // At the end of a branch sweep, a disjoint eviction can move a leaf far from the neighbor
 // the router just visited. Finish its repeated interaction before that eviction, keeping
 // all one-site gates that precede it. Later one-site gates can join the next block.
-inline std::vector<std::pair<size_t, Types::qubit_t>> CompletedPairReleases(const std::vector<std::shared_ptr<Circuits::IOperation<>>> &operations,
+template <typename Time = Types::time_type>
+inline std::vector<std::pair<size_t, Types::qubit_t>> CompletedPairReleases(const std::vector<std::shared_ptr<Circuits::IOperation<Time>>> &operations,
                                                                             bool swapRelabels)
 {
     using Qubit = Types::qubit_t;
@@ -95,7 +96,7 @@ inline std::vector<std::pair<size_t, Types::qubit_t>> CompletedPairReleases(cons
             finishSpan(); // Measurement, reset, classical operations and explicit barriers flush the cache.
             continue;
         }
-        const auto *gate = type == Type::kGate ? dynamic_cast<const Circuits::IQuantumGate<> *>(op.get()) : nullptr;
+        const auto *gate = type == Type::kGate ? dynamic_cast<const Circuits::IQuantumGate<Time> *>(op.get()) : nullptr;
         if (!gate || gate->GetGateType() == Kind::kNone || gate->GetNumQubits() == 0 || gate->GetNumQubits() > 2)
         {
             // Channels, idle operations and opaque or decomposed gates need not flush the cache.

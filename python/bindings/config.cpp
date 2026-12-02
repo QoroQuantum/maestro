@@ -240,9 +240,15 @@ void bind_config(nb::module_ &m)
         "terminal_channel_policy"_a = defaults.terminal_channel_policy, "measurement_order"_a = "auto",
         "optimize_circuit"_a.noconvert() = defaults.optimize_circuit, "mps_fusion_branch_release"_a.noconvert() = false);
 
-    config_class.def_prop_rw("mps_fusion_branch_release", &SimulatorConfig::MpsFusionBranchRelease, &SimulatorConfig::SetMpsFusionBranchRelease,
-                             nb::for_setter(SetterArg<false, bool>()),
-                             "Allow QCSim and GPU MPS/MPO fusion to release completed chain branches early. Defaults to false.");
+    config_class.def_prop_rw(
+        "mps_fusion_branch_release", &SimulatorConfig::MpsFusionBranchRelease,
+        [](SimulatorConfig &config, bool enabled) {
+            auto next = config;
+            next.SetMpsFusionBranchRelease(enabled);
+            next.Validate();
+            config = std::move(next);
+        },
+        nb::for_setter(SetterArg<false, bool>()), "Allow QCSim and GPU MPS/MPO fusion to release completed chain branches early. Requires gate fusion.");
 
     BindConfigField(config_class, "optimization_candidates", &SimulatorConfig::optimization_candidates,
                     "With fixed_backend=False, the (SimulatorType, SimulationType) pairs automatic selection may choose from, "

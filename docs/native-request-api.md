@@ -546,10 +546,16 @@ are rejected. Small floating-point thresholds retain their precision.
 For Anderson impurity chain sweeps on QCSim or GPU MPS/MPO, set
 `"mps_fusion_branch_release": true` in `simulator.options` to let a fused
 two-qubit interaction finish before a disjoint gate moves its operands apart.
-This option requires gate fusion. Other circuits can take longer with early
-release, and a different routing order can change truncated observables.
+Enabling this option requires gate fusion and a QCSim or GPU MPS/MPO backend
+for every configured execution candidate. An explicit `false` is accepted for
+every backend, including when gate fusion is off. The scheduler looks for a
+repeated two-qubit interaction at the end of a chain sweep. A single controlled
+phase per coupling or interleaved sweeps can leave the fusion order unchanged.
+Execution and estimation use the order produced by the existing layout planner.
+Other circuits can take longer with early release, and a different routing
+order can change truncated observables.
 Omitting the option keeps the existing fusion order. Aer MPS already submits
-these gates in source order.
+these gates in source order and rejects `true`.
 
 | Name | Native alias | Type | Applicability |
 |---|---|---|---|

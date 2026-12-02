@@ -126,6 +126,12 @@ enum class SimulationType : int
                                also has unitary and superop methods */
 };
 
+inline bool SupportsNativeChainRouting(SimulatorType type, SimulationType method)
+{
+    return (type == SimulatorType::kQCSim || type == SimulatorType::kGpuSim) &&
+           (method == SimulationType::kMatrixProductState || method == SimulationType::kMatrixProductOperator);
+}
+
 // Whether a backend evolves the ensemble through exact channels: an unrecorded
 // reset or a Kraus channel is then one deterministic operation, not a sampled
 // branch. A density matrix and an MPO hold the mixed state itself. The QCSim

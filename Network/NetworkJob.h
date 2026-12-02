@@ -146,12 +146,12 @@ template <typename Time = Types::time_type> class ExecuteJob
         // A retained simulator may contain the caller's input state rather than
         // an executed prefix. Prepare the same suffix as a newly created worker
         // so per-shot classical RNG positions do not depend on simulator reuse.
+        bool saveRetainedPrefix = false;
         if (optSim && optimiseMultipleShots && executedGates.size() == dcirc->size() &&
             std::none_of(executedGates.begin(), executedGates.end(), [](bool executed) { return executed; }))
         {
             executedGates = dcirc->ExecuteNonMeasurements(optSim, state, &curMaxBondDimLocal);
-            if (!hasMeasurementsOnlyAtEnd && curCnt > 1)
-                optSim->SaveState();
+            saveRetainedPrefix = !hasMeasurementsOnlyAtEnd && curCnt > 1;
         }
 
         dcirc = dcirc->RemoveExecutedOperations(executedGates);
@@ -176,25 +176,24 @@ template <typename Time = Types::time_type> class ExecuteJob
                 executedGates = dcirc->ExecuteNonMeasurements(optSim, state, &curMaxBondDimLocal);
 
                 dcirc = dcirc->RemoveExecutedOperations(executedGates);
-                if ((method == Simulators::SimulationType::kMatrixProductState || method == Simulators::SimulationType::kMatrixProductOperator) &&
-                    network->GetMPSOptimizeSwaps())
-                {
-                    // auto circ =
-                    // std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
-                    // circ->ConvertForCutting();
-                    optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
-                }
+                PrepareShotWindow();
                 // The snapshot must describe the suffix executed by every shot.
                 if (!hasMeasurementsOnlyAtEnd && curCnt > 1)
                     optSim->SaveState();
             }
         }
-        else if ((method == Simulators::SimulationType::kMatrixProductState || method == Simulators::SimulationType::kMatrixProductOperator) &&
-                 network->GetMPSOptimizeSwaps())
+        else if (saveRetainedPrefix && dcirc->HasFusionBranchReleases(*optSim))
         {
-            auto circ = std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
-            circ->ConvertForCutting();
-            optSim->SetUpcomingGates(circ->GetOperations());
+            // Restoring for the next shot must restore this suffix's release
+            // positions alongside the state at the end of the shared prefix.
+            optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
+            optSim->SaveState();
+        }
+        else
+        {
+            if (saveRetainedPrefix)
+                optSim->SaveState();
+            PrepareShotWindow(true);
         }
 
         if (onSimulatorReady)
@@ -342,14 +341,7 @@ template <typename Time = Types::time_type> class ExecuteJob
                     executedGates = dcirc->ExecuteNonMeasurements(optSim, state, curMaxBondDim);
 
                     dcirc = dcirc->RemoveExecutedOperations(executedGates);
-                    if ((method == Simulators::SimulationType::kMatrixProductState || method == Simulators::SimulationType::kMatrixProductOperator) &&
-                        network->GetMPSOptimizeSwaps())
-                    {
-                        // auto circ =
-                        // std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
-                        // circ->ConvertForCutting();
-                        optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
-                    }
+                    PrepareShotWindow();
                     if (!hasMeasurementsOnlyAtEnd && curCnt > 1)
                         optSim->SaveState();
                 }
@@ -371,40 +363,20 @@ template <typename Time = Types::time_type> class ExecuteJob
                 {
                     executedGates = dcirc->ExecuteNonMeasurements(optSim, state, curMaxBondDim);
                     dcirc = dcirc->RemoveExecutedOperations(executedGates);
-                    if ((method == Simulators::SimulationType::kMatrixProductState || method == Simulators::SimulationType::kMatrixProductOperator) &&
-                        network->GetMPSOptimizeSwaps())
-                    {
-                        // auto circ =
-                        // std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
-                        // circ->ConvertForCutting();
-                        optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
-                    }
+                    PrepareShotWindow();
                     if (!hasMeasurementsOnlyAtEnd && curCnt > 1)
                         optSim->SaveState();
                 }
                 else
                 {
                     dcirc = dcirc->RemoveExecutedOperations(executedGates);
-                    if ((method == Simulators::SimulationType::kMatrixProductState || method == Simulators::SimulationType::kMatrixProductOperator) &&
-                        network->GetMPSOptimizeSwaps())
-                    {
-                        // auto circ =
-                        // std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
-                        // circ->ConvertForCutting();
-                        optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
-                    }
+                    PrepareShotWindow();
                 }
             }
             else
             {
                 dcirc = dcirc->RemoveExecutedOperations(executedGates);
-                if ((method == Simulators::SimulationType::kMatrixProductState || method == Simulators::SimulationType::kMatrixProductOperator) &&
-                    network->GetMPSOptimizeSwaps())
-                {
-                    auto circ = std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
-                    circ->ConvertForCutting();
-                    optSim->SetUpcomingGates(circ->GetOperations());
-                }
+                PrepareShotWindow(true);
             }
         }
         else
@@ -425,14 +397,7 @@ template <typename Time = Types::time_type> class ExecuteJob
             {
                 executedGates = dcirc->ExecuteNonMeasurements(optSim, state, curMaxBondDim);
                 dcirc = dcirc->RemoveExecutedOperations(executedGates);
-                if ((method == Simulators::SimulationType::kMatrixProductState || method == Simulators::SimulationType::kMatrixProductOperator) &&
-                    network->GetMPSOptimizeSwaps())
-                {
-                    // auto circ =
-                    // std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
-                    // circ->ConvertForCutting();
-                    optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
-                }
+                PrepareShotWindow();
                 if (!hasMeasurementsOnlyAtEnd && curCnt > 1)
                     optSim->SaveState();
             }
@@ -679,6 +644,26 @@ template <typename Time = Types::time_type> class ExecuteJob
                 add(sample);
     }
 
+    // A retained worker may use a decomposed circuit as a routing hint. A
+    // branch release needs the actual operations this worker will submit.
+    void PrepareShotWindow(bool useDecomposedHint = false) const
+    {
+        if (method != Simulators::SimulationType::kMatrixProductState && method != Simulators::SimulationType::kMatrixProductOperator)
+            return;
+        const bool optimizeSwaps = network->GetMPSOptimizeSwaps();
+        const bool release = (useDecomposedHint || !optimizeSwaps) && dcirc->HasFusionBranchReleases(*optSim);
+        if (!optimizeSwaps && !release)
+            return;
+        if (useDecomposedHint && !release)
+        {
+            auto hint = std::static_pointer_cast<Circuits::Circuit<Time>>(dcirc->Clone());
+            hint->ConvertForCutting();
+            optSim->SetUpcomingGates(hint->GetOperations());
+        }
+        else
+            optSim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
+    }
+
     void PrepareCircuitForExecution()
     {
         const bool explicitSeed = config.IsSet("seed") && !transientSeed;
@@ -702,7 +687,6 @@ template <typename Time = Types::time_type> class ExecuteJob
             // an MPO site carries a two-qubit (operator) physical index, so its
             // bonds grow like those of an MPS twice as long
             const size_t routedQubits = sim->GetSimulationType() == Simulators::SimulationType::kMatrixProductOperator ? 2 * nrQubits : nrQubits;
-            bool planned = false;
             if (network->GetMPSOptimizationQubitsNumberThreshold() <= routedQubits)
             {
                 const auto bondDimThreshold = network->GetMPSOptimizationBondDimensionThreshold();
@@ -713,7 +697,6 @@ template <typename Time = Types::time_type> class ExecuteJob
 
                 if (maxBondDimValue == 0 || static_cast<int>(bondDimThreshold) <= maxBondDimValue)
                 {
-                    planned = true;
                     // need to be sure the circuit is correctly converted
                     dcirc->ConvertForCutting(); // convert the three qubit gates
                     auto layers = dcirc->ToMultipleQubitsLayersNoClone();
@@ -823,17 +806,20 @@ template <typename Time = Types::time_type> class ExecuteJob
                         if (sim->GetType() != Simulators::SimulatorType::kQCSim)
                             sim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                     }
+                    return;
                 }
             }
             // As in the network's copy: a register of that size whose bond limit is below the one a
             // layout is planned for still gets the qubits of lines out of index order placed along them.
-            if (!planned && network->GetInitialQubitsMapOptimization() && network->GetMPSOptimizationQubitsNumberThreshold() <= routedQubits)
+            if (network->GetInitialQubitsMapOptimization() && network->GetMPSOptimizationQubitsNumberThreshold() <= routedQubits)
             {
                 const auto line = Circuits::ChainLine(dcirc, nrQubits, sim->SwapGatesRelabelQubits());
                 if (!line.empty())
                     sim->SetInitialQubitsMap(line);
             }
         }
+        if (dcirc->HasFusionBranchReleases(*sim))
+            sim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
     }
 
   public:

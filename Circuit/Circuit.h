@@ -26,6 +26,7 @@
 #include <numeric>
 #include <set>
 
+#include "../Simulators/Fusion/CompletedPairs.h"
 #include "Operations/Conditional.h"
 #include "Operations/Delay.h"
 #include "Operations/Operations.h"
@@ -185,6 +186,11 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
         for (const auto &op : operations)
             ExecuteOperation(op, sim, state, curMaxBondDim);
         FinishPhysicalOperations(sim, curMaxBondDim);
+    }
+
+    bool HasFusionBranchReleases(const Simulators::ISimulator &sim) const
+    {
+        return Simulators::UsesTwoSiteChainFusion(sim) && !Simulators::CompletedPairReleases(operations, sim.SwapGatesRelabelQubits()).empty();
     }
 
     // Release positions are sorted by source index. Between them the ordinary
@@ -2474,14 +2480,21 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
         // prefix. Plan the order that actually runs instead: the operations
         // executed here first, then the deferred ones.
         bool planExecutionOrder = sim && sim->IsGateFusionEnabled() && sim->IsRoutingLookaheadEnabled() && sim->GetGatesCounter() == 0;
+        const bool releasePrefix = sim && Simulators::UsesTwoSiteChainFusion(*sim);
         std::vector<bool> mask;
-        if (planExecutionOrder)
+        if (planExecutionOrder || releasePrefix)
         {
             OperationState dryState(state);
             mask = ExecuteNonMeasurements(nullptr, dryState, nullptr, exactChannels, contiguousPrefix);
-            planExecutionOrder = std::find(mask.begin(), mask.end(), true) != mask.end() && std::find(mask.begin(), mask.end(), false) != mask.end();
+            planExecutionOrder =
+                planExecutionOrder && std::find(mask.begin(), mask.end(), true) != mask.end() && std::find(mask.begin(), mask.end(), false) != mask.end();
         }
-        if (planExecutionOrder)
+        if (releasePrefix && mask.empty())
+        {
+            if (!Simulators::CompletedPairReleases(operations, sim->SwapGatesRelabelQubits()).empty())
+                sim->SetUpcomingGatesThroughFlush(operations);
+        }
+        else if (planExecutionOrder || releasePrefix)
         {
             const size_t dif = operations.size() - mask.size();
             OperationsVector ordered(operations.begin(), operations.begin() + dif);
@@ -2489,10 +2502,21 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
             for (size_t i = dif; i < operations.size(); ++i)
                 if (mask[i - dif])
                     ordered.emplace_back(operations[i]);
-            for (size_t i = dif; i < operations.size(); ++i)
-                if (!mask[i - dif])
-                    ordered.emplace_back(operations[i]);
-            sim->SetUpcomingGates(ordered);
+            // This call flushes the shared prefix before deferred shots run.
+            // Only gates actually submitted before that flush may justify a release.
+            if (releasePrefix && !Simulators::CompletedPairReleases(ordered, sim->SwapGatesRelabelQubits()).empty())
+            {
+                sim->SetUpcomingGatesThroughFlush(ordered);
+                planExecutionOrder = true;
+            }
+            else if (planExecutionOrder || (releasePrefix && !Simulators::CompletedPairReleases(operations, sim->SwapGatesRelabelQubits()).empty()))
+            {
+                for (size_t i = dif; i < operations.size(); ++i)
+                    if (!mask[i - dif])
+                        ordered.emplace_back(operations[i]);
+                sim->SetUpcomingGates(ordered);
+                planExecutionOrder = true;
+            }
         }
 
         std::vector<bool> executedOps;

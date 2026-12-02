@@ -449,6 +449,85 @@ class TestSimulatorOperations:
         m.destroy_simulator(sim_handle)
 
 
+def _append_mps_branch_sweep(circuit, width, closing_rz):
+    # Two equal chains are joined at their centers. Walk from each center to its leaves.
+    half = width // 2
+    center = half // 2
+    edges = [(center, center + half)]
+    for hub in (center, center + half):
+        edges.extend((q, q - 1) for q in range(hub, hub - center, -1))
+        edges.extend((q, q + 1) for q in range(hub, hub + center))
+
+    def onsite_rotations():
+        for q in range(width):
+            circuit.rz(q, 0.04 * (1 + q % 4))
+
+    if not closing_rz:
+        onsite_rotations()
+    for i, (a, b) in enumerate(edges):
+        circuit.cx(a, b)
+        circuit.ry(b, 0.07 + 0.02 * (i % 3))
+        circuit.cx(a, b)
+    if closing_rz:
+        onsite_rotations()
+
+
+@pytest.mark.parametrize("entry_point", ["simple_estimate", "simple_execute"])
+@pytest.mark.parametrize("method,width,layers,threshold,routing,releases", [
+    pytest.param(maestro.SimulationType.MatrixProductState, 10, 6, 1e-8, {}, True, id="below-layout-threshold"),
+    pytest.param(maestro.SimulationType.MatrixProductState, 14, 3, 1e-8, {}, False, id="automatic-layout"),
+    pytest.param(maestro.SimulationType.MatrixProductState, 14, 2, 1e-8,
+                 {"measurement_order": "written", "lookahead_depth": 0}, True, id="written-local"),
+    pytest.param(maestro.SimulationType.MatrixProductOperator, 10, 2, 0,
+                 {"measurement_order": "written"}, True, id="mpo-written"),
+])
+def test_whole_circuit_mps_branch_release(entry_point, method, width, layers, threshold, routing, releases):
+    circuit = maestro.circuits.QuantumCircuit()
+    for q in range(width):
+        circuit.ry(q, 0.17 * (1 + q % 6))
+    for _ in range(layers):
+        _append_mps_branch_sweep(circuit, width, closing_rz=True)
+
+    last_z = "I" * (width - 1) + "Z"
+    dense = maestro.SimulatorConfig(simulator_type=maestro.SimulatorType.QCSim,
+                                   simulation_type=maestro.SimulationType.Statevector,
+                                   fixed_backend=True, precision="double", enable_causal_cone_reduction=False)
+    reference = maestro.simple_estimate(circuit, [last_z], dense)["expectation_values"][0]
+    shots = 4096
+    if entry_point == "simple_execute":
+        circuit.measure([(q, q) for q in range(width)])
+
+    def run(**options):
+        # Keep the entire interaction graph when running either public entry point.
+        config = maestro.SimulatorConfig(
+            simulator_type=maestro.SimulatorType.QCSim, simulation_type=method,
+            fixed_backend=True, precision="double", max_bond_dimension=128, singular_value_threshold=threshold,
+            truncation_mode="discarded_weight", gate_fusion=True, enable_causal_cone_reduction=False,
+            enable_sampling_reduction=False, seed=64, **routing, **options)
+        if entry_point == "simple_estimate":
+            result = maestro.simple_estimate(circuit, [last_z], config)
+            value = result["expectation_values"][0]
+            assert value == pytest.approx(reference, abs=2e-5)
+        else:
+            result = maestro.simple_execute(circuit, config, shots)
+            value = result["counts"]
+            assert sum(value.values()) == shots
+            z = sum(count if bits[-1] == "0" else -count for bits, count in value.items()) / shots
+            assert z == pytest.approx(reference, abs=5 / math.sqrt(shots))
+        assert result["method"] == method
+        return result["max_bond_dim_reached"], value
+
+    original = run()
+    assert run(mps_fusion_branch_release=False) == original
+    enabled = run(mps_fusion_branch_release=True)
+    if releases:
+        # Numerical agreement alone would also pass if the entry point ignored the option.
+        assert enabled[0] != original[0]
+    else:
+        # Preserve the automatic layout when it interleaves the source sweeps.
+        assert enabled == original
+
+
 class TestSimpleExecute:
     """Test the simple_execute convenience function"""
 
@@ -6225,22 +6304,8 @@ class TestIncrementalEvolve:
         for q in range(10):
             initial.ry(q, 0.17 * (1 + q % 6))
 
-        # Two chains meet at (2,7). Each sweep walks from their centers to the leaves.
-        edges = [(2, 7), (2, 1), (1, 0), (2, 3), (3, 4), (7, 6), (6, 5), (7, 8), (8, 9)]
-
-        def add_onsite_rotations():
-            for q in range(10):
-                step.rz(q, 0.04 * (1 + q % 4))
-
         for _ in range(layers_per_step):
-            if not closing_rz:
-                add_onsite_rotations()
-            for i, (a, b) in enumerate(edges):
-                step.cx(a, b)
-                step.ry(b, 0.07 + 0.02 * (i % 3))
-                step.cx(a, b)
-            if closing_rz:
-                add_onsite_rotations()
+            _append_mps_branch_sweep(step, 10, closing_rz)
         if feedback:
             step.measure([(10, 0)])
 
@@ -6262,6 +6327,56 @@ class TestIncrementalEvolve:
         assert result["max_bond_dim_reached"] <= 6
         assert result["max_bond_dim_reached"] < original["max_bond_dim_reached"]
         assert result["expectation_values"][0] == pytest.approx(reference["expectation_values"][0], abs=2e-5)
+
+    @pytest.mark.parametrize("layout", ["single_controlled_phase", "leaves_last"])
+    def test_equivalent_zz_layers_outside_branch_release(self, layout):
+        circuit = maestro.circuits.QuantumCircuit
+        initial, step = circuit(), circuit()
+        width = 10
+        for q in range(width):
+            initial.h(q)
+
+        # Each edge implements exp(-i theta Z_a Z_b / 2). All edges commute.
+        edges = [(2, 7, .17), (2, 1, .23), (1, 0, .29), (2, 3, .17), (3, 4, .23),
+                 (7, 6, .29), (6, 5, .17), (7, 8, .23), (8, 9, .29)]
+        if layout == "leaves_last":
+            # On each chain visit both links from its centre before either leaf.
+            edges = [edges[i] for i in (0, 1, 3, 2, 4, 5, 7, 6, 8)]
+        for a, b, theta in edges:
+            if layout == "single_controlled_phase":
+                # Same ZZ rotation up to a global phase, with just one two-site gate.
+                step.rz(a, theta)
+                step.rz(b, theta)
+                step.cp(a, b, -2 * theta)
+            else:
+                step.cx(a, b)
+                step.rz(b, theta)
+                step.cx(a, b)
+        onsite = [.04 * (1 + q % 4) for q in range(width)]
+        for q, angle in enumerate(onsite):
+            step.rz(q, angle)
+
+        sites = (0, 2, 7, 9)
+        observables = ["I" * q + "X" + "I" * (width - q - 1) for q in sites]
+        checkpoints = [1, 3]
+        results = []
+        for enabled in (False, True):
+            config = maestro.SimulatorConfig(
+                simulator_type=maestro.SimulatorType.QCSim, simulation_type=maestro.SimulationType.MatrixProductState,
+                fixed_backend=True, gate_fusion=True, mps_fusion_branch_release=enabled, precision="double",
+                max_bond_dimension=128, singular_value_threshold=1e-12, truncation_mode="discarded_weight",
+            )
+            result = maestro.incremental_evolve(initial, step, checkpoints, observables, config)
+            # On |+>^n each neighboring Z spin contributes cos(k theta) to <X_q> after k layers.
+            for k, values in zip(checkpoints, result["expectation_values"], strict=True):
+                expected = [math.cos(k * onsite[q]) * math.prod(math.cos(k * theta) for a, b, theta in edges if q in (a, b))
+                            for q in sites]
+                assert values == pytest.approx(expected, abs=1e-9)
+            results.append(result)
+
+        # The same ideal observables can occur with different routed bond dimensions.
+        assert results[1]["dynamic_bond_dims"] == results[0]["dynamic_bond_dims"]
+        assert results[1]["max_bond_dim_reached"] == results[0]["max_bond_dim_reached"]
 
     def test_mps_backend(self):
         """Test with explicit MPS backend configuration."""
@@ -6462,7 +6577,7 @@ NON_DEFAULT_CONFIG_FIELDS = {
     "extended_stabilizer_metropolis_mixing_time": 700,
     "extended_stabilizer_norm_estimation_samples": 50,
     "extended_stabilizer_norm_estimation_repetitions": 5,
-    "gate_fusion": False,
+    "gate_fusion": True,
     "mps_fusion_branch_release": True,
     "enable_causal_cone_reduction": False,
     "enable_observable_clustering": False,
@@ -6509,6 +6624,47 @@ class TestSimulatorConfigFields:
         ("terminal_channel_policy", "sometimes"),
         ("measurement_order", "sometimes"),
     ]
+
+    @pytest.mark.parametrize("backend,method", [
+        ("QCSim", "Statevector"), ("QiskitAer", "MatrixProductState"),
+    ])
+    def test_branch_release_validates_the_selected_backend(self, backend, method):
+        if not hasattr(maestro.SimulatorType, backend):
+            pytest.skip(f"{backend} is unavailable")
+        selected = dict(simulator_type=getattr(maestro.SimulatorType, backend),
+                        simulation_type=getattr(maestro.SimulationType, method))
+        config = maestro.SimulatorConfig(**selected, mps_fusion_branch_release=False)
+        with pytest.raises(ValueError, match="mps_fusion_branch_release"):
+            maestro.SimulatorConfig(**selected, mps_fusion_branch_release=True)
+        with pytest.raises(ValueError, match="mps_fusion_branch_release"):
+            config.mps_fusion_branch_release = True
+        assert config.mps_fusion_branch_release is False
+
+    def test_branch_release_requires_gate_fusion(self):
+        method = maestro.SimulationType.MatrixProductState
+        for enabled in (None, True):
+            config = maestro.SimulatorConfig(simulation_type=method, gate_fusion=enabled, mps_fusion_branch_release=True)
+            with pytest.raises(ValueError, match="requires gate_fusion"):
+                config.gate_fusion = False
+            assert config.gate_fusion is enabled
+            config.mps_fusion_branch_release = False
+            config.gate_fusion = False
+            with pytest.raises(ValueError, match="requires gate_fusion"):
+                config.mps_fusion_branch_release = True
+        with pytest.raises(ValueError, match="requires gate_fusion"):
+            maestro.SimulatorConfig(simulation_type=method, gate_fusion=False, mps_fusion_branch_release=True)
+
+    def test_branch_release_validates_automatic_candidates(self):
+        mps = (maestro.SimulatorType.QCSim, maestro.SimulationType.MatrixProductState)
+        mpo = (maestro.SimulatorType.Gpu, maestro.SimulationType.MatrixProductOperator)
+        dense = (maestro.SimulatorType.QCSim, maestro.SimulationType.Statevector)
+        config = maestro.SimulatorConfig(optimization_candidates=[mps, mpo], mps_fusion_branch_release=True)
+        with pytest.raises(ValueError, match="mps_fusion_branch_release"):
+            config.optimization_candidates = [mps, dense]
+        assert config.optimization_candidates == [mps, mpo]
+        with pytest.raises(ValueError, match="mps_fusion_branch_release"):
+            config.fixed_backend = True
+        assert config.fixed_backend is False
 
     def test_constructor_is_keyword_only(self):
         with pytest.raises(TypeError):
