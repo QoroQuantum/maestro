@@ -427,7 +427,13 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
                 if (q >= GetNumberOfQubits())
                     throw std::invalid_argument("Quantum-channel qubit is out of range");
             if (pairReleases_)
-                InvalidatePlan(); // The supplied gate-only window did not contain this channel.
+            {
+                if (!AtBoundary() || sources_[sourceIndex_]->GetType() != Circuits::OperationType::kQuantumChannel ||
+                    sources_[sourceIndex_]->AffectedQubits() != qs)
+                    InvalidatePlan();
+                else if (planValid_)
+                    InvalidateRoutingPlan(); // Gate/channel fusion changes the backend plan, while the source stream still matches.
+            }
             if (immediate_->SupportsSuperoperators())
                 SubmitSuperoperator(qs, channel.Superoperator());
             else
@@ -1066,10 +1072,42 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
             throw std::invalid_argument("Non-finite gate matrix");
         ++stats_.submittedGates;
         const auto width = GetGateFusionMaxQubits();
+        if (planValid_ || pairReleases_)
+        {
+            const auto index = static_cast<size_t>(sourceIndex_);
+            const auto *source = index < sources_.size() ? sources_[index].get() : nullptr;
+            const bool conditional = source && source->GetType() == Circuits::OperationType::kConditionalGate;
+            if (conditional)
+                source = static_cast<const Circuits::IConditionalOperation<> *>(source)->GetOperation().get();
+            const auto *expected = dynamic_cast<const Circuits::IQuantumGate<> *>(source);
+            // Local release positions depend only on gate kind and support. An installed routing plan
+            // also depends on the gate parameters and, for a generic gate, its matrix.
+            bool matches = expected && expected->GetGateType() == gate.kind && expected->GetNumQubits() == gate.qubits.size();
+            if (matches && planValid_)
+                matches = FusionGate::FromCircuit(*expected).Matches(gate);
+            else if (matches)
+                for (unsigned j = 0; j < expected->GetNumQubits(); ++j)
+                    if (expected->GetQubit(j) != gate.qubits[j])
+                        matches = false;
+            if (!matches)
+                InvalidatePlan();
+            else if (conditional && planValid_)
+            {
+                const auto routingIndex = routingPlan_->boundaries.at(index);
+                FlushPendingGates();
+                if (planValid_)
+                    immediate_->SetGatesCounter(static_cast<long long>(routingIndex));
+                gate.Apply(*immediate_);
+                ++stats_.backendGates;
+                ++sourceIndex_;
+                NotifyObservers(gate.qubits);
+                return;
+            }
+        }
         if (gate.kind == FusionGate::Kind::kNone && gate.qubits.size() > width)
         {
             FlushPendingGates();
-            InvalidatePlan();
+            InvalidateRoutingPlan();
             gate.Apply(*immediate_);
             ++stats_.backendGates;
             ++sourceIndex_;
@@ -1081,45 +1119,12 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
             !(gate.generic.adjoint() * gate.generic).isApprox(Eigen::MatrixXcd::Identity(gate.generic.rows(), gate.generic.rows()), 1e-10))
         {
             FlushPendingGates();
-            InvalidatePlan();
+            InvalidateRoutingPlan();
             gate.Apply(*immediate_);
             ++stats_.backendGates;
             ++sourceIndex_;
             NotifyObservers(gate.qubits);
             return;
-        }
-        if (planValid_)
-        {
-            const auto index = static_cast<size_t>(sourceIndex_);
-            const auto boundary = routingPlan_->boundaries.find(index);
-            if (boundary != routingPlan_->boundaries.end() && sources_[index]->GetType() == Circuits::OperationType::kConditionalGate)
-            {
-                // A conditional gate that fires is a boundary of the plan: apply it on
-                // its own, at its routing position, and keep the plan.
-                FlushPendingGates();
-                immediate_->SetGatesCounter(static_cast<long long>(boundary->second));
-                gate.Apply(*immediate_);
-                ++stats_.backendGates;
-                ++sourceIndex_;
-                NotifyObservers(gate.qubits);
-                return;
-            }
-            const auto original = index < sources_.size() ? std::dynamic_pointer_cast<Circuits::IQuantumGate<>>(sources_[index]) : nullptr;
-            if (!original || !FusionGate::FromCircuit(*original).Matches(gate))
-                InvalidatePlan();
-        }
-        else if (pairReleases_)
-        {
-            // Local routing has no fusion plan to validate. Only the gate kind and
-            // operands matter for last use; avoid constructing its matrix or parameters.
-            const auto index = static_cast<size_t>(sourceIndex_);
-            const auto *expected = index < sources_.size() ? dynamic_cast<const Circuits::IQuantumGate<> *>(sources_[index].get()) : nullptr;
-            if (!expected || expected->GetGateType() != gate.kind || expected->GetNumQubits() != gate.qubits.size() ||
-                expected->GetQubit(0) != gate.qubits[0] || (gate.qubits.size() == 2 && expected->GetQubit(1) != gate.qubits[1]))
-            {
-                pairReleases_.reset();
-                completeFusionWindow_ = false;
-            }
         }
         if ((!channelBlocks_.empty() && FuseGateWithChannelBlocks(gate)) || (!trajectoryBlocks_.empty() && FuseGateWithTrajectoryBlocks(gate)))
         {
@@ -1139,6 +1144,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
             for (size_t i = 0; i < primitives.size(); ++i)
                 SubmitToCache(cache_, primitives[i], (source << 4) | i, emit);
         }
+        if (pairReleases_ && (*pairReleases_)[source])
+            ReleaseCompletedPair(cache_, gate.qubits.front(), emit);
         NotifyObservers(gate.qubits);
     }
 
@@ -1173,8 +1180,6 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     {
         cache.Submit(gate, source, emit, PreserveStructuredGates() && gate.IsStructured(),
                      SwapGatesRelabelQubits() && gate.kind == FusionGate::Kind::kSwapGateType);
-        if (pairReleases_ && (*pairReleases_)[source >> 4])
-            ReleaseCompletedPair(cache, gate.qubits[0], emit);
     }
 
     template <class EmitBlock> void ReleaseCompletedPair(Cache &cache, Types::qubit_t qubit, EmitBlock &&emit)
@@ -1245,7 +1250,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         // a block that holds both is none of its entries. The backend routes
         // the rest without the plan's lookahead.
         if (planValid_)
-            InvalidatePlan();
+            InvalidateRoutingPlan();
         BackendOperationBatch::Submit(batch_, [&] { immediate_->ApplySuperoperator(block.targets, block.superoperator); });
         ++stats_.backendGates;
         if (block.operations > 1)
@@ -1584,7 +1589,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     {
         FlushBackendBatch();
         if (planValid_)
-            InvalidatePlan();
+            InvalidateRoutingPlan();
         if (ResolveWithoutReading(block))
             return;
         Local rho = TrajectoryInput(block);
@@ -1851,9 +1856,14 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
 
     void InvalidatePlan()
     {
-        planValid_ = false;
         completeFusionWindow_ = false;
         pairReleases_.reset();
+        InvalidateRoutingPlan();
+    }
+
+    void InvalidateRoutingPlan()
+    {
+        planValid_ = false;
         routingPlan_.reset();
         if (IsGateFusionEnabled() && backendRoutingInstalled_)
         {
@@ -1925,11 +1935,14 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         for (size_t i = static_cast<size_t>(sourceIndex_); i < sources_.size(); ++i)
         {
             const auto gate = std::dynamic_pointer_cast<Circuits::IQuantumGate<>>(sources_[i]);
-            if (gate && sources_[i]->GetType() == Circuits::OperationType::kGate)
+            if (gate && sources_[i]->GetType() == Circuits::OperationType::kGate &&
+                !(gate->GetGateType() == FusionGate::Kind::kNone && gate->GetNumQubits() > GetGateFusionMaxQubits()))
             {
                 const auto primitives = FusionGate::FromCircuit(*gate).Expand(GetGateFusionMaxQubits());
                 for (size_t j = 0; j < primitives.size(); ++j)
                     SubmitToCache(planner, primitives[j], (uint64_t(i) << 4) | j, emit);
+                if (pairReleases_ && (*pairReleases_)[i])
+                    ReleaseCompletedPair(planner, gate->GetQubit(0), emit);
             }
             else
             {
@@ -1954,7 +1967,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         {
             if (planIndex_ >= routingPlan_->planned.size() || routingPlan_->planned[planIndex_].sources != block.sources ||
                 routingPlan_->planned[planIndex_].targets != block.targets)
-                InvalidatePlan();
+                InvalidateRoutingPlan();
             else
                 immediate_->SetGatesCounter(routingPlan_->planned[planIndex_].routingIndex);
         }

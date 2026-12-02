@@ -2563,11 +2563,8 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
         for (const auto &value : steps)
         {
             const auto step = UInt(value);
-            while (current < step)
-            {
-                evolution.Step(current, simulator, state, bond);
-                ++current;
-            }
+            evolution.Advance(current, step, simulator, state, bond);
+            current = step;
             values.emplace_back(Expectations(simulator, observables));
         }
         result["steps"] = Field(request, "steps");

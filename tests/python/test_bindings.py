@@ -6212,6 +6212,49 @@ class TestIncrementalEvolve:
         result = maestro.incremental_evolve(initial, step, [1], ["IIIIZI"], config)
         assert result["expectation_values"][0][0] == pytest.approx(math.cos(0.5), abs=1e-10)
 
+    @pytest.mark.parametrize("layers_per_step, closing_rz, feedback", [
+        (3, False, False), (1, True, False), (3, True, True),
+    ])
+    def test_mps_branch_sweeps_keep_bonds_small(self, layers_per_step, closing_rz, feedback):
+        circuit = maestro.circuits.QuantumCircuit
+        initial, step = circuit(), circuit()
+        if feedback:
+            # The next step reads this step's terminal measurement of an idle wire.
+            step = maestro.QasmToCirc().parse_and_translate(
+                "OPENQASM 3.0; qubit[11] q; bit[1] c; if (c[0]) { z q[10]; }")
+        for q in range(10):
+            initial.ry(q, 0.17 * (1 + q % 6))
+
+        # Two chains meet at (2,7). Each sweep walks from their centers to the leaves.
+        edges = [(2, 7), (2, 1), (1, 0), (2, 3), (3, 4), (7, 6), (6, 5), (7, 8), (8, 9)]
+
+        def add_onsite_rotations():
+            for q in range(10):
+                step.rz(q, 0.04 * (1 + q % 4))
+
+        for _ in range(layers_per_step):
+            if not closing_rz:
+                add_onsite_rotations()
+            for i, (a, b) in enumerate(edges):
+                step.cx(a, b)
+                step.ry(b, 0.07 + 0.02 * (i % 3))
+                step.cx(a, b)
+            if closing_rz:
+                add_onsite_rotations()
+        if feedback:
+            step.measure([(10, 0)])
+
+        config = maestro.SimulatorConfig(simulator_type=maestro.SimulatorType.QCSim,
+                                         simulation_type=maestro.SimulationType.MatrixProductState,
+                                         precision="double", max_bond_dimension=128,
+                                         singular_value_threshold=1e-8, truncation_mode="discarded_weight")
+        args = (initial, step, [6 // layers_per_step], ["I" * (10 if feedback else 9) + "Z"])
+        result = maestro.incremental_evolve(*args, config)
+        reference = maestro.incremental_evolve(*args, maestro.SimulatorConfig(
+            simulator_type=maestro.SimulatorType.QCSim, simulation_type=maestro.SimulationType.Statevector))
+        assert result["max_bond_dim_reached"] <= 6
+        assert result["expectation_values"][0] == pytest.approx(reference["expectation_values"][0], abs=2e-5)
+
     def test_mps_backend(self):
         """Test with explicit MPS backend configuration."""
         from maestro.circuits import QuantumCircuit

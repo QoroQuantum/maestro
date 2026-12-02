@@ -180,7 +180,11 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
     // Readouts insensitive to the phase, or applying it separately, use this path.
     void ExecutePhysicalOperations(const std::shared_ptr<Simulators::ISimulator> &sim, OperationState &state, size_t *curMaxBondDim = nullptr) const
     {
-        ExecuteWithFusionReleases(sim, state, curMaxBondDim, {});
+        if (!sim)
+            return;
+        for (const auto &op : operations)
+            ExecuteOperation(op, sim, state, curMaxBondDim);
+        FinishPhysicalOperations(sim, curMaxBondDim);
     }
 
     // Release positions are sorted by source index. Between them the ordinary
@@ -200,10 +204,7 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
         }
         for (; op != operations.end(); ++op)
             ExecuteOperation(*op, sim, state, curMaxBondDim);
-        if (sim->IsGateFusionEnabled())
-            sim->FlushPendingGates();
-        if (curMaxBondDim)
-            *curMaxBondDim = std::max(*curMaxBondDim, sim->GetExecutedMaxBondDimension());
+        FinishPhysicalOperations(sim, curMaxBondDim);
     }
 
     /**
@@ -3449,6 +3450,14 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
         ExecutePhysicalOperations(sim, state, curMaxBondDim);
         if (sim)
             ApplyPhase(*sim, phase);
+    }
+
+    static void FinishPhysicalOperations(const std::shared_ptr<Simulators::ISimulator> &sim, size_t *curMaxBondDim)
+    {
+        if (sim->IsGateFusionEnabled())
+            sim->FlushPendingGates();
+        if (curMaxBondDim)
+            *curMaxBondDim = std::max(*curMaxBondDim, sim->GetExecutedMaxBondDimension());
     }
 
     static void ExecuteOperation(const OperationPtr &op, const std::shared_ptr<Simulators::ISimulator> &sim, OperationState &state, size_t *curMaxBondDim)

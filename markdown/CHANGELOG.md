@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Gate fusion on QCSim and GPU MPS/MPO simulators can finish a chain-branch
+  interaction before disjoint gates move its qubits apart. This reduces routing
+  work on Anderson impurity circuits, including steps containing several
+  Trotter layers or ending in one-qubit rotations.
+
+### Fixed
+
+- Windows C++ consumers can link the prepared-source observable clustering,
+  support packing and estimation group tightening functions.
+
 ## [0.3.18] - 2026-12-01
 
 ### Added

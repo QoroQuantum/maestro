@@ -29,20 +29,20 @@ class IncrementalEvolution
 
     using PairReleases = std::vector<std::pair<size_t, Types::qubit_t>>;
 
-    static void Apply(const CircuitPtr &circuit, const Simulator &sim, State &state, size_t &maxBond, const PairReleases *completedPairs = nullptr)
+    static void Apply(const CircuitPtr &circuit, const Simulator &sim, State &state, size_t &maxBond, const PairReleases &completedPairs = {})
     {
         if (circuit->GetOperations().empty())
             return;
         if (sim->IsRoutingLookaheadEnabled())
         {
-            if (completedPairs && !completedPairs->empty())
+            if (!completedPairs.empty())
                 sim->SetUpcomingGatesThroughFlush(circuit->GetOperations());
             else
                 sim->SetUpcomingGates(circuit->GetOperations());
         }
-        else if (completedPairs && !completedPairs->empty() && Simulators::UsesTwoSiteChainFusion(*sim))
+        else if (!completedPairs.empty())
         {
-            circuit->ExecuteWithFusionReleases(sim, state, &maxBond, *completedPairs);
+            circuit->ExecuteWithFusionReleases(sim, state, &maxBond, completedPairs);
             return;
         }
         circuit->ExecutePhysicalOperations(sim, state, &maxBond);
@@ -56,6 +56,7 @@ class IncrementalEvolution
         std::shared_ptr<Circuits::ICondition> condition;
         CircuitPtr readout;
         std::vector<size_t> writes;
+        PairReleases completedPairs;
     };
 
     struct Fragment
@@ -95,7 +96,7 @@ class IncrementalEvolution
                 if (retained)
                     tail->AddOperation(retained);
 
-                Event event{tail, condition ? condition->GetCondition() : nullptr, nullptr, {}};
+                Event event{tail, condition ? condition->GetCondition() : nullptr, nullptr, {}, {}};
                 if (measurement)
                 {
                     auto deferred = full[i];
@@ -120,6 +121,18 @@ class IncrementalEvolution
                     tail = std::make_shared<Circuit>();
                 }
             }
+        }
+
+        void PrepareReleases(bool enabled, bool swapRelabels)
+        {
+            // Each event body and the tail already end in a flush. A deferred
+            // measurement keeps its original position between those bodies.
+            const auto plan = [&](const CircuitPtr &part) {
+                return enabled ? Simulators::CompletedPairReleases(part->GetOperations(), swapRelabels) : PairReleases{};
+            };
+            completedPairs = plan(events.empty() ? body : tail);
+            for (auto &event : events)
+                event.completedPairs = plan(event.body);
         }
     };
 
@@ -148,13 +161,11 @@ class IncrementalEvolution
     {
         // Local routing reuses the release positions. Lookahead skips the
         // last-use scan on every repetition of a fragment with no releases.
-        if (Simulators::UsesTwoSiteChainFusion(*sim))
-        {
-            if (initial_.events.empty())
-                initial_.completedPairs = Simulators::CompletedPairReleases(initial_.body->GetOperations(), sim->SwapGatesRelabelQubits());
-            if (repetitions_ && step_.events.empty())
-                step_.completedPairs = Simulators::CompletedPairReleases(step_.body->GetOperations(), sim->SwapGatesRelabelQubits());
-        }
+        const bool chainFusion = Simulators::UsesTwoSiteChainFusion(*sim);
+        const bool swapRelabels = chainFusion && sim->SwapGatesRelabelQubits();
+        initial_.PrepareReleases(chainFusion, swapRelabels);
+        if (repetitions_)
+            step_.PrepareReleases(chainFusion, swapRelabels);
         Prepare(initial_, sim, state, maxBond);
     }
 
@@ -179,6 +190,23 @@ class IncrementalEvolution
             state = boundary_;
         }
         Prepare(step_, sim, state, maxBond);
+    }
+
+    void Advance(size_t first, size_t end, const Simulator &sim, State &state, size_t &maxBond)
+    {
+        if (first == end)
+            return;
+        // Between observations the backend configuration is fixed. For an
+        // ordinary local step, repeat just the circuit's original gate loop.
+        if (step_.events.empty() && (first != 0 || initial_.events.empty()) && step_.completedPairs.empty() && !sim->IsRoutingLookaheadEnabled())
+        {
+            if (!step_.body->GetOperations().empty())
+                for (size_t i = first; i < end; ++i)
+                    step_.body->ExecutePhysicalOperations(sim, state, &maxBond);
+            return;
+        }
+        for (size_t i = first; i < end; ++i)
+            Step(i, sim, state, maxBond);
     }
 
     bool IsStochastic(bool exactChannels) const
@@ -226,18 +254,18 @@ class IncrementalEvolution
     {
         if (fragment.events.empty())
         {
-            Apply(fragment.body, sim, state, maxBond, &fragment.completedPairs);
+            Apply(fragment.body, sim, state, maxBond, fragment.completedPairs);
             return;
         }
         boundary_ = state;
         writes_.clear();
         for (const auto &event : fragment.events)
         {
-            Apply(event.body, sim, state, maxBond);
+            Apply(event.body, sim, state, maxBond, event.completedPairs);
             for (const auto bit : event.writes)
                 writes_.push_back(state.GetBit(bit));
         }
-        Apply(fragment.tail, sim, state, maxBond);
+        Apply(fragment.tail, sim, state, maxBond, fragment.completedPairs);
     }
 
     size_t repetitions_;
