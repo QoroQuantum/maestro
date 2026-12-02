@@ -3463,20 +3463,20 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
     static void ExecuteOperation(const OperationPtr &op, const std::shared_ptr<Simulators::ISimulator> &sim, OperationState &state, size_t *curMaxBondDim)
     {
         const auto type = op->GetType();
-        const bool fusion = sim->IsGateFusionEnabled();
+        const bool mayFlush = type != OperationType::kGate && sim->IsGateFusionEnabled();
         // A delay changes no state, so it need not end the operations held back
         // for fusion; the simulator says whether it can step over one.
-        if (fusion && type == OperationType::kDelay && sim->SkipIdleOperation())
+        if (mayFlush && type == OperationType::kDelay && sim->SkipIdleOperation())
         {
             op->Execute(sim, state);
             return;
         }
         // A simulator that fuses channels takes them into its pending operations.
-        const bool boundary = fusion && type != OperationType::kGate && !(type == OperationType::kQuantumChannel && sim->FusesQuantumChannels());
-        const auto sourcePosition = sim->GetGatesCounter();
+        const bool boundary = mayFlush && !(type == OperationType::kQuantumChannel && sim->FusesQuantumChannels());
+        const auto sourcePosition = boundary ? sim->GetGatesCounter() : 0;
         if (boundary)
             sim->FlushPendingGates();
-        if (op->GetType() == OperationType::kComposite)
+        if (type == OperationType::kComposite)
         {
             // Reset classical bits once at the start of the shot, not when entering
             // a nested circuit: its conditions and writes share the enclosing state.

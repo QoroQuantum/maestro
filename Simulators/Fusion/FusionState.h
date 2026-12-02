@@ -384,7 +384,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     {
         Flush();
         auto result = immediate_->Measure(qs);
-        ConsumeBoundary(Circuits::OperationType::kMeasurement);
+        ConsumeBoundary(Circuits::OperationType::kMeasurement, &qs);
         NotifyObservers(qs);
         return result;
     }
@@ -393,7 +393,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     {
         Flush();
         auto result = immediate_->MeasureMany(qs);
-        ConsumeBoundary(Circuits::OperationType::kMeasurement);
+        ConsumeBoundary(Circuits::OperationType::kMeasurement, &qs);
         NotifyObservers(qs);
         return result;
     }
@@ -402,7 +402,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     {
         Flush();
         immediate_->ApplyReset(qs);
-        ConsumeBoundary(Circuits::OperationType::kReset);
+        ConsumeBoundary(Circuits::OperationType::kReset, &qs);
         NotifyObservers(qs);
     }
 
@@ -410,7 +410,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     {
         Flush();
         immediate_->ApplyResetToTargets(qs, resetTargets);
-        ConsumeBoundary(Circuits::OperationType::kReset);
+        ConsumeBoundary(Circuits::OperationType::kReset, &qs);
         NotifyObservers(qs);
     }
 
@@ -428,8 +428,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
                     throw std::invalid_argument("Quantum-channel qubit is out of range");
             if (pairReleases_)
             {
-                if (!AtBoundary() || sources_[sourceIndex_]->GetType() != Circuits::OperationType::kQuantumChannel ||
-                    sources_[sourceIndex_]->AffectedQubits() != qs)
+                if (!MatchesBoundary(Circuits::OperationType::kQuantumChannel, &qs))
                     InvalidatePlan();
                 else if (planValid_)
                     InvalidateRoutingPlan(); // Gate/channel fusion changes the backend plan, while the source stream still matches.
@@ -444,7 +443,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         }
         Flush();
         immediate_->ApplyQuantumChannel(qs, channel);
-        ConsumeBoundary(Circuits::OperationType::kQuantumChannel);
+        ConsumeBoundary(Circuits::OperationType::kQuantumChannel, &qs);
         NotifyObservers(qs);
     }
 
@@ -1061,10 +1060,15 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         }
         if (!ready_)
             throw std::logic_error("Initialize the simulator before applying gates");
-        auto qs = gate.qubits;
-        std::sort(qs.begin(), qs.end());
-        if (qs.empty() || qs.back() >= GetNumberOfQubits() || std::adjacent_find(qs.begin(), qs.end()) != qs.end())
+        // Native gate entry points have at most three targets. Check them in
+        // place so admitting each gate to the cache needs no scratch allocation.
+        const auto &qs = gate.qubits;
+        if (qs.empty())
             throw std::invalid_argument("Invalid or duplicate gate target");
+        const auto numQubits = GetNumberOfQubits();
+        for (auto it = qs.begin(); it != qs.end(); ++it)
+            if (*it >= numQubits || std::find(qs.begin(), it, *it) != it)
+                throw std::invalid_argument("Invalid or duplicate gate target");
         for (auto p : gate.params)
             if (!std::isfinite(p))
                 throw std::invalid_argument("Non-finite gate parameter");
@@ -1149,9 +1153,27 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         NotifyObservers(gate.qubits);
     }
 
-    void ConsumeBoundary(Circuits::OperationType type)
+    bool MatchesBoundary(Circuits::OperationType type, const Types::qubits_vector *targets) const
     {
-        if (!AtBoundary() || sources_[sourceIndex_]->GetType() != type)
+        if (!AtBoundary())
+            return false;
+        const auto *source = sources_[sourceIndex_].get();
+        if (source->IsConditional())
+        {
+            const auto *conditional = dynamic_cast<const Circuits::IConditionalOperation<> *>(source);
+            source = conditional ? conditional->GetOperation().get() : nullptr;
+        }
+        if (!source || source->GetType() != type)
+            return false;
+        if (!pairReleases_ || !targets)
+            return true;
+        const auto wires = source->AffectedQubits();
+        return wires == *targets || (type == Circuits::OperationType::kMeasurement && Utils::MeasurementTargets(wires).Physical(wires) == *targets);
+    }
+
+    void ConsumeBoundary(Circuits::OperationType type, const Types::qubits_vector *targets = nullptr)
+    {
+        if (!MatchesBoundary(type, targets))
             InvalidatePlan();
         ++sourceIndex_;
         if (!planValid_)

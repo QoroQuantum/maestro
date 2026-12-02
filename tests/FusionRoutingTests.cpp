@@ -368,7 +368,9 @@ static void GroupedBranchRouting()
                                 CF::CreateGate(Kind::kCXGateType, 3, 5),
                                 CF::CreateGate(Kind::kRzGateType, 0, 0, 0, .23)};
     const Op channel = std::make_shared<Circuits::QuantumChannelOperation<>>(Types::qubits_vector{2}, QuantumChannel::AmplitudeDamping(.2));
-    for (const Op &boundary : std::vector<Op>{nullptr, CF::CreateNoOp(), CF::CreateReset({2}), CF::CreateGate(Kind::kCCXGateType, 2, 5, 6), channel})
+    const auto measurement = std::static_pointer_cast<Circuits::MeasurementOperation<>>(CF::CreateMeasurement({{6, 0}, {6, 1}}));
+    const Op read = CF::CreateConditionalMeasurement(measurement, CF::CreateEqualCondition({0}, {false}));
+    for (const Op &boundary : std::vector<Op>{nullptr, CF::CreateNoOp(), CF::CreateReset({2}), CF::CreateGate(Kind::kCCXGateType, 2, 5, 6), channel, read})
     {
         auto ops = layer;
         if (boundary)
@@ -395,6 +397,18 @@ static void GroupedBranchRouting()
                     selected.push_back(pair);
             Check(selected == std::vector<Types::qubits_vector>{{0, 1}, {3, 4}, {0, 1}, {3, 4}},
                   "disjoint routing overtook a branch in a grouped or mixed window");
+            if (boundary == read)
+            {
+                auto suffix = layer;
+                suffix.insert(suffix.begin(), read);
+                sim->SetUpcomingGatesThroughFlush(suffix);
+                sim->Measure({5}); // The conditional measurement reads qubit 6.
+                observer->pairs.clear();
+                CF::CreateCircuit(layer)->ExecutePhysicalOperations(sim, state);
+                const auto early = std::find(observer->pairs.begin(), observer->pairs.end(), Types::qubits_vector{0, 1});
+                const auto other = std::find(observer->pairs.begin(), observer->pairs.end(), Types::qubits_vector{3, 4});
+                Check(other < early && early != observer->pairs.end(), "a mismatching conditional measurement retained its release schedule");
+            }
         }
     }
 
