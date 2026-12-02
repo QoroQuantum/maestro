@@ -103,7 +103,7 @@ PrefixCheckpoint::PrefixCheckpoint(const RecordCircuitPtr &given, int num_qubits
         prefix_state_.AllocateBits(std::max(register_qubits, prefix_bits));
         const bool route_prefix = network_->PrepareCheckpointRouting(simulator_, executed_prefix, true);
         if (route_prefix)
-            simulator_->SetUpcomingGates(executed_prefix->GetOperations());
+            simulator_->SetUpcomingGatesThroughFlush(executed_prefix->GetOperations());
         if (executed_prefix && !executed_prefix->GetOperations().empty())
             executed_prefix->ExecutePhysicalOperations(simulator_, prefix_state_, &max_bond_dim_);
         // Saves and worker clones need the final site map, but every suffix
@@ -258,7 +258,7 @@ ShotRecords PrefixCheckpoint::ExecuteSuffix(const RecordCircuitPtr &given, size_
                 state.SetResultsInOrder(prefix_state_.GetAllBits());
             }
             simulator->SetGatesCounter(0);
-            simulator->SetUpcomingGates(circuit->GetOperations());
+            simulator->SetUpcomingGatesThroughFlush(circuit->GetOperations());
             circuit->ExecutePhysicalOperations(simulator, state, &max_bond);
             record(state, first_shot + shot, counts);
         }

@@ -6,7 +6,7 @@
 namespace Simulators::Private
 {
 // matrix_product_state backend. Owns exactly one native Gpu implementation.
-class GpuMPSSimulator : public GpuTensorChainSimulator
+class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairPolicy
 {
   public:
     GpuMPSSimulator() : GpuTensorChainSimulator(false)
@@ -19,6 +19,18 @@ class GpuMPSSimulator : public GpuTensorChainSimulator
     const char *MethodName() const override
     {
         return "matrix_product_state";
+    }
+
+    bool ShouldReleaseLocalFusionPair(Types::qubit_t first, Types::qubit_t second) const override
+    {
+        // The native GPU MPS router can place distant pairs more cheaply later.
+        // Release early when the operands are adjacent or need just one swap.
+        constexpr long long maxRoutingSwaps = 1;
+        const auto map = CurrentRoutingMap();
+        if (map.size() != nrQubits || first >= map.size() || second >= map.size())
+            return false;
+        const auto [left, right] = std::minmax(map[first], map[second]);
+        return left >= 0 && right > left && static_cast<size_t>(right) < map.size() && right - left <= 1 + maxRoutingSwaps;
     }
 
     void Initialize() override

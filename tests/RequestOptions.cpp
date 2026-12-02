@@ -903,6 +903,24 @@ void TestFusionPublicInterfaces()
         char *invalid =
             estimate ? SimpleEstimate(handle, circuit, "ZI", "{\"gate_fusion\":\"false\"}") : SimpleExecute(handle, circuit, "{\"gate_fusion\":\"false\"}");
         Check(!invalid, "Legacy API accepted a nonboolean fusion setting");
+        network->CreateSimulator(Simulators::SimulatorType::kQCSim, Simulators::SimulationType::kStatevector, 2);
+        const char *releaseOn = R"({"gate_fusion":true,"mps_fusion_branch_release":true})";
+        Check(!(estimate ? SimpleEstimate(handle, circuit, "ZI", releaseOn) : SimpleExecute(handle, circuit, releaseOn)),
+              "Legacy statevector accepted branch release");
+        Check(!network->GetSimulator()->IsGateFusionEnabled(), "Rejected legacy branch release changed gate fusion");
+        const char *releaseOff = R"({"gate_fusion":false,"mps_fusion_branch_release":false})";
+        char *disabled = estimate ? SimpleEstimate(handle, circuit, "ZI", releaseOff) : SimpleExecute(handle, circuit, releaseOff);
+        Check(disabled != nullptr, "Legacy statevector rejected the default branch release setting");
+        FreeResult(disabled);
+        network->SetOptimizeSimulator(true);
+        network->RemoveAllOptimizationSimulatorsAndAdd(Simulators::SimulatorType::kQCSim, Simulators::SimulationType::kMatrixProductState);
+        char *supported = estimate ? SimpleEstimate(handle, circuit, "ZI", releaseOn) : SimpleExecute(handle, circuit, releaseOn);
+        Check(supported != nullptr, "Legacy tensor-chain candidate rejected branch release");
+        FreeResult(supported);
+        network->AddOptimizationSimulator(Simulators::SimulatorType::kQCSim, Simulators::SimulationType::kStabilizer);
+        Check(!(estimate ? SimpleEstimate(handle, circuit, "ZI", releaseOn) : SimpleExecute(handle, circuit, releaseOn)),
+              "Legacy branch release accepted a mixed candidate list");
+        network->SetOptimizeSimulator(false);
         for (const bool defaults : {false, true})
         {
             const char *options = defaults ? "{}" : R"({"measurement_order":"written","optimize_circuit":false})";
@@ -995,7 +1013,7 @@ void TestVirtualRoutingConfiguration()
     Check(catalogText != nullptr, "Cannot inspect routing capabilities");
     const auto catalog = json::parse(catalogText);
     FreeResult(catalogText);
-    bool strategyFound = false;
+    bool strategyFound = false, releaseFound = false;
     for (const auto &option : catalog.at("options").as_array())
         if (option.at("name") == "mps_routing_strategy")
         {
@@ -1007,7 +1025,60 @@ void TestVirtualRoutingConfiguration()
                 Check(item.at("backend") == "qcsim" && (item.at("method") == "matrix_product_state" || item.at("method") == "matrix_product_operator"),
                       "Routing strategy advertised an untested backend");
         }
-    Check(strategyFound, "Routing strategy missing from capabilities");
+        else if (option.at("name") == "mps_fusion_branch_release")
+        {
+            releaseFound = true;
+            Check(option.at("default") == false, "Fusion branch release must be opt-in");
+            for (const auto &item : option.at("supported_configurations").as_array())
+                Check((item.at("backend") == "qcsim" || item.at("backend") == "gpu") &&
+                          (item.at("method") == "matrix_product_state" || item.at("method") == "matrix_product_operator"),
+                      "Fusion branch release advertised an unsupported backend");
+        }
+    Check(strategyFound, "mps_routing_strategy missing from capabilities");
+    Check(releaseFound, "mps_fusion_branch_release missing from capabilities");
+    const auto releaseKey = Simulators::RoutingConfig::kFusionBranchRelease;
+    std::vector<json::object> unsupportedRelease{{{"backend", "qcsim"}, {"method", "statevector"}}};
+#ifndef NO_QISKIT_AER
+    unsupportedRelease.push_back({{"backend", "aer"}, {"method", "mps"}});
+#endif
+    const json::object qcsimMpo{{"backend", "qcsim"}, {"method", "mpo"}};
+    json::object automatic{{"backend", "qcsim"},
+                           {"method", "statevector"},
+                           {"selection", "automatic"},
+                           {"candidates", json::array{qcsimMpo}},
+                           {"options", json::object{{releaseKey, true}}}};
+    Check(ParseConfig(automatic).MpsFusionBranchRelease(), "Candidate list of native tensor chains rejected branch release");
+    automatic.at("candidates").as_array().push_back(unsupportedRelease.front());
+    unsupportedRelease.push_back(automatic);
+    for (auto sim : unsupportedRelease)
+    {
+        sim["options"] = json::object{{releaseKey, false}};
+        Check(!ParseConfig(sim).MpsFusionBranchRelease(), "Explicit false must work wherever the default works");
+        sim["options"] = json::object{{releaseKey, true}};
+        bool rejected = false;
+        try
+        {
+            ParseConfig(sim);
+        }
+        catch (const Error &e)
+        {
+            rejected = e.code == "unsupported_capability";
+        }
+        Check(rejected, "Branch release accepted an unsupported backend or candidate");
+    }
+    for (const auto &options : {json::object{{releaseKey, true}, {"gate_fusion", false}}, json::object{{"gate_fusion", false}, {releaseKey, true}}})
+    {
+        bool rejected = false;
+        try
+        {
+            ParseConfig({{"backend", "qcsim"}, {"method", "mps"}, {"options", options}});
+        }
+        catch (const std::invalid_argument &e)
+        {
+            rejected = std::string(e.what()).find("requires gate_fusion") != std::string::npos;
+        }
+        Check(rejected, "Branch release with disabled gate fusion accepted");
+    }
     for (const char *method : {"matrix_product_state", "matrix_product_operator"})
     {
         auto config = ParseConfig(json::object{{"backend", "qcsim"},
@@ -1015,16 +1086,20 @@ void TestVirtualRoutingConfiguration()
                                                {"options", json::object{{"mps_routing_virtual_bonds", true},
                                                                         {"mps_routing_truncation_weight", 0.5},
                                                                         {"mps_routing_legacy_cap", false},
-                                                                        {"mps_routing_strategy", "legacy"}}}});
+                                                                        {"mps_routing_strategy", "legacy"},
+                                                                        {"mps_fusion_branch_release", true}}}});
         const auto handle = CreateSimpleSimulator(4);
         const auto network = ConfigureNetwork(handle, config);
         Check(network && network->GetSimulator()->GetConfiguration("mps_routing_virtual_bonds") == "true", "JSON virtual routing setting lost");
         Check(std::stod(network->GetSimulator()->GetConfiguration("mps_routing_truncation_weight")) == 0.5, "JSON routing weight lost");
         Check(network->GetSimulator()->GetConfiguration("mps_routing_strategy") == "legacy", "JSON routing strategy lost");
+        Check(config.MpsFusionBranchRelease() && network->GetSimulator()->GetConfiguration("mps_fusion_branch_release") == "true", "JSON branch release lost");
+        config.SetMpsFusionBranchRelease(false);
         config.mps_routing_strategy = "combined";
         config.mps_routing_virtual_bonds = false;
         config.mps_routing_truncation_weight = 0.;
         const auto updated = ConfigureNetwork(handle, config);
+        Check(updated && updated->GetSimulator()->GetConfiguration("mps_fusion_branch_release") == "false", "Reused handle kept branch release enabled");
         Check(updated && updated->GetSimulator()->GetConfiguration("mps_routing_virtual_bonds") == "false", "Typed virtual routing override lost");
         Check(std::stod(updated->GetSimulator()->GetConfiguration("mps_routing_truncation_weight")) == 0., "Typed zero routing weight lost");
         Check(updated->GetSimulator()->GetConfiguration("mps_routing_strategy") == "combined", "Typed routing strategy override lost");
@@ -1032,13 +1107,17 @@ void TestVirtualRoutingConfiguration()
         {
             const char *circuit = "OPENQASM 2.0; qreg q[4]; creg c[4]; h q[0]; measure q->c;";
             const char *options = "{\"shots\":2,\"mps_routing_virtual_bonds\":true,\"mps_routing_truncation_weight\":0.25,"
-                                  "\"mps_routing_strategy\":\"legacy\"}";
+                                  "\"mps_routing_strategy\":\"legacy\",\"mps_fusion_branch_release\":true}";
             char *result = estimate ? SimpleEstimate(handle, circuit, "ZIII", options) : SimpleExecute(handle, circuit, options);
             Check(result != nullptr, "Legacy routing configuration failed");
             FreeResult(result);
             Check(updated->GetSimulator()->GetConfiguration("mps_routing_virtual_bonds") == "true", "Legacy routing flag was ignored");
             Check(std::stod(updated->GetSimulator()->GetConfiguration("mps_routing_truncation_weight")) == 0.25, "Legacy routing weight was ignored");
             Check(updated->GetSimulator()->GetConfiguration("mps_routing_strategy") == "legacy", "Legacy routing strategy was ignored");
+            Check(updated->GetSimulator()->GetConfiguration("mps_fusion_branch_release") == "true", "Legacy branch release option was ignored");
+            const char *fusionOff = R"({"gate_fusion":false,"mps_fusion_branch_release":true})";
+            char *incompatible = estimate ? SimpleEstimate(handle, circuit, "ZIII", fusionOff) : SimpleExecute(handle, circuit, fusionOff);
+            Check(!incompatible && updated->GetSimulator()->IsGateFusionEnabled(), "Invalid legacy branch release changed gate fusion");
             for (const char *invalid : {"{\"mps_routing_strategy\":\"typo\"}", "{\"mps_routing_strategy\":\"current\"}", "{\"mps_routing_strategy\":true}"})
             {
                 char *bad = estimate ? SimpleEstimate(handle, circuit, "ZIII", invalid) : SimpleExecute(handle, circuit, invalid);
@@ -1053,12 +1132,14 @@ void TestVirtualRoutingConfiguration()
             Check(result != nullptr, "Legacy routing default failed");
             FreeResult(result);
             Check(updated->GetSimulator()->GetConfiguration("mps_routing_strategy") == "legacy", "Missing routing strategy did not restore legacy default");
+            Check(updated->GetSimulator()->GetConfiguration("mps_fusion_branch_release") == "false",
+                  "Missing branch release option did not restore its default");
         }
         DestroySimpleSimulator(handle);
     }
-    for (const auto &options :
-         {json::object{{"mps_routing_virtual_bonds", "true"}}, json::object{{"mps_routing_truncation_weight", -1.}},
-          json::object{{"mps_routing_strategy", "typo"}}, json::object{{"mps_routing_strategy", "current"}}, json::object{{"mps_routing_strategy", true}}})
+    for (const auto &options : {json::object{{"mps_routing_virtual_bonds", "true"}}, json::object{{"mps_fusion_branch_release", "true"}},
+                                json::object{{"mps_routing_truncation_weight", -1.}}, json::object{{"mps_routing_strategy", "typo"}},
+                                json::object{{"mps_routing_strategy", "current"}}, json::object{{"mps_routing_strategy", true}}})
     {
         bool rejected = false;
         try

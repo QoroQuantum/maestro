@@ -286,6 +286,16 @@ template <class Gate> class GateFusion
             EmitOne(blocks_.begin()->first, emit);
     }
 
+    template <class ShouldRelease, class Emit> void EmitPairContaining(Types::qubit_t qubit, ShouldRelease &&shouldRelease, Emit &&emit)
+    {
+        const auto owner = owners_.find(qubit);
+        if (owner == owners_.end())
+            return;
+        const auto &targets = blocks_.at(owner->second).targets;
+        if (targets.size() == 2 && shouldRelease(targets[0], targets[1]))
+            EmitOne(owner->second, emit);
+    }
+
     // Removes every pending block that shares a qubit with `qubits` and hands
     // it to `take`, oldest first, without emitting it. The caller then owns
     // those gates: a mixed-state backend fuses them with the channel that

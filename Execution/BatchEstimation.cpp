@@ -549,10 +549,10 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
     {
         // Planning already ensured that the widest cone fits in the budget.
         const auto cone_bytes = static_cast<size_t>(Utils::RealizationStateBytes(Utils::RealizationState::kStatevector, widest_cone));
-        cone_workers =
-            Utils::LimitRealizationWorkersByMemory(Utils::RealizationWorkerCount(cone_jobs.size(), max_workers), cone_bytes, budget_mb, 0, 2);
+        cone_workers = Utils::LimitRealizationWorkersByMemory(Utils::RealizationWorkerCount(cone_jobs.size(), max_workers), cone_bytes, budget_mb, 0, 2);
         cone_config.emplace(config);
         cone_config->simulation_type = Simulators::SimulationType::kStatevector;
+        cone_config->SetMpsFusionBranchRelease(false); // The dense worker has no tensor chain.
         cone_config->fixed_backend = true;
         cone_config->enable_causal_cone_reduction = false;
         cone_config->terminal_channel_policy = "trajectories"; // Only unitary gates reach a cone worker.

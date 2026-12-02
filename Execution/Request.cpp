@@ -778,7 +778,7 @@ Circuits::OperationState Prepare(Context &context, const CircuitPtr &circuit, si
         simulator->SetSeed(*seed);
     const bool routed = checkpoint && context.network->PrepareCheckpointRouting(simulator, circuit, true);
     simulator->SetGatesCounter(0);
-    simulator->SetUpcomingGates(circuit->GetOperations());
+    simulator->SetUpcomingGatesThroughFlush(circuit->GetOperations());
     size_t bond = 0;
     // Coherent query results include the input phase when they are read.
     circuit->ExecutePhysicalOperations(simulator, state, &bond);
@@ -2563,11 +2563,8 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
         for (const auto &value : steps)
         {
             const auto step = UInt(value);
-            while (current < step)
-            {
-                evolution.Step(current, simulator, state, bond);
-                ++current;
-            }
+            evolution.Advance(current, step, simulator, state, bond);
+            current = step;
             values.emplace_back(Expectations(simulator, observables));
         }
         result["steps"] = Field(request, "steps");
@@ -2667,7 +2664,7 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
                 const size_t repetitions = shots / samples + (r < shots % samples ? 1 : 0);
                 simulator->RestoreState();
                 simulator->SetGatesCounter(0);
-                simulator->SetUpcomingGates(noisy->GetOperations());
+                simulator->SetUpcomingGatesThroughFlush(noisy->GetOperations());
                 Circuits::OperationState terminal_state(prefixState);
                 if (SampleCheckpointTerminal(
                         noisy, simulator, config, repetitions, terminal_state,
@@ -2688,7 +2685,7 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
                     if (shot > 0)
                         simulator->RestoreState();
                     simulator->SetGatesCounter(0);
-                    simulator->SetUpcomingGates(noisy->GetOperations());
+                    simulator->SetUpcomingGatesThroughFlush(noisy->GetOperations());
                     Circuits::OperationState state(prefixState);
                     noisy->ExecutePhysicalOperations(simulator, state, &bond);
                     ++counts[Bits(state.GetAllBits(), input.clbits)];

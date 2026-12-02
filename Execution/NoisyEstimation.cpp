@@ -1073,7 +1073,7 @@ NoisyProbabilityResult NoisyStateProbability(const RecordCircuitPtr &circuit, co
                 sim->SetSeed(*realization.seed);
             Circuits::OperationState state(clean->GetMaxCbitIndex() + 1);
             sim->SetGatesCounter(0);
-            sim->SetUpcomingGates(noisy->GetOperations());
+            sim->SetUpcomingGatesThroughFlush(noisy->GetOperations());
             noisy->ExecutePhysicalOperations(sim, state);
             const double sample = readout.Evaluate([&](const auto &bits) { return sim->ProbabilityBits(bits); });
             const double delta = sample - out.probability;

@@ -72,31 +72,22 @@ static bool ConfigureLegacySeed(Network::INetwork<> &network, const boost::json:
     return true;
 }
 
-// A missing legacy option uses the default, just like a fresh SimulatorConfig.
-static bool ConfigureLegacyFusion(Network::INetwork<> &network, const boost::json::value &config)
+// Validate fusion and routing together before changing a reused handle.
+static bool ConfigureLegacyRouting(Network::INetwork<> &network, const boost::json::value &config)
 {
-    const char *setting = "auto";
+    using namespace Simulators::RoutingConfig;
+    std::string strategy = "legacy";
+    bool enabled = false, legacy = false, branchRelease = false;
+    std::optional<bool> fusion;
+    double weight = 1.;
     if (config.is_object())
     {
         if (const auto *value = config.as_object().if_contains("gate_fusion"))
         {
             if (!value->is_bool())
                 return false;
-            setting = value->as_bool() ? "true" : "false";
+            fusion = value->as_bool();
         }
-    }
-    network.Configure("gate_fusion", setting);
-    return true;
-}
-
-static bool ConfigureLegacyRouting(Network::INetwork<> &network, const boost::json::value &config)
-{
-    using namespace Simulators::RoutingConfig;
-    std::string strategy = "legacy";
-    bool enabled = false, legacy = false;
-    double weight = 1.;
-    if (config.is_object())
-    {
         if (const auto *value = config.as_object().if_contains(kStrategy))
         {
             if (!value->is_string())
@@ -111,7 +102,7 @@ static bool ConfigureLegacyRouting(Network::INetwork<> &network, const boost::js
                 return false;
             }
         }
-        for (const auto &[key, target] : {std::pair{kVirtualBonds, &enabled}, std::pair{kLegacyCap, &legacy}})
+        for (const auto &[key, target] : {std::pair{kVirtualBonds, &enabled}, std::pair{kLegacyCap, &legacy}, std::pair{kFusionBranchRelease, &branchRelease}})
             if (const auto *value = config.as_object().if_contains(key))
             {
                 if (!value->is_bool())
@@ -127,7 +118,27 @@ static bool ConfigureLegacyRouting(Network::INetwork<> &network, const boost::js
                 return false;
         }
     }
+    if (branchRelease)
+    {
+        if (fusion == false)
+            return false;
+        const auto &candidates = network.GetSimulatorsSet();
+        if (!network.GetOptimizeSimulator() || candidates.empty())
+        {
+            const auto sim = network.GetSimulator();
+            if (!sim || !Simulators::SupportsNativeChainRouting(sim->GetType(), sim->GetSimulationType()))
+                return false;
+        }
+        else if (!std::all_of(candidates.begin(), candidates.end(),
+                              [](const auto &candidate) { return Simulators::SupportsNativeChainRouting(candidate.first, candidate.second); }))
+            return false;
+    }
+    network.Configure("gate_fusion", !fusion ? "auto" : *fusion ? "true" : "false");
     network.Configure(kStrategy, strategy.c_str());
+    if (branchRelease)
+        network.Configure(kFusionBranchRelease, "true");
+    else
+        network.RemoveConfiguration(kFusionBranchRelease);
     network.Configure(kVirtualBonds, enabled ? "true" : "false");
     network.Configure(kLegacyCap, legacy ? "true" : "false");
     network.Configure(kTruncationWeight, boost::json::serialize(weight).c_str());
@@ -961,7 +972,7 @@ extern "C"
         const auto configJson = Json::JsonParserMaestro<>::ParseString(jsonConfig);
         if (!ConfigureLegacyTrajectories(*network, configJson))
             return nullptr;
-        if (!ConfigureLegacyFusion(*network, configJson) || !ConfigureLegacyRouting(*network, configJson))
+        if (!ConfigureLegacyRouting(*network, configJson))
             return nullptr;
         if (!ConfigureLegacySeed(*network, configJson))
             return nullptr;
@@ -1179,7 +1190,7 @@ extern "C"
         const auto configJson = Json::JsonParserMaestro<>::ParseString(jsonConfig);
         if (!ConfigureLegacyTrajectories(*network, configJson))
             return nullptr;
-        if (!ConfigureLegacyFusion(*network, configJson) || !ConfigureLegacyRouting(*network, configJson))
+        if (!ConfigureLegacyRouting(*network, configJson))
             return nullptr;
         if (!ConfigureLegacySeed(*network, configJson))
             return nullptr;

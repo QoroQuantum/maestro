@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- QCSim and GPU MPS/MPO users can opt in to early release of fused chain
+  branches with `mps_fusion_branch_release=True`. This reduces routing work on
+  Anderson impurity circuits, including grouped Trotter layers and closing
+  one-qubit rotations. The default retains the existing fusion order.
+
+### Fixed
+
+- Windows C++ consumers can link the prepared-source observable clustering,
+  support packing and estimation group tightening functions.
+
 ## [0.3.19] - 2026-12-02
 
 ### Changed

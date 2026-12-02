@@ -104,6 +104,7 @@ inline const std::vector<Option> &Options()
         {"disable_optimized_swapping", "", "boolean", "routing"},
         {"lookahead_depth", "", "lookahead", "routing"},
         {"mps_routing_strategy", "mps_routing_strategy", "string", "cpu_routing"},
+        {Simulators::RoutingConfig::kFusionBranchRelease, Simulators::RoutingConfig::kFusionBranchRelease, "boolean", "native_routing"},
         {"mps_routing_virtual_bonds", "mps_routing_virtual_bonds", "boolean", "native_routing"},
         {"mps_routing_truncation_weight", "mps_routing_truncation_weight", "nonnegative", "native_routing"},
         {"mps_routing_legacy_cap", "mps_routing_legacy_cap", "boolean", "native_routing"},
@@ -198,7 +199,7 @@ inline bool Applies(const Option &option, const SimulatorConfig &config)
     if (family == "cpu_routing")
         return (mps || mpo) && backend == Backend::kQCSim;
     if (family == "native_routing")
-        return (mps || mpo) && (backend == Backend::kQCSim || gpu);
+        return Simulators::SupportsNativeChainRouting(backend, method);
     if (family == "routing")
         return mps || mpo;
     if (family == "mpo")
@@ -263,6 +264,12 @@ inline SimulatorConfig ParseConfig(const json::object &simulator, const char *de
                 match = &option;
         Require(match != nullptr, "Unknown simulator option: " + key);
         Require(seen.insert(match->name).second, "Duplicate option alias: " + key);
+        if (key == Simulators::RoutingConfig::kFusionBranchRelease)
+        {
+            // False is the default on every method. Validate an opt-in once the candidate list is known.
+            config.SetMpsFusionBranchRelease(Boolean(entry.value()));
+            continue;
+        }
         Supported(Applies(*match, config), "Option is unsupported by selected backend/method: " + key);
         const auto &value = entry.value();
         const std::string type(match->type), name(match->name), native(match->native_name);
@@ -450,6 +457,8 @@ inline SimulatorConfig ParseConfig(const json::object &simulator, const char *de
             config.optimization_candidates.emplace_back(parsed.simulator_type, parsed.simulation_type);
         }
     }
+    if (config.MpsFusionBranchRelease())
+        Supported(config.SupportsFusionBranchRelease(), "mps_fusion_branch_release requires QCSim or GPU MPS/MPO for every selected backend");
     config.Validate();
     return config;
 }

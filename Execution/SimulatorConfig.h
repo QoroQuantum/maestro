@@ -234,6 +234,33 @@ struct SimulatorConfig
     // overrides this member, as it does for optimize_circuit. The default is auto.
     std::optional<std::string> measurement_order;
 
+    // Both the typed and JSON interfaces use the same backend option, without
+    // adding a data member to this public configuration structure.
+    bool MpsFusionBranchRelease() const
+    {
+        if (native_options.empty())
+            return false;
+        static const std::string option = Simulators::RoutingConfig::kFusionBranchRelease;
+        const auto setting = native_options.find(option);
+        return setting != native_options.end() && Simulators::RoutingConfig::ParseFlag(setting->second);
+    }
+
+    void SetMpsFusionBranchRelease(bool enable)
+    {
+        if (enable)
+            native_options[Simulators::RoutingConfig::kFusionBranchRelease] = "true";
+        else
+            native_options.erase(Simulators::RoutingConfig::kFusionBranchRelease);
+    }
+
+    bool SupportsFusionBranchRelease() const
+    {
+        if (fixed_backend || optimization_candidates.empty())
+            return Simulators::SupportsNativeChainRouting(simulator_type, simulation_type);
+        return std::all_of(optimization_candidates.begin(), optimization_candidates.end(),
+                           [](const auto &candidate) { return Simulators::SupportsNativeChainRouting(candidate.first, candidate.second); });
+    }
+
     // Whether the configuration may run this backend and method. With
     // automatic selection a candidate list names every backend allowed and
     // replaces the requested pair (ConfigureNetwork); otherwise only the
@@ -248,6 +275,15 @@ struct SimulatorConfig
     // Throws std::invalid_argument for an unsupported combination or value.
     void Validate() const
     {
+        if (MpsFusionBranchRelease())
+        {
+            if (!SupportsFusionBranchRelease())
+                throw std::invalid_argument("mps_fusion_branch_release requires QCSim or GPU MPS/MPO for every selected backend");
+            const auto native = native_options.find("gate_fusion");
+            const bool fusionOff = native == native_options.end() ? gate_fusion == false : (native->second == "false" || native->second == "0");
+            if (fusionOff)
+                throw std::invalid_argument("mps_fusion_branch_release requires gate_fusion to be enabled");
+        }
         if ((simulator_type == Simulators::SimulatorType::kCompositeQCSim
 #ifndef NO_QISKIT_AER
              || simulator_type == Simulators::SimulatorType::kCompositeQiskitAer
@@ -864,6 +900,8 @@ inline std::shared_ptr<Network::INetwork<double>> ConfigureNetwork(unsigned long
         return nullptr;
 
     network->Configure("gate_fusion", !config.gate_fusion ? "auto" : *config.gate_fusion ? "true" : "false");
+    if (!config.native_options.count(Simulators::RoutingConfig::kFusionBranchRelease))
+        network->RemoveConfiguration(Simulators::RoutingConfig::kFusionBranchRelease);
     network->SetOptimizeSimulator(!config.fixed_backend);
     network->Configure("counts_policy", config.counts_policy.c_str());
     network->Configure("terminal_channel_policy", config.terminal_channel_policy.c_str());

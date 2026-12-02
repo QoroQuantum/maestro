@@ -78,6 +78,7 @@ const char *const kConfigFields[] = {
     "extended_stabilizer_norm_estimation_samples",
     "extended_stabilizer_norm_estimation_repetitions",
     "gate_fusion",
+    "mps_fusion_branch_release",
     "enable_causal_cone_reduction",
     "enable_observable_clustering",
     "max_cluster_qubits",
@@ -154,7 +155,7 @@ void bind_config(nb::module_ &m)
            std::optional<double> mps_routing_truncation_weight, std::optional<std::string> mps_routing_strategy, std::optional<size_t> min_cluster_qubits,
            std::optional<double> observable_error_tolerance, bool enable_sampling_reduction, bool allow_reset_marginalization, std::string counts_policy,
            bool fixed_backend, std::vector<std::pair<Simulators::SimulatorType, Simulators::SimulationType>> optimization_candidates,
-           std::string terminal_channel_policy, std::string measurement_order, bool optimize_circuit) {
+           std::string terminal_channel_policy, std::string measurement_order, bool optimize_circuit, bool mps_fusion_branch_release) {
             SimulatorConfig config;
             config.simulator_type = simulator_type;
             config.simulation_type = simulation_type;
@@ -193,6 +194,7 @@ void bind_config(nb::module_ &m)
             config.extended_stabilizer_norm_estimation_samples = extended_stabilizer_norm_estimation_samples;
             config.extended_stabilizer_norm_estimation_repetitions = extended_stabilizer_norm_estimation_repetitions;
             config.gate_fusion = gate_fusion;
+            config.SetMpsFusionBranchRelease(mps_fusion_branch_release);
             config.enable_causal_cone_reduction = enable_causal_cone_reduction;
             config.enable_observable_clustering = enable_observable_clustering;
             config.max_cluster_qubits = max_cluster_qubits;
@@ -236,7 +238,17 @@ void bind_config(nb::module_ &m)
         "allow_reset_marginalization"_a = defaults.allow_reset_marginalization, "counts_policy"_a = defaults.counts_policy,
         "fixed_backend"_a = defaults.fixed_backend, "optimization_candidates"_a = defaults.optimization_candidates,
         "terminal_channel_policy"_a = defaults.terminal_channel_policy, "measurement_order"_a = "auto",
-        "optimize_circuit"_a.noconvert() = defaults.optimize_circuit);
+        "optimize_circuit"_a.noconvert() = defaults.optimize_circuit, "mps_fusion_branch_release"_a.noconvert() = false);
+
+    config_class.def_prop_rw(
+        "mps_fusion_branch_release", &SimulatorConfig::MpsFusionBranchRelease,
+        [](SimulatorConfig &config, bool enabled) {
+            auto next = config;
+            next.SetMpsFusionBranchRelease(enabled);
+            next.Validate();
+            config = std::move(next);
+        },
+        nb::for_setter(SetterArg<false, bool>()), "Allow QCSim and GPU MPS/MPO fusion to release completed chain branches early. Requires gate fusion.");
 
     BindConfigField(config_class, "optimization_candidates", &SimulatorConfig::optimization_candidates,
                     "With fixed_backend=False, the (SimulatorType, SimulationType) pairs automatic selection may choose from, "

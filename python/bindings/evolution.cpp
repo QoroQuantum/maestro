@@ -84,8 +84,7 @@ nb::dict incremental_evolve_core(std::shared_ptr<Circuits::Circuit<double>> init
         // Apply delta trotter steps — release GIL for heavy computation
         {
             nb::gil_scoped_release release;
-            for (int s = current_step; s < target_step; ++s)
-                evolution.Step(s, simulator, opState, current_max_bond_dim);
+            evolution.Advance(current_step, target_step, simulator, opState, current_max_bond_dim);
         }
         current_step = target_step;
 

@@ -26,6 +26,15 @@ print(config.simulation_type, config.max_bond_dimension, config.seed)
 The constructor takes every option by keyword only.
 {ref}`py_key_options` lists the handful most people set.
 
+On Anderson impurity chain sweeps, `mps_fusion_branch_release=True` allows
+a repeated two-qubit interaction at the end of a branch to finish before a
+disjoint gate moves its qubits. This applies to incremental evolution,
+estimation and execution. For whole-circuit estimation and execution, the
+scheduler sees the gates in the order chosen by the circuit and layout
+optimizers. Interleaving branches or using a single controlled phase per
+coupling can leave the gate order unchanged. Compare runtime and
+peak bond dimension on the circuit and gate encoding you intend to run.
+
 (simulatorconfig-options)=
 ## All SimulatorConfig options
 
@@ -43,6 +52,7 @@ The constructor takes every option by keyword only.
 | `gpu_device` | `int` or `None` | `None` | CUDA device for single-GPU execution (GPU access only) |
 | `distributed_options` | `dict[str, str]` | `{}` | Settings for `DistributedGpu` and `DistributedMpiGpu`, such as `distributed_devices`, `distributed_global_qubits`, `mpi_communicator` and `mpi_p2p_bits` (GPU access only). See {doc}`/user-guide/scaling`. |
 | `gate_fusion` | `bool` or `None` | `None` | Fuse compatible gates. `None` uses each backend's default: on, except CPU statevectors below 11 qubits and CPU density matrices below 5. Truncated MPS/MPO results can change. |
+| `mps_fusion_branch_release` | `bool` | `False` | Finish a fused chain-branch interaction before a disjoint gate moves its qubits. `True` requires gate fusion and QCSim or GPU MPS/MPO for every selected backend. `False` is valid for any backend. Early release can speed up chain sweeps, slow down other circuits, and change truncated observables. |
 | `disable_optimized_swapping` | `bool` | `False` | Turn off swap-cost and initial qubit-map optimization |
 | `lookahead_depth` | `int` | `-1` | Swap optimization lookahead depth; `-1` uses the default |
 | `mps_routing_strategy` | `str` or `None` | `None` | CPU MPS/MPO routing: `"legacy"` (default) or opt-in `"combined"`. An explicit lookahead overrides it. |

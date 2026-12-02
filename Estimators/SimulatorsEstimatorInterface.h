@@ -62,7 +62,7 @@ template <typename Time = Types::time_type> class SimulatorsEstimatorInterface
             if (suffixMask.empty())
                 sim->SetUpcomingGates({}); // The whole prefix was executed.
             else
-                sim->SetUpcomingGates(dcirc->RemoveExecutedOperations(suffixMask)->GetOperations());
+                sim->SetUpcomingGatesThroughFlush(dcirc->RemoveExecutedOperations(suffixMask)->GetOperations());
             sim->SaveState();
         }
     }

@@ -1480,6 +1480,15 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
             return;
         }
 
+        // A fresh run normally has no branch-release setting to reset. Avoid copying
+        // every network and simulator option on that path, including for non-chain runs.
+        if (std::string_view(key) == Simulators::RoutingConfig::kFusionBranchRelease)
+        {
+            static const std::string option = Simulators::RoutingConfig::kFusionBranchRelease;
+            if (!configuration.GetConfigMap().count(option) && (!simulator || !simulator->GetExplicitConfigMap().count(option)))
+                return;
+        }
+
         // Settings made directly on the simulator survive the re-creation: it
         // gets them from the network's configuration.
         configuration = EffectiveConfiguration();
@@ -3036,9 +3045,10 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
                                   bool freshRegister) const override
     {
         const auto method = sim->GetSimulationType();
-        if ((method != Simulators::SimulationType::kMatrixProductState && method != Simulators::SimulationType::kMatrixProductOperator) ||
-            !sim->SupportsMPSSwapOptimization())
+        if (method != Simulators::SimulationType::kMatrixProductState && method != Simulators::SimulationType::kMatrixProductOperator)
             return false;
+        if (!sim->SupportsMPSSwapOptimization())
+            return freshRegister && circuit && circuit->HasFusionBranchReleases(*sim);
 
         const auto qubits = sim->GetNumberOfQubits();
         bool prepared = false;
@@ -3063,7 +3073,9 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
             sim->SetLookaheadDepth(0);
             sim->SetLookaheadDepthWithHeuristic(0);
         }
-        return prepared;
+        // A local release needs the actual prefix even below the layout threshold.
+        // The caller installs that prefix and drops it before saving the checkpoint.
+        return prepared || (freshRegister && circuit && circuit->HasFusionBranchReleases(*sim));
     }
 
     void SetMPSOptimizationBondDimensionThreshold(size_t threshold) override
@@ -3842,7 +3854,8 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
         return result;
     }
 
-    // Returns whether the planner prepared a gate window for this circuit.
+    // Returns whether layout/lookahead planning ran. Checkpoint callers bind
+    // their actual source operations after planning on a private circuit copy.
     // minLayoutGain: above zero, the predicted gain a searched layout needs to replace index order
     // (a line placed along the chain needs none: it is exact).
     bool OptimizeMPSInitialQubitsMap(const std::shared_ptr<Simulators::ISimulator> &sim, const std::shared_ptr<Circuits::Circuit<Time>> &dcirc, size_t nrQubits,
@@ -3890,7 +3903,7 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
                     // A suffix keeps its source order. The sampler installs the
                     // executed window after restore; only fusion needs a view now.
                     if (freshRegister || sim->IsGateFusionEnabled())
-                        sim->SetUpcomingGates(dcirc->GetOperations());
+                        sim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                     // Measurements and resets enter the model of a backend that reports them (the QCSim chains).
                     const bool tracksDisentangling = sim->GetType() == Simulators::SimulatorType::kQCSim;
                     const bool circuitHasDisentangle =
@@ -3984,7 +3997,7 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
                         // The CPU window installed before layout planning has not
                         // changed. Its routing setters already refresh the plan.
                         if (freshRegister && sim->GetType() != Simulators::SimulatorType::kQCSim)
-                            sim->SetUpcomingGates(dcirc->GetOperations());
+                            sim->SetUpcomingGatesThroughFlush(dcirc->GetOperations());
                     }
                     return true;
                 }

@@ -26,6 +26,7 @@
 #include <numeric>
 #include <set>
 
+#include "../Simulators/Fusion/CompletedPairs.h"
 #include "Operations/Conditional.h"
 #include "Operations/Delay.h"
 #include "Operations/Operations.h"
@@ -182,13 +183,34 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
     {
         if (!sim)
             return;
-
         for (const auto &op : operations)
             ExecuteOperation(op, sim, state, curMaxBondDim);
-        if (sim->IsGateFusionEnabled())
-            sim->FlushPendingGates();
-        if (curMaxBondDim)
-            *curMaxBondDim = std::max(*curMaxBondDim, sim->GetExecutedMaxBondDimension());
+        FinishPhysicalOperations(sim, curMaxBondDim);
+    }
+
+    bool HasFusionBranchReleases(const Simulators::ISimulator &sim) const
+    {
+        return Simulators::UsesTwoSiteChainFusion(sim) && !Simulators::CompletedPairReleases(operations, sim.SwapGatesRelabelQubits()).empty();
+    }
+
+    // Release positions are sorted by source index. Between them the ordinary
+    // execution loop runs without consulting a schedule on each gate.
+    void ExecuteWithFusionReleases(const std::shared_ptr<Simulators::ISimulator> &sim, OperationState &state, size_t *curMaxBondDim,
+                                   const std::vector<std::pair<size_t, Types::qubit_t>> &completedPairs) const
+    {
+        if (!sim)
+            return;
+
+        auto op = operations.begin();
+        for (const auto &[lastUse, qubit] : completedPairs)
+        {
+            for (; op != operations.end() && static_cast<size_t>(op - operations.begin()) <= lastUse; ++op)
+                ExecuteOperation(*op, sim, state, curMaxBondDim);
+            sim->FlushCompletedFusionPair(qubit);
+        }
+        for (; op != operations.end(); ++op)
+            ExecuteOperation(*op, sim, state, curMaxBondDim);
+        FinishPhysicalOperations(sim, curMaxBondDim);
     }
 
     /**
@@ -2458,14 +2480,21 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
         // prefix. Plan the order that actually runs instead: the operations
         // executed here first, then the deferred ones.
         bool planExecutionOrder = sim && sim->IsGateFusionEnabled() && sim->IsRoutingLookaheadEnabled() && sim->GetGatesCounter() == 0;
+        const bool releasePrefix = sim && Simulators::UsesTwoSiteChainFusion(*sim);
         std::vector<bool> mask;
-        if (planExecutionOrder)
+        if (planExecutionOrder || releasePrefix)
         {
             OperationState dryState(state);
             mask = ExecuteNonMeasurements(nullptr, dryState, nullptr, exactChannels, contiguousPrefix);
-            planExecutionOrder = std::find(mask.begin(), mask.end(), true) != mask.end() && std::find(mask.begin(), mask.end(), false) != mask.end();
+            planExecutionOrder =
+                planExecutionOrder && std::find(mask.begin(), mask.end(), true) != mask.end() && std::find(mask.begin(), mask.end(), false) != mask.end();
         }
-        if (planExecutionOrder)
+        if (releasePrefix && mask.empty())
+        {
+            if (!Simulators::CompletedPairReleases(operations, sim->SwapGatesRelabelQubits()).empty())
+                sim->SetUpcomingGatesThroughFlush(operations);
+        }
+        else if (planExecutionOrder || releasePrefix)
         {
             const size_t dif = operations.size() - mask.size();
             OperationsVector ordered(operations.begin(), operations.begin() + dif);
@@ -2473,10 +2502,21 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
             for (size_t i = dif; i < operations.size(); ++i)
                 if (mask[i - dif])
                     ordered.emplace_back(operations[i]);
-            for (size_t i = dif; i < operations.size(); ++i)
-                if (!mask[i - dif])
-                    ordered.emplace_back(operations[i]);
-            sim->SetUpcomingGates(ordered);
+            // This call flushes the shared prefix before deferred shots run.
+            // Only gates actually submitted before that flush may justify a release.
+            if (releasePrefix && !Simulators::CompletedPairReleases(ordered, sim->SwapGatesRelabelQubits()).empty())
+            {
+                sim->SetUpcomingGatesThroughFlush(ordered);
+                planExecutionOrder = true;
+            }
+            else if (planExecutionOrder || (releasePrefix && !Simulators::CompletedPairReleases(operations, sim->SwapGatesRelabelQubits()).empty()))
+            {
+                for (size_t i = dif; i < operations.size(); ++i)
+                    if (!mask[i - dif])
+                        ordered.emplace_back(operations[i]);
+                sim->SetUpcomingGates(ordered);
+                planExecutionOrder = true;
+            }
         }
 
         std::vector<bool> executedOps;
@@ -3436,23 +3476,31 @@ template <typename Time = Types::time_type> class Circuit : public IOperation<Ti
             ApplyPhase(*sim, phase);
     }
 
+    static void FinishPhysicalOperations(const std::shared_ptr<Simulators::ISimulator> &sim, size_t *curMaxBondDim)
+    {
+        if (sim->IsGateFusionEnabled())
+            sim->FlushPendingGates();
+        if (curMaxBondDim)
+            *curMaxBondDim = std::max(*curMaxBondDim, sim->GetExecutedMaxBondDimension());
+    }
+
     static void ExecuteOperation(const OperationPtr &op, const std::shared_ptr<Simulators::ISimulator> &sim, OperationState &state, size_t *curMaxBondDim)
     {
         const auto type = op->GetType();
-        const bool fusion = sim->IsGateFusionEnabled();
+        const bool mayFlush = type != OperationType::kGate && sim->IsGateFusionEnabled();
         // A delay changes no state, so it need not end the operations held back
         // for fusion; the simulator says whether it can step over one.
-        if (fusion && type == OperationType::kDelay && sim->SkipIdleOperation())
+        if (mayFlush && type == OperationType::kDelay && sim->SkipIdleOperation())
         {
             op->Execute(sim, state);
             return;
         }
         // A simulator that fuses channels takes them into its pending operations.
-        const bool boundary = fusion && type != OperationType::kGate && !(type == OperationType::kQuantumChannel && sim->FusesQuantumChannels());
-        const auto sourcePosition = sim->GetGatesCounter();
+        const bool boundary = mayFlush && !(type == OperationType::kQuantumChannel && sim->FusesQuantumChannels());
+        const auto sourcePosition = boundary ? sim->GetGatesCounter() : 0;
         if (boundary)
             sim->FlushPendingGates();
-        if (op->GetType() == OperationType::kComposite)
+        if (type == OperationType::kComposite)
         {
             // Reset classical bits once at the start of the shot, not when entering
             // a nested circuit: its conditions and writes share the enclosing state.
