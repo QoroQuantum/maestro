@@ -384,16 +384,24 @@ void bind_api(nb::module_ &m)
     m.def(
         "batch_estimate",
         [](const nb::object &circuits, const nb::object &observables, const SimulatorConfig &config, const std::string &execution_mode, size_t max_workers,
-           size_t memory_budget_mb, const nb::object &parameter_sets) {
-            const MaestroExecution::BatchEstimationOptions options{execution_mode, max_workers, memory_budget_mb};
+           std::optional<size_t> memory_budget_mb, const nb::object &parameter_sets, const nb::object &seeds) {
+            const MaestroExecution::BatchEstimationOptions options{execution_mode, max_workers,
+                                                                   memory_budget_mb ? *memory_budget_mb : Utils::MachineTrajectoryBudgetMB()};
             options.Validate();
             config.Validate();
             const auto batch = ParseEstimationBatch(circuits, observables, parameter_sets, max_workers);
+            std::vector<std::optional<uint64_t>> row_seeds;
+            if (!seeds.is_none())
+            {
+                row_seeds = nb::cast<std::vector<std::optional<uint64_t>>>(seeds);
+                if (row_seeds.size() != batch.circuits.size())
+                    throw nb::value_error("seeds needs one entry per circuit.");
+            }
 
             MaestroExecution::BatchEstimationResult result;
             {
                 nb::gil_scoped_release release;
-                result = MaestroExecution::EstimateCircuitBatch(batch.circuits, batch.terms, config, options);
+                result = MaestroExecution::EstimateCircuitBatch(batch.circuits, batch.terms, config, options, row_seeds);
             }
             nb::dict out;
             out["expectation_values"] = nb::cast(result.values);
@@ -407,7 +415,7 @@ void bind_api(nb::module_ &m)
             return out;
         },
         "circuits"_a, "observables"_a, "config"_a = SimulatorConfig{}, nb::kw_only(), "execution_mode"_a = "auto", "max_workers"_a = 0,
-        "memory_budget_mb"_a = 1024, "parameter_sets"_a = nb::none(),
+        "memory_budget_mb"_a = nb::none(), "parameter_sets"_a = nb::none(), "seeds"_a = nb::none(),
         "Expectation values of independent circuits, returned in input order.\n\n"
         "Eligible QCSim CPU circuits share a pool of exact statevector cone jobs. "
         "Other work uses the ordinary estimator with bounded concurrency and its configured accuracy. "
@@ -420,10 +428,13 @@ void bind_api(nb::module_ &m)
         "per-term cones for eligible circuits, including when config disables causal-cone reduction.\n"
         "    max_workers: Upper bound on workers. Zero selects automatic concurrency. Fallback runs serially "
         "when a possible method has no memory estimate. MPS and MPO use the register width and any configured bond cap.\n"
-        "    memory_budget_mb: State/workspace budget in MiB (default 1024), capped by an explicit trajectory_max_memory_mb. "
+        "    memory_budget_mb: State/workspace budget in MiB (default half the machine's memory), capped by an explicit "
+        "trajectory_max_memory_mb. "
         "A planned dense statevector or density matrix must fit even with one worker. Workspace and non-dense estimates "
         "can limit concurrency to one. Actual process memory can exceed the budget.\n"
-        "    parameter_sets: Dictionaries binding QASM3 input names, in result order.\n\n"
+        "    parameter_sets: Dictionaries binding QASM3 input names, in result order.\n"
+        "    seeds: Optional per-circuit simulation seeds, in result order. Each entry replaces config.seed; "
+        "None requests fresh randomness for that circuit.\n\n"
         "Returns:\n"
         "    dict with expectation_values (one list per circuit), time_taken (native estimation seconds), "
         "batched_jobs (distinct cone executions), batched_terms (observable entries evaluated by those jobs), "

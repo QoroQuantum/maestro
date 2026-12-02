@@ -6,6 +6,7 @@
 #pragma once
 
 #include "../Circuit/Circuit.h"
+#include "../Utils/SystemMemory.h"
 #include "Transforms/Export.h"
 
 #include <functional>
@@ -91,7 +92,7 @@ struct BatchEstimationOptions
     std::string execution_mode = "auto";
     size_t max_workers = 0;
     // Each planned dense register must fit. Other estimates limit fallback concurrency.
-    size_t memory_budget_mb = 1024;
+    size_t memory_budget_mb = Utils::MachineTrajectoryBudgetMB();
     MAESTRO_TRANSFORM_API void Validate() const;
 };
 
@@ -114,7 +115,8 @@ struct BatchEstimationResult
 // fallback when exact statevector cones are cheaper; whole disables cones.
 MAESTRO_TRANSFORM_API BatchEstimationResult EstimateCircuitBatch(const std::vector<std::shared_ptr<Circuits::Circuit<double>>> &circuits,
                                                                  const std::vector<std::vector<std::string>> &observables, const SimulatorConfig &config,
-                                                                 const BatchEstimationOptions &options = {});
+                                                                 const BatchEstimationOptions &options = {},
+                                                                 const std::vector<std::optional<uint64_t>> &seeds = {});
 
 using NetworkExpectationEvaluator = std::function<std::vector<double>(const std::shared_ptr<Circuits::Circuit<double>> &, const std::vector<std::string> &)>;
 MAESTRO_TRANSFORM_API SimulatorConfig NetworkEstimateConfig(const Network::INetwork<double> &network);
