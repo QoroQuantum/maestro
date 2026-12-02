@@ -21,7 +21,8 @@ out=$2
 : "${VERSION:?}" "${COMMIT:?}" "${AER:?}"
 jobs=${JOBS:-2}
 arch=$(uname -m)
-boost_version=1.90.0
+scripts=$(dirname "$(realpath "$0")")
+boost_version=$("$scripts/install_boost.sh" --print)
 name="maestro-c-${VERSION}-linux-${arch}"
 build=/tmp/maestro-build
 stage="/tmp/stage/${name}"
@@ -31,14 +32,7 @@ dnf install -y openblas-devel lapack-devel
 pipx install cmake
 pipx install ninja
 export PATH="$HOME/.local/bin:/opt/_internal/pipx/venvs/cmake/bin:$PATH"
-boost_dir="boost_${boost_version//./_}"
-curl -sSfL --retry 5 "https://archives.boost.io/release/${boost_version}/source/${boost_dir}.tar.gz" -o /tmp/boost.tgz
-tar -xzf /tmp/boost.tgz -C /tmp
-(
-    cd "/tmp/${boost_dir}"
-    ./bootstrap.sh --prefix=/usr/local
-    ./b2 -j"$(nproc)" -d0 --with-program_options --with-json --with-container --with-serialization install
-)
+"$scripts/install_boost.sh" /usr/local
 echo "::endgroup::"
 
 echo "::group::Build Maestro (Qiskit Aer ${AER})"

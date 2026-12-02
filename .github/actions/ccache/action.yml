@@ -1,0 +1,40 @@
+name: ccache
+description: >-
+  Restores a ccache directory from the newest cache with the same key, or saves
+  it. Only main saves, so pull requests and releases build from main's cache.
+
+inputs:
+  mode:
+    description: restore or save
+    required: true
+  path:
+    description: The ccache directory
+    required: true
+  key:
+    description: Cache key prefix; one per compiler toolchain
+    required: true
+  restored:
+    description: For save, the restore step's cache-hit output; an exact hit is not saved again
+    default: "false"
+
+outputs:
+  cache-hit:
+    description: Whether the restore matched this commit's key exactly
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - id: restore
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}-${{ github.sha }}
+        restore-keys: ${{ inputs.key }}-
+
+    - if: inputs.mode == 'save' && github.ref == 'refs/heads/main' && inputs.restored != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}-${{ github.sha }}

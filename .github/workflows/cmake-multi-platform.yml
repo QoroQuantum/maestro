@@ -31,10 +31,30 @@ on:
         default: base
 
 env:
-  QCSIM_VERSION: "396e11184c29f3cf4abf3ce2cec1da6ccc58ee84"
   CCACHE_DIR: ${{ github.workspace }}/.ccache
 
 jobs:
+  # Runs the pre-commit hooks (clang-format among them) on the files a pull request changes.
+  pre-commit:
+    name: Pre-commit checks (C++)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+    - name: Check out repository
+      uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+
+    - name: Set up Python
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.11"
+
+    - name: Run pre-commit
+      uses: pre-commit/action@v3.0.1
+      with:
+        extra_args: --from-ref ${{ github.event.pull_request.base.sha }} --to-ref ${{ github.event.pull_request.head.sha }}
+
   linux:
     name: Linux
     if: inputs.platform != 'windows'
@@ -52,31 +72,32 @@ jobs:
     - name: Checkout Repo
       uses: actions/checkout@v5
 
-    # The Qiskit Aer revision CMake pins (FetchContent GIT_TAG): CI builds the
-    # same one, and the dependency cache is keyed by it.
-    - name: Read the pinned Qiskit Aer revision
-      run: echo "AER_VERSION=$(.github/scripts/fetch_pinned_aer.sh --print)" >> "$GITHUB_ENV"
+    # CI builds the revisions CMake pins (FetchContent GIT_TAG), and the
+    # dependency cache is keyed by them.
+    - name: Read the pinned dependency revisions
+      run: |
+        for dep in qcsim json aer; do
+          echo "PIN_$dep=$(.github/scripts/fetch_pinned.sh "$dep" --print)" >> "$GITHUB_ENV"
+        done
 
     # 1. CACHE GIT DEPENDENCIES (QCSim/JSON/AER)
     - name: Cache Git Dependencies
-      id: cache-git-deps
       uses: actions/cache@v5
       with:
         path: |
           QCSim
           json
           qiskit-aer
-        key: ${{ runner.os }}-git-deps-qcsim${{ env.QCSIM_VERSION }}-aer${{ env.AER_VERSION }}-json3.11.2
+        key: ${{ runner.os }}-git-deps-qcsim${{ env.PIN_qcsim }}-aer${{ env.PIN_aer }}-json${{ env.PIN_json }}
 
-    # 2. SETUP CCACHE (only main saves; PRs and releases restore main's cache)
+    # 2. SETUP CCACHE
     - name: Restore ccache
       id: restore-ccache
-      uses: actions/cache/restore@v5
+      uses: ./.github/actions/ccache
       with:
+        mode: restore
         path: .ccache
-        key: ccache-${{ runner.os }}-${{ github.sha }}
-        restore-keys: |
-          ccache-${{ runner.os }}-
+        key: ccache-${{ runner.os }}
 
     - name: Configure ccache
       run: |
@@ -87,10 +108,9 @@ jobs:
     # 3. DOWNLOAD DYNAMIC DEPENDENCIES (shallow clones, only if not cached)
     - name: Download Dependencies (QCSim, JSON, AER)
       run: |
-        if [ ! -d QCSim ]; then git clone https://github.com/QoroQuantum/QCSim.git; fi
-        cd QCSim && git checkout ${{ env.QCSIM_VERSION }} && cd ..
-        [ -d json ] || git clone --depth 1 --branch v3.11.2 https://github.com/nlohmann/json.git
-        .github/scripts/fetch_pinned_aer.sh qiskit-aer
+        .github/scripts/fetch_pinned.sh qcsim QCSim
+        .github/scripts/fetch_pinned.sh json json
+        .github/scripts/fetch_pinned.sh aer qiskit-aer
 
     # 4. BUILD WITH CCACHE + NINJA
     - name: Run CMake
@@ -122,11 +142,12 @@ jobs:
 
     # Saved before the tests, so a failing test doesn't cost the next run its cache.
     - name: Save ccache
-      if: github.ref == 'refs/heads/main' && steps.restore-ccache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
+      uses: ./.github/actions/ccache
       with:
+        mode: save
         path: .ccache
-        key: ccache-${{ runner.os }}-${{ github.sha }}
+        key: ccache-${{ runner.os }}
+        restored: ${{ steps.restore-ccache.outputs.cache-hit }}
 
     # 5. TESTS
     - name: Run Python tests (bindings, adjoint, noise, sampling and Sinter)
@@ -138,7 +159,7 @@ jobs:
         # The Sinter tests skip themselves when stim or sinter is missing; fail instead.
         python -c "import stim, sinter, pymatching"
         PYTHONPATH=$PWD python .github/scripts/check_tensor_wheel.py
-        python -m pytest tests/python/test_bindings.py tests/python/test_adjoint.py tests/python/test_expectation_batches.py tests/python/test_batch_estimate.py tests/python/test_lightcone_report.py tests/python/test_pauli_propagation_config.py tests/python/test_truncation_config.py tests/python/test_sinter.py tests/python/test_sinter_clifford_gates.py tests/python/test_sampling_*.py -q -rs
+        PYTHONPATH=$PWD python .github/scripts/run_python_tests.py ci
 
     - name: Build the Python docs
       # Pages with code run against the module built above, and any Sphinx
@@ -190,8 +211,10 @@ jobs:
       with:
         python-version: "3.12"
 
+    # With nanobind installed CMake builds the bindings as the wheels do (split
+    # mode, so the module needs nanobind-backend) instead of cloning nanobind.
     - name: Install Python test dependencies
-      run: python -m pip install pytest numpy
+      run: python -m pip install pytest numpy "nanobind>=3.1" nanobind-backend
 
     - name: Cache Boost
       id: cache-boost
@@ -230,4 +253,6 @@ jobs:
     - name: Run adjoint, batch estimation and sampling Python tests
       run: |
         Copy-Item build/Release/maestro*.pyd maestro/
-        python -c "import glob, os, pytest; dll_dirs = [os.add_dll_directory(os.path.abspath('build/bin')), os.add_dll_directory(os.path.join(os.environ['BOOST_ROOT'], 'bin'))]; raise SystemExit(pytest.main(['tests/python/test_adjoint.py', 'tests/python/test_batch_estimate.py', 'tests/python/test_pauli_propagation_config.py', *sorted(glob.glob('tests/python/test_sampling_*.py')), '-q', '-rs']))"
+        $env:PYTHONPATH = $PWD.Path
+        $env:TEST_DLL_DIRS = "$((Resolve-Path build/bin).Path);$env:BOOST_ROOT\bin"
+        python .github/scripts/run_python_tests.py windows

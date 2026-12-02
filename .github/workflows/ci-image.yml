@@ -5,6 +5,7 @@ on:
     branches: [ "main" ]
     paths:
       - .github/ci.Dockerfile
+      - .github/scripts/install_boost.sh
       - .github/workflows/ci-image.yml
   workflow_dispatch:
 

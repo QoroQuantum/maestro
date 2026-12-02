@@ -66,34 +66,20 @@ then
     rm eigen.tgz
 fi
 
-if [ ! -d boost_1_89_0 ]
-then
-    curl https://archives.boost.io/release/1.89.0/source/boost_1_89_0.tar.gz --output boost.tgz
-    tar -xzvf boost.tgz
-    rm boost.tgz
-fi
-cd boost_1_89_0
-./bootstrap.sh --prefix=.
-./b2 -j${NPROC} --with-program_options --with-json --with-container --with-serialization --prefix=. install
-cd ..
+../.github/scripts/install_boost.sh "$PWD/boost"
 
 if [ -z "${NO_QISKIT_AER}" ]; then
     if ! check_lblas; then
         install_blas
     fi
 
-	if [ ! -d json ]
-	then
-		git clone https://github.com/nlohmann/json.git
-	fi
-
-
-	# The revision CMakeLists.txt pins, also when an older checkout is here.
-	../.github/scripts/fetch_pinned_aer.sh qiskit-aer
+	# The revisions CMakeLists.txt pins, also when an older checkout is here.
+	../.github/scripts/fetch_pinned.sh json json
+	../.github/scripts/fetch_pinned.sh aer qiskit-aer
 fi
 
 export EIGEN5_INCLUDE_DIR=$PWD/eigen-5.0.0
-export BOOST_ROOT=$PWD/boost_1_89_0
+export BOOST_ROOT=$PWD/boost
 export JSON_INCLUDE_DIR=$PWD/json/single_include
 export AER_INCLUDE_DIR=$PWD/qiskit-aer/src
 

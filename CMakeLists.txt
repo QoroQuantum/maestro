@@ -146,6 +146,8 @@ if(NOT DEFINED EIGEN5_INCLUDE_DIR)
             eigen
             URL https://gitlab.com/libeigen/eigen/-/archive/5.0.0/eigen-5.0.0.tar.gz
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+            # A stalled download fails instead of hanging the configure step.
+            INACTIVITY_TIMEOUT 60
         )
         FetchContent_GetProperties(eigen)
         if(NOT eigen_POPULATED)
