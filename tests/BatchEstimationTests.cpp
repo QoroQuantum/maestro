@@ -420,6 +420,12 @@ void TestPathChoice()
     Require(whole.fallback_circuits == 1 && whole.batched_jobs == 0, "A small register ran its cones");
     RequireClose(whole.values, EstimateEach({six_qubits}, {terms}, config), 1e-10, "Small register differs");
 
+    // Hundreds of terms, as in a molecular Hamiltonian: planning stops once the whole run wins.
+    const auto many_terms = RandomTerms(6, 400, rng);
+    const auto many = MaestroExecution::EstimateCircuitBatch({six_qubits, six_qubits}, {many_terms, many_terms}, config);
+    Require(many.fallback_circuits == 2 && many.batched_jobs == 0, "A small register with many terms ran its cones");
+    RequireClose(many.values, EstimateEach({six_qubits, six_qubits}, {many_terms, many_terms}, config), 1e-10, "Many-term small register differs");
+
     // Deep brickwork under an exact MPS bound: one MPS run is cheaper than 16-qubit cones.
     const int n = 60;
     const auto deep = ParseQasm(BrickworkQasm(n, 8, rng));

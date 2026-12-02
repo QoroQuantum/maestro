@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows C++ consumers can link the prepared-source observable clustering,
   support packing and estimation group tightening functions.
 
+## [0.3.19] - 2026-12-02
+
+### Changed
+
+- Automatic batch estimation stops tracing observable cones once a single
+  whole-circuit run is cheaper, so many-term observables on small dense
+  registers no longer pay for cones they discard.
+
 ## [0.3.18] - 2026-12-01
 
 ### Added
@@ -1597,7 +1605,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pre-commit hooks with clang-format code formatting
 - `CITATION.cff`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `INSTALL.md`
 
-[Unreleased]: https://github.com/QoroQuantum/maestro/compare/v0.3.18...HEAD
+[Unreleased]: https://github.com/QoroQuantum/maestro/compare/v0.3.19...HEAD
+[0.3.19]: https://github.com/QoroQuantum/maestro/compare/v0.3.18...v0.3.19
 [0.3.18]: https://github.com/QoroQuantum/maestro/compare/v0.3.17...v0.3.18
 [0.3.17]: https://github.com/QoroQuantum/maestro/compare/v0.3.16...v0.3.17
 [0.3.16]: https://github.com/QoroQuantum/maestro/compare/v0.3.15...v0.3.16

@@ -312,7 +312,9 @@ void PlanCircuitJobs(CircuitJobs &plan, const ConeSource &source, const std::vec
 {
     const auto &unresolved = plan.fallback_terms;
     TracedJobs selected;
-    const bool pack = mode == "auto" && config.enable_observable_clustering && config.simulation_type == Simulators::SimulationType::kStatevector;
+    const bool automatic = mode == "auto";
+    const auto full = automatic ? FullRunCost(source, unresolved.size(), config) : std::nullopt;
+    const bool pack = automatic && config.enable_observable_clustering && config.simulation_type == Simulators::SimulationType::kStatevector;
     std::vector<std::vector<size_t>> supports;
     for (const auto t : unresolved)
     {
@@ -325,11 +327,12 @@ void PlanCircuitJobs(CircuitJobs &plan, const ConeSource &source, const std::vec
                 support.push_back(entry.first);
         }
         selected.Add(source, std::move(cone), {t}, cone_limit);
-    }
-    if (mode == "auto" && !selected.row.jobs.empty())
-    {
-        if (const auto full = FullRunCost(source, unresolved.size(), config); full && (!selected.row.fallback_terms.empty() || *full < selected.work))
+        // Cone work only grows, so the whole run has already won.
+        if (full && (!selected.row.fallback_terms.empty() || *full < selected.work))
             return;
+    }
+    if (automatic && !selected.row.jobs.empty())
+    {
         if (pack && selected.row.jobs.size() > 1 && selected.row.fallback_terms.empty())
         {
             // Pack overlapping supports up to the widest register we already
