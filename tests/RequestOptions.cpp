@@ -1034,7 +1034,8 @@ void TestVirtualRoutingConfiguration()
                           (item.at("method") == "matrix_product_state" || item.at("method") == "matrix_product_operator"),
                       "Fusion branch release advertised an unsupported backend");
         }
-    Check(strategyFound && releaseFound, "Routing setting missing from capabilities");
+    Check(strategyFound, "mps_routing_strategy missing from capabilities");
+    Check(releaseFound, "mps_fusion_branch_release missing from capabilities");
     const auto releaseKey = Simulators::RoutingConfig::kFusionBranchRelease;
     std::vector<json::object> unsupportedRelease{{{"backend", "qcsim"}, {"method", "statevector"}}};
 #ifndef NO_QISKIT_AER

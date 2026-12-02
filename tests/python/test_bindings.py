@@ -6374,7 +6374,7 @@ class TestIncrementalEvolve:
                 assert values == pytest.approx(expected, abs=1e-9)
             results.append(result)
 
-        # The same ideal observables can occur with different routed bond dimensions.
+        # Both variants fall outside the release rule, so the bond history must also match.
         assert results[1]["dynamic_bond_dims"] == results[0]["dynamic_bond_dims"]
         assert results[1]["max_bond_dim_reached"] == results[0]["max_bond_dim_reached"]
 
