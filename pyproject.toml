@@ -62,3 +62,8 @@ AER_INCLUDE_DIR = {env = "AER_INCLUDE_DIR"}
 # Note: Users can override dependency paths via environment variables
 # (EIGEN5_INCLUDE_DIR, BOOST_ROOT, QCSIM_INCLUDE_DIR, etc.)
 # If not set, CMakeLists.txt will auto-fetch dependencies
+
+# No build isolation keeps nanobind's path fixed, so ccache hits on the bindings.
+[tool.cibuildwheel.linux]
+build-frontend = "build; args: --no-isolation"
+before-build = 'pip install scikit-build-core "nanobind>=3.1" "ninja>=1.5"'

@@ -193,11 +193,6 @@ jobs:
           CCACHE_NOHASHDIR: "true"
 
           # ---- Linux ----
-          # Without build isolation nanobind's headers keep one path, so ccache hits
-          # on the bindings too. Installs pyproject.toml's build requirements and
-          # the ninja scikit-build-core asks for.
-          CIBW_BUILD_FRONTEND_LINUX: "build; args: --no-isolation"
-          CIBW_BEFORE_BUILD_LINUX: pip install scikit-build-core "nanobind>=3.1" "ninja>=1.5"
 
           CIBW_BEFORE_ALL_LINUX: >-
             (which yum >/dev/null 2>&1 && yum install -y openblas-devel lapack-devel || which dnf >/dev/null 2>&1 && dnf install -y openblas-devel lapack-devel || (apt-get update && apt-get install -y libopenblas-dev liblapacke-dev)) &&
