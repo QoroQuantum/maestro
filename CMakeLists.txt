@@ -947,11 +947,7 @@ if(COMPILE_TESTS)
         set_target_properties(distributed_gpu_tests PROPERTIES CXX_VISIBILITY_PRESET hidden)
         add_executable(distributed_network_tests tests/distributed_gpu/NetworkMappingTests.cpp)
         target_link_libraries(distributed_network_tests PRIVATE maestro)
-        set_property(TARGET distributed_network_tests APPEND_STRING PROPERTY
-            LINK_FLAGS " -Wl,--disable-new-dtags")
         add_test(NAME distributed_network_mapping COMMAND distributed_network_tests)
-        set_property(TARGET distributed_gpu_tests APPEND_STRING PROPERTY
-            LINK_FLAGS " -Wl,--disable-new-dtags")
         add_test(NAME distributed_gpu_configuration COMMAND distributed_gpu_tests --config-only)
         add_test(NAME distributed_gpu_missing_probe COMMAND distributed_gpu_tests --unavailable-probe)
         set_tests_properties(distributed_gpu_missing_probe PROPERTIES
@@ -998,8 +994,6 @@ if(COMPILE_TESTS)
             ENVIRONMENT "MAESTRO_DIST_GPU_LIBRARY=$<TARGET_FILE:mock_distributed_gpu_plugin>")
         add_executable(gpu_licensing_tests tests/gpu_device/LicensingTests.cpp)
         target_link_libraries(gpu_licensing_tests PRIVATE maestro)
-        set_property(TARGET gpu_licensing_tests APPEND_STRING PROPERTY
-            LINK_FLAGS " -Wl,--disable-new-dtags")
         add_dependencies(gpu_licensing_tests mock_gpu_plugin mock_distributed_gpu_plugin)
         foreach(backend gpu distributed mpi)
             foreach(outcome valid load init)
@@ -1017,8 +1011,6 @@ if(COMPILE_TESTS)
 
         add_executable(gpu_multi_device_tests tests/gpu_device/MultiGpuTests.cpp)
         target_link_libraries(gpu_multi_device_tests PRIVATE maestro)
-        set_property(TARGET gpu_multi_device_tests APPEND_STRING PROPERTY
-            LINK_FLAGS " -Wl,--disable-new-dtags")
         add_test(NAME gpu_multi_device COMMAND gpu_multi_device_tests)
         set_tests_properties(gpu_multi_device PROPERTIES
             SKIP_RETURN_CODE 77 LABELS "gpu;hardware")
@@ -1038,11 +1030,6 @@ if(COMPILE_TESTS)
             COMMAND ${CMAKE_COMMAND} -E env
                 "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:mock_gpu_plugin>:$<TARGET_FILE_DIR:maestro>:$ENV{LD_LIBRARY_PATH}"
                 $<TARGET_FILE:gpu_svd_tests> --config-only)
-
-        foreach(gpu_test gpu_device_tests gpu_svd_tests)
-            set_property(TARGET ${gpu_test} APPEND_STRING PROPERTY
-                LINK_FLAGS " -Wl,--disable-new-dtags")
-        endforeach()
     endif()
 endif()
 
@@ -1152,12 +1139,6 @@ if(COMPILE_TESTS OR MAESTRO_BUILD_REQUEST_TESTS)
     target_compile_definitions(maestro_composer_integration_tests PRIVATE
         MAESTRO_EXPECT_COMPOSER=$<BOOL:${MAESTRO_ENABLE_COMPOSER}>)
     target_link_libraries(maestro_composer_integration_tests PRIVATE maestro)
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        # Select this build's integration setting even when LD_LIBRARY_PATH
-        # contains another Maestro installation.
-        set_property(TARGET maestro_composer_integration_tests APPEND_STRING PROPERTY
-            LINK_FLAGS " -Wl,--disable-new-dtags")
-    endif()
     add_test(NAME maestro_composer_integration COMMAND maestro_composer_integration_tests)
     add_executable(network_job_tests tests/NetworkJobTests.cpp)
     target_link_libraries(network_job_tests PRIVATE maestro Boost::json)
@@ -1275,10 +1256,6 @@ if(COMPILE_TESTS)
     target_link_libraries(bounded_routing_planner_tests PRIVATE maestro)
     add_test(NAME bounded_routing_planner COMMAND bounded_routing_planner_tests)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        set_property(TARGET backend_specialization_tests APPEND_STRING PROPERTY
-            LINK_FLAGS " -Wl,--disable-new-dtags")
-        set_property(TARGET truncation_config_tests APPEND_STRING PROPERTY
-            LINK_FLAGS " -Wl,--disable-new-dtags")
         add_dependencies(truncation_config_tests mock_gpu_plugin)
         add_test(NAME truncation_config_gpu COMMAND ${CMAKE_COMMAND} -E env
             "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:mock_gpu_plugin>:$<TARGET_FILE_DIR:maestro>:$ENV{LD_LIBRARY_PATH}"
@@ -1343,5 +1320,22 @@ if(COMPILE_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     foreach(target IN ITEMS gpu_pauli_compatibility_tests gpu_pauli_api_tests)
         target_compile_definitions(${target} PRIVATE MAESTRO_TEST_LIBRARY_PATH="$<TARGET_FILE:maestro>")
         target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
+    endforeach()
+endif()
+
+# Tests and benchmarks check this build. The loader searches DT_RUNPATH after
+# LD_LIBRARY_PATH, so they would otherwise load whatever libmaestro.so that
+# variable names: an installed copy older than this build, or one whose own
+# dependencies no longer resolve. DT_RPATH is searched first. The executables
+# this project installs keep the default.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    get_property(maestro_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS maestro_targets)
+        get_target_property(target_type ${target} TYPE)
+        if(target_type STREQUAL "EXECUTABLE" AND
+           NOT target MATCHES "^(maestroexe|maestro_request_worker|maestro_mpi_worker)$")
+            set_property(TARGET ${target} APPEND_STRING PROPERTY
+                LINK_FLAGS " -Wl,--disable-new-dtags")
+        endif()
     endforeach()
 endif()
