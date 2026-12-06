@@ -1495,7 +1495,9 @@ resets before its end, qubits that no entangling operation has acted on yet
 (idle sites of a sparse register, ancillas before their first gate) are routed
 as the product states they are, and a searched MPS layout replaces index order
 only at a predicted gain of 2 or more. GPU routing does not model measurements
-and resets.
+and resets. A GPU chain applies a controlled gate without routing when its
+control is an isolated computational-basis state; the estimates recorded so
+far carry over such a gate unchanged.
 
 For an estimated dimension `d` and physical cap `c`, the routing score is
 `min(d,c)^3 * (1 + weight * max(0,d/c - 1))`. The first term models capped

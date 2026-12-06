@@ -928,6 +928,12 @@ template <class Backend> struct HistoryProbe : RecordingImmediate<Backend>
         this->dummySim->SetRoutingMap(map);
     }
 
+    // What a backend reports after applying a two-qubit gate that left its chain as it was.
+    void RecordUnroutedGate(Types::qubit_t q0, Types::qubit_t q1)
+    {
+        this->RecordExecutedTwoQubitGate(q0, q1, false, 2.);
+    }
+
     std::vector<long long> PredictedMap() const
     {
         return this->dummySim->getQubitsMap();
@@ -1543,6 +1549,99 @@ template <class Backend> static void RoutingHistoryRecovery(const char *cap)
         Check(sim.VirtualBonds() == beforeSampling, "sampling overwrote the caller's saved snapshot");
     }
 }
+
+// A backend may apply a two-qubit gate without bringing its qubits together: a GPU chain does for a control that is
+// an isolated basis state. Such a gate moves no qubit and changes no bond, so it must not cost the history.
+template <class Backend> static void UnroutedGateHistory(const char *cap)
+{
+    HistoryProbe<Backend> sim;
+    sim.AllocateQubits(9);
+    sim.Configure("mps_routing_virtual_bonds", "true");
+    sim.Configure("matrix_product_state_max_bond_dimension", cap);
+    sim.Configure("matrix_product_operator_max_bond_dimension", cap);
+    sim.Initialize();
+    sim.Reset(); // The GPU chains mark their register as fresh here, not in Initialize.
+    sim.SetLookaheadDepth(3);
+    sim.setGrowthFactorGate(1.);
+    GrowVirtualHistory(sim);
+    const auto history = sim.VirtualBonds(), bonds = sim.NativeBonds();
+    const auto map = sim.NativeMap();
+    const auto isolated = [&](size_t q) {
+        const auto site = static_cast<size_t>(map[q]);
+        return (site == 0 || bonds[site - 1] == 1.) && (site == bonds.size() || bonds[site] == 1.);
+    };
+    Check(!history.empty() && history != bonds, "unrouted gate test needs virtual history above the native bonds");
+    Check(isolated(8) && sim.Untouched(8) && !isolated(0) && !isolated(3) && !isolated(4), "unrouted gate test needs one isolated qubit");
+
+    // Qubit 8 is isolated and apart from qubit 4, whichever of the two the gate names first.
+    for (const auto &[q0, q1] : {std::pair{8, 4}, std::pair{4, 8}})
+    {
+        sim.mapReads = sim.bondReads = 0;
+        sim.RecordUnroutedGate(q0, q1);
+        Check(sim.VirtualBonds() == history && sim.PredictedMap() == map, "an unrouted gate on an isolated qubit discarded the history");
+        Check(sim.Untouched(8), "an unrouted gate on an isolated qubit was recorded as an entangling gate");
+        Check(sim.mapReads == 1 && sim.bondReads == 1, "an unrouted gate read the native chain more than once");
+    }
+
+    // Qubits 0 and 3 are apart as well, but both carry bonds: nothing shows that the chain was left alone.
+    sim.SaveState();
+    sim.RecordUnroutedGate(0, 3);
+    Check(sim.VirtualBonds().empty(), "an unrouted gate between entangled qubits kept the history");
+    sim.RestoreState();
+    Check(sim.VirtualBonds() == history, "restore lost the history an unrouted gate had discarded");
+
+    // The history has to belong to the map the gate ran on.
+    sim.CorruptMap();
+    sim.RecordUnroutedGate(8, 4);
+    Check(sim.VirtualBonds().empty() && !sim.Untouched(8), "an unrouted gate kept a history recorded on another map");
+}
+
+#ifdef __linux__
+// The same through the GPU library, with the control in each basis state: the identity for |0>, the target gate
+// for |1>. Whether the library skips the routing is its own choice; when it does, the history has to survive.
+template <class Backend> static void IsolatedControlHistory(const char *cap, bool doublePrecision)
+{
+    for (bool one : {false, true})
+    {
+        HistoryProbe<Backend> sim;
+        sim.Configure("use_double_precision", doublePrecision ? "true" : "false");
+        sim.AllocateQubits(9);
+        sim.Configure("mps_routing_virtual_bonds", "true");
+        sim.Configure("matrix_product_state_max_bond_dimension", cap);
+        sim.Configure("matrix_product_operator_max_bond_dimension", cap);
+        sim.Initialize();
+        sim.Reset(); // Marks the register as fresh, as in UnroutedGateHistory.
+        sim.SetLookaheadDepth(3);
+        sim.setGrowthFactorGate(1.);
+        GrowVirtualHistory(sim);
+        if (one)
+            sim.ApplyX(8);
+        const auto history = sim.VirtualBonds(), bonds = sim.NativeBonds();
+        const auto map = sim.NativeMap();
+        const auto before = sim.AllProbabilities();
+        Check(!history.empty() && history != bonds, "isolated control test needs virtual history above the native bonds");
+        sim.SetUpcomingGates({CF::CreateGate(Kind::kCXGateType, 8, 4), CF::CreateGate(Kind::kHadamardGateType, 8), CF::CreateGate(Kind::kCXGateType, 8, 4)});
+        auto callbacks = sim.callbacks;
+        sim.ApplyCX(8, 4);
+        if (sim.callbacks == callbacks && sim.NativeMap() == map)
+            Check(sim.NativeBonds() == bonds && sim.VirtualBonds() == history && sim.PredictedMap() == map && sim.Untouched(8),
+                  "a controlled gate applied without routing discarded the routing history");
+        else
+            Check(sim.PredictedMap() == sim.NativeMap() && !sim.VirtualBonds().empty(), "routing an isolated control lost the routing history");
+        const auto after = sim.AllProbabilities();
+        for (size_t i = 0; i < before.size(); ++i)
+            Check(std::abs(after[one ? i ^ (size_t{1} << 4) : i] - before[i]) < (doublePrecision ? 1e-10 : 1e-5),
+                  "a controlled gate on an isolated control applied the wrong operation");
+
+        // A coherent control has to be routed, on top of the history kept so far.
+        callbacks = sim.callbacks;
+        sim.ApplyH(8);
+        sim.ApplyCX(8, 4);
+        Check(sim.callbacks > callbacks && sim.GetGatesCounter() == 3, "routing did not resume after an isolated control");
+        Check(sim.PredictedMap() == sim.NativeMap() && !sim.VirtualBonds().empty(), "routing after an isolated control lost the routing history");
+    }
+}
+#endif
 
 static void DecompositionAndFusionRanks(bool gpu = false)
 {
@@ -2815,6 +2914,8 @@ int main(int argc, char **argv)
             VirtualHistoryBoundaries<Private::GpuMPOSimulator>("4");
             RoutingHistoryRecovery<Private::GpuMPSSimulator>("2");
             RoutingHistoryRecovery<Private::GpuMPOSimulator>("4");
+            UnroutedGateHistory<Private::GpuMPSSimulator>("2");
+            UnroutedGateHistory<Private::GpuMPOSimulator>("4");
             DecompositionAndFusionRanks(true);
             for (bool doublePrecision : {false, true})
             {
@@ -2826,6 +2927,8 @@ int main(int argc, char **argv)
                     LogicalSwapHistory<Private::GpuMPOSimulator>("4", representation, doublePrecision);
                 }
                 LogicalSwapHistory<Private::GpuMPOSimulator>("4", SwapRepresentation::Operator, doublePrecision);
+                IsolatedControlHistory<Private::GpuMPSSimulator>("2", doublePrecision);
+                IsolatedControlHistory<Private::GpuMPOSimulator>("4", doublePrecision);
                 PhasedSwapHistory<Private::GpuMPSSimulator>("2", doublePrecision);
                 PhasedSwapHistory<Private::GpuMPOSimulator>("4", doublePrecision);
                 FusedMatrixSwapHistory<Private::GpuMPSSimulator>("2", doublePrecision);
@@ -2897,6 +3000,8 @@ int main(int argc, char **argv)
         RelabelPreparedRegister<Private::QCSimMPOSimulator>("4");
         RoutingHistoryRecovery<Private::QCSimMPSSimulator>("2");
         RoutingHistoryRecovery<Private::QCSimMPOSimulator>("4");
+        UnroutedGateHistory<Private::QCSimMPSSimulator>("2");
+        UnroutedGateHistory<Private::QCSimMPOSimulator>("4");
         DecompositionAndFusionRanks();
         for (auto representation : {SwapRepresentation::Named, SwapRepresentation::Matrix})
         {

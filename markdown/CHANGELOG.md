@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Windows C++ consumers can link the prepared-source observable clustering,
   support packing and estimation group tightening functions.
+- GPU MPS and MPO routing with `mps_routing_virtual_bonds` keeps its bond
+  estimates across a controlled gate that the GPU library applies without
+  routing, as it does for a control in an isolated basis state. Such a gate
+  used to discard the estimates recorded so far.
 
 ## [0.3.19] - 2026-12-02
 

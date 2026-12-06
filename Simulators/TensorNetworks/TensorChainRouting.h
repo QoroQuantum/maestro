@@ -366,11 +366,48 @@ template <class Backend> class TensorChainRouting : public Backend
         return gate.isSwapGate() ? 4. : EffectiveSchmidtRank(gate.getRawOperatorMatrix());
     }
 
+    // Whether a gate on q0 and q1 that the backend applied without bringing them together left the chain as it
+    // was. A GPU chain does so for a control that is an isolated basis state: it applies the identity or the
+    // one-site target gate, which moves no qubit and changes no bond. Both are read back rather than assumed: the
+    // map is still the one the history was recorded on, and one of the two qubits has unit bonds on both sides,
+    // so the gate did not entangle it.
+    bool ChainLeftUnchanged(const std::vector<long long> &map, Types::qubit_t q0, Types::qubit_t q1) const
+    {
+        if (!dummyHistoryValid || !dummySim || map.size() != nrQubits || std::abs(map[q0] - map[q1]) <= 1 || dummySim->getQubitsMap() != map)
+            return false;
+        const auto bonds = CurrentBondDimensions();
+        if (bonds.size() + 1 != nrQubits)
+            return false;
+        const auto isolated = [&](Types::qubit_t q) {
+            if (map[q] < 0 || static_cast<size_t>(map[q]) >= nrQubits)
+                return false;
+            const auto site = static_cast<size_t>(map[q]);
+            return (site == 0 || bonds[site - 1] <= 1.) && (site + 1 == nrQubits || bonds[site] <= 1.);
+        };
+        return isolated(q0) || isolated(q1);
+    }
+
     // schmidtRank: the executed gate's effective Schmidt rank (2 for CX, 4 for
     // SWAP or a generic gate, near 1 for a small-angle controlled rotation).
     void RecordExecutedTwoQubitGate(Types::qubit_t q0, Types::qubit_t q1, bool isSwap, double schmidtRank) noexcept
     {
         inactiveBondDims.clear();
+        // One map read serves the check for an untouched chain and the history update below.
+        const bool validPair = q0 < nrQubits && q1 < nrQubits && q0 != q1;
+        std::vector<long long> map;
+        bool mapRead = false, unchanged = false;
+        if (trackVirtualBonds && validPair)
+        {
+            try
+            {
+                map = CurrentRoutingMap();
+                mapRead = true;
+                unchanged = !isSwap && ChainLeftUnchanged(map, q0, q1);
+            }
+            catch (...)
+            {
+            }
+        }
         try
         {
             if (isSwap)
@@ -386,12 +423,12 @@ template <class Backend> class TensorChainRouting : public Backend
                     ExchangeTrackedStates(q0, q1);
                 }
             }
-            else
+            else if (!unchanged)
             {
                 MarkTouched(q0);
                 MarkTouched(q1);
             }
-            if (q0 < nrQubits && q1 < nrQubits && q0 != q1 && !isSwap && schmidtRank > 1. + 1e-9)
+            if (validPair && !isSwap && !unchanged && schmidtRank > 1. + 1e-9)
             {
                 EnsureLiveSiteRanks();
                 const double d = operatorChain ? 4. : 2.;
@@ -411,10 +448,7 @@ template <class Backend> class TensorChainRouting : public Backend
         // observers must still advance the logical operation index.
         try
         {
-            if (q0 >= nrQubits || q1 >= nrQubits || q0 == q1)
-                return InvalidateDummyHistory();
-            const auto map = CurrentRoutingMap();
-            if (map.size() != nrQubits)
+            if (!validPair || !mapRead || map.size() != nrQubits)
                 return InvalidateDummyHistory();
             EnsureDummySimulator(nrQubits);
             if (isSwap && swapGatesRelabelQubits)
@@ -426,6 +460,8 @@ template <class Backend> class TensorChainRouting : public Backend
                     SeedDummyHistory(map);
                 return; // The tensors and their bond estimates have not changed.
             }
+            if (unchanged)
+                return; // Neither have they here: the history still describes this chain.
             if (std::abs(map[q0] - map[q1]) != 1)
                 return InvalidateDummyHistory();
             if (!dummyHistoryValid)
