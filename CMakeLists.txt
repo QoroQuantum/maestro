@@ -515,6 +515,12 @@ elseif(UNIX)
         # CMake applies the installed runtime paths during installation.
         BUILD_WITH_INSTALL_RPATH FALSE
     )
+    # The executable links Boost itself: like the request workers it looks in
+    # the installation prefix, where an in-project Boost is installed.
+    set_target_properties(maestroexe PROPERTIES
+        INSTALL_RPATH "$ORIGIN/..:$ORIGIN/../lib"
+        INSTALL_RPATH_USE_LINK_PATH TRUE
+    )
 endif()
 
 # Link dependencies & compile options for maestro and maestroexe
@@ -1054,6 +1060,33 @@ else()
     else()
         install(TARGETS maestro DESTINATION .)
         install(TARGETS maestroexe DESTINATION bin)
+        if(NOT APPLE)
+            # INSTALL_RPATH_USE_LINK_PATH keeps link directories outside the
+            # project only, so a shared Boost built inside it, as build.sh
+            # does, would be on no loader path after installation. Install
+            # those libraries beside libmaestro, where every installed runtime
+            # path looks. A Boost from elsewhere stays where it is.
+            set(maestro_project_boost)
+            foreach(component program_options json container serialization)
+                get_target_property(boost_type Boost::${component} TYPE)
+                get_target_property(boost_location Boost::${component} LOCATION)
+                get_filename_component(boost_location "${boost_location}" REALPATH)
+                set(boost_in_project FALSE)
+                foreach(project_dir "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
+                    get_filename_component(project_dir "${project_dir}" REALPATH)
+                    string(FIND "${boost_location}" "${project_dir}/" boost_position)
+                    if(boost_position EQUAL 0)
+                        set(boost_in_project TRUE)
+                    endif()
+                endforeach()
+                if(boost_type STREQUAL "SHARED_LIBRARY" AND boost_in_project)
+                    list(APPEND maestro_project_boost "${boost_location}")
+                endif()
+            endforeach()
+            if(maestro_project_boost)
+                install(FILES ${maestro_project_boost} DESTINATION .)
+            endif()
+        endif()
     endif()
 endif()
 

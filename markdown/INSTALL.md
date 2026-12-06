@@ -32,6 +32,8 @@ cd maestro
 
 The `build.sh` script automatically downloads and builds required dependencies (Eigen, QCSim, etc.) locally.
 
+To install the result, run `sudo make install` in `build/`, or `cmake --install build --prefix <dir>` for another location. The library goes to the prefix, the executables to `bin/` and the Python package to `maestro/`. On Linux the Boost libraries that `build.sh` built are installed beside `libmaestro.so`, so the installation does not need the same Boost version to be installed system-wide.
+
 ---
 
 ## Building from Source

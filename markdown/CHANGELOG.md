@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   estimates across a controlled gate that the GPU library applies without
   routing, as it does for a control in an isolated basis state. Such a gate
   used to discard the estimates recorded so far.
+- On Linux, installing a `build.sh` build also installs the Boost libraries
+  that build produced, beside `libmaestro.so`, and the installed `maestro`
+  executable looks for them there. The installed library, executables and
+  Python module no longer need the same Boost version installed system-wide.
 
 ## [0.3.19] - 2026-12-02
 
