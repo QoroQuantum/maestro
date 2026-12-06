@@ -1040,6 +1040,10 @@ static void LogicalSwapHistory(const char *cap, SwapRepresentation representatio
     sim.SetLookaheadDepth(3);
     sim.setGrowthFactorGate(1.);
     GrowVirtualHistory(sim);
+    // The first SWAP relabels qubit 8 into the control of the closing CX. A GPU
+    // chain applies an isolated basis control without routing, so the control
+    // has to be coherent for that CX to reach the meeting-position callback.
+    sim.ApplyH(8);
     const auto history = sim.VirtualBonds(), bonds = sim.NativeBonds();
     Check(!history.empty(), "logical SWAP test needs virtual history");
     Check(sim.SwapGatesRelabelQubits(), "tensor chain did not advertise SWAP relabeling");
@@ -1100,6 +1104,7 @@ static void LogicalSwapHistory(const char *cap, SwapRepresentation representatio
     Check(sim.NativeMap() == map && sim.PredictedMap() == map && sim.VirtualBonds() == history, "restore lost relabeled routing history");
     sim.SetGatesCounter(2);
     clone->ApplyCX(0, 4);
+    Check(Inspect::NativeMap(cloned) != map, "clone did not route after logical SWAPs");
     Check(Inspect::PredictedMap(cloned) == Inspect::NativeMap(cloned), "clone routing ignored relabeled map");
     Check(sim.NativeMap() == map && sim.VirtualBonds() == history, "clone routing changed original history");
     sim.ApplyCX(0, 4);
@@ -1146,6 +1151,9 @@ template <class Backend> static void FusedMatrixSwapHistory(const char *cap, boo
     sim.SetLookaheadDepth(3);
     sim.setGrowthFactorGate(1.);
     GrowVirtualHistory(*raw);
+    // As in LogicalSwapHistory: qubit 8 becomes the control of the closing CX,
+    // which only routes when that control is coherent.
+    raw->ApplyH(8);
     const auto history = raw->VirtualBonds(), bonds = raw->NativeBonds();
     auto map = raw->NativeMap();
     sim.SetUpcomingGates({CF::CreateGate(Kind::kCXGateType, 0, 8), CF::CreateGate(Kind::kCXGateType, 8, 0), CF::CreateGate(Kind::kCXGateType, 0, 8),
@@ -1161,6 +1169,7 @@ template <class Backend> static void FusedMatrixSwapHistory(const char *cap, boo
     Check(raw->NativeBonds() == bonds && raw->VirtualBonds() == history, "fused matrix SWAP changed bond history");
     sim.ApplyCX(0, 4);
     sim.Flush();
+    Check(raw->callbacks > callbacks, "routing did not resume after a fused matrix SWAP");
     Check(raw->PredictedMap() == raw->NativeMap(), "routing after a fused matrix SWAP lost the relabeled map");
 }
 
