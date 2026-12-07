@@ -6,7 +6,7 @@
 #   install_boost.sh <prefix> [--with-<library>...] build into <prefix>, plus extra libraries
 set -euo pipefail
 
-version=1.90.0
+version=1.92.0
 
 if [ "${1:-}" = "--print" ]; then
     echo "$version"

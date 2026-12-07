@@ -104,7 +104,7 @@ RECURSIVE              = YES
 EXCLUDE                = build \
                          venv \
                          .git \
-                         build/boost_1_89_0 \
+                         build/boost \
                          build/qcsim/QCSim \
                          build/eigen \
                          build/json \

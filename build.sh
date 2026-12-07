@@ -66,6 +66,12 @@ then
     rm eigen.tgz
 fi
 
+# Two Boost versions cannot share a prefix: CMake would keep linking the older
+# libraries against the newer headers. Drop a Boost left by an earlier pin.
+boost_version=$(../.github/scripts/install_boost.sh --print)
+if [ -d boost ] && [ ! -f "boost/lib/cmake/Boost-$boost_version/BoostConfig.cmake" ]; then
+    rm -rf boost
+fi
 ../.github/scripts/install_boost.sh "$PWD/boost"
 
 if [ -z "${NO_QISKIT_AER}" ]; then
