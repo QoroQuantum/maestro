@@ -1,6 +1,8 @@
 #pragma once
 #include "MPSDummySimulator.h"
 #include "RoutingConfig.h"
+#include <cmath>
+#include <complex>
 #include <optional>
 #include <utility>
 
@@ -388,9 +390,17 @@ template <class Backend> class TensorChainRouting : public Backend
         return isolated(q0) || isolated(q1);
     }
 
+    // Older GPU plugins can route scalar multiples of identity or SWAP as ordinary gates.
+    enum class MapCheck
+    {
+        None,
+        ScaledIdentity,
+        ScaledSwap
+    };
+
     // schmidtRank: the executed gate's effective Schmidt rank (2 for CX, 4 for
     // SWAP or a generic gate, near 1 for a small-angle controlled rotation).
-    void RecordExecutedTwoQubitGate(Types::qubit_t q0, Types::qubit_t q1, bool isSwap, double schmidtRank, bool verifyRelabel = false) noexcept
+    void RecordExecutedTwoQubitGate(Types::qubit_t q0, Types::qubit_t q1, bool isSwap, double schmidtRank, MapCheck check = MapCheck::None) noexcept
     {
         inactiveBondDims.clear();
         // One map read serves the check for an untouched chain and the history update below.
@@ -403,12 +413,15 @@ template <class Backend> class TensorChainRouting : public Backend
             {
                 map = CurrentRoutingMap();
                 mapRead = true;
-                // Older GPU plugins can relabel a plain SWAP but apply a phased SWAP to the tensors.
-                // Check the exchanged labels here. The full map is still checked before keeping the history.
-                if (verifyRelabel && dummyHistoryValid && dummySim && map.size() == nrQubits)
+                if (check != MapCheck::None && dummyHistoryValid && dummySim && map.size() == nrQubits)
                 {
                     const auto &previous = dummySim->getQubitsMap();
-                    isSwap = map[q0] == previous[q1] && map[q1] == previous[q0];
+                    // A scalar identity cannot entangle the sites, even when both already carry bonds.
+                    // If the plugin routed them, account for the new placement below.
+                    if (check == MapCheck::ScaledIdentity && map == previous)
+                        return;
+                    if (check == MapCheck::ScaledSwap)
+                        isSwap = map[q0] == previous[q1] && map[q1] == previous[q0];
                 }
                 unchanged = !isSwap && ChainLeftUnchanged(map, q0, q1);
             }
@@ -431,7 +444,7 @@ template <class Backend> class TensorChainRouting : public Backend
                     ExchangeTrackedStates(q0, q1);
                 }
             }
-            else if (!unchanged)
+            else if (!unchanged && check != MapCheck::ScaledIdentity)
             {
                 MarkTouched(q0);
                 MarkTouched(q1);

@@ -1177,7 +1177,19 @@ template <class Backend> static void PhasedSwapHistory(const char *cap, bool dou
 
     if (gpu)
     {
+        // Both distant sites already carry bonds. An unrouted scalar identity must
+        // preserve the estimates without relying on either site being isolated.
+        sim.RestoreState();
+        sim.ApplyGenericTwoQubitGate(1, 4, phase * Eigen::Matrix4cd::Identity());
+        if (sim.NativeMap() == map)
+        {
+            Check(sim.VirtualBonds() == history && sim.NativeBonds() == bonds, "scalar identity lost bond history");
+            if (mps)
+                Check(std::abs(sim.Amplitude(1 << 6) - phase * amplitude) < (doublePrecision ? 1e-10 : 1e-5), "scalar identity lost its phase");
+        }
+
         // The distant pair also distinguishes the states tracked for the two labels.
+        sim.RestoreState();
         const auto estimates = sim.VirtualBonds();
         auto expected = sim.NativeMap();
         std::swap(expected[0], expected[8]);
@@ -1291,6 +1303,75 @@ static void LogicalSwapFusion(bool gpu = false, bool doublePrecision = true)
 }
 
 #ifdef __linux__
+// Exercise the GPU recorder on CPU-only builders. The two plugin generations advertise
+// the same SWAP capability but report different placements after a phased SWAP.
+template <class Backend> static void GpuMatrixHistoryWithoutPlugin()
+{
+    struct Probe : HistoryProbe<Backend>
+    {
+        using Backend::RecordGpuTwoQubitMatrix;
+        std::vector<long long> placement{0, 1, 2, 3, 4, 5, 6, 7, 8};
+
+        Probe()
+        {
+            this->AllocateQubits(9);
+            this->Configure("mps_routing_virtual_bonds", "true");
+            this->Configure("matrix_product_state_max_bond_dimension", "2");
+            this->SetLookaheadDepth(3);
+            this->setGrowthFactorGate(1.);
+            this->SetSwapGatesRelabelQubits(true);
+            this->ResetLiveSiteRanks();
+            this->MarkTouched(5);
+            this->RestoreDummyHistory({2., 4., 2., 4., 2., 1., 1., 1.});
+            this->mapReads = 0;
+        }
+
+        std::vector<long long> CurrentRoutingMap() const override
+        {
+            ++this->mapReads;
+            return placement;
+        }
+
+        std::vector<double> CurrentBondDimensions() const override
+        {
+            ++this->bondReads;
+            return {2., 2., 2., 2., 2., 1., 1., 1.};
+        }
+    };
+
+    const std::complex<double> phase(0., 1.);
+    const Eigen::Matrix4cd phased = phase * Circuits::SwapGate<>(5, 6).GetMatrix();
+    for (bool relabel : {false, true})
+    {
+        Probe sim;
+        auto expected = sim.VirtualBonds();
+        Check(expected.size() == 8 && expected[1] > 2., "GPU matrix test needs uncapped estimates");
+        if (relabel)
+            std::swap(sim.placement[5], sim.placement[6]);
+        else
+            expected[5] = sim.GetSimulationType() == SimulationType::kMatrixProductState ? 2. : 4.;
+        sim.RecordGpuTwoQubitMatrix(5, 6, phased);
+        Check(sim.PredictedMap() == sim.placement && sim.VirtualBonds() == expected,
+              relabel ? "phased SWAP relabeling changed a bond" : "legacy phased SWAP failed to update only the physical pair");
+        Check(sim.mapReads == 1 && sim.bondReads == 0, "phased SWAP made redundant native queries");
+    }
+
+    Probe sim;
+    const auto history = sim.VirtualBonds();
+    const Eigen::Matrix4cd identity = phase * Eigen::Matrix4cd::Identity();
+    sim.RecordGpuTwoQubitMatrix(1, 4, identity);
+    Check(sim.VirtualBonds() == history && sim.mapReads == 1 && sim.bondReads == 0, "scalar identity discarded history on two nonisolated sites");
+    std::swap(sim.placement[0], sim.placement[8]);
+    sim.RecordGpuTwoQubitMatrix(1, 4, identity);
+    Check(sim.VirtualBonds().empty(), "scalar identity retained estimates on an unrelated map");
+
+    sim.SetLookaheadDepth(0);
+    sim.mapReads = sim.bondReads = 0;
+    sim.RecordGpuTwoQubitMatrix(5, 6, phased);
+    Check(sim.Untouched(5) && !sim.Untouched(6), "inactive phased SWAP lost the tracked site states");
+    Check(sim.mapReads == 0 && sim.bondReads == 0, "inactive phased SWAP queried the plugin");
+}
+
 template <class Backend> static void CachedGpuRoutingSettings()
 {
     // Configuration replay must not depend on unordered alias iteration.
@@ -2951,6 +3032,8 @@ int main(int argc, char **argv)
 #ifdef __linux__
         CachedGpuRoutingSettings<Private::GpuMPSSimulator>();
         CachedGpuRoutingSettings<Private::GpuMPOSimulator>();
+        GpuMatrixHistoryWithoutPlugin<Private::GpuMPSSimulator>();
+        GpuMatrixHistoryWithoutPlugin<Private::GpuMPOSimulator>();
         if (argc > 1 && std::string(argv[1]) == "--gpu")
         {
             if (!SimulatorsFactory::InitGpuLibraryWithMute())

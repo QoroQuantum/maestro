@@ -1477,12 +1477,20 @@ QCSim MPS/MPO exact SWAP matrices use the same relabelling path for generic
 two-qubit gates and for MPO `ApplyOperator` calls with `normalize=false`. GPU adapters
 query the optional `MPSSwapRelabels` / `MPOSwapRelabels` plugin capabilities at
 initialization and preserve virtual bond history for named and exact matrix
-SWAPs when supported. For a generic gate such as `i × SWAP`, the GPU plugin
-receives the full matrix. If it exchanges the two labels, Maestro keeps the
-bond estimates and follows the new labels. If it updates the tensors, Maestro
-records a two-site gate. A matrix with relative phases, such as iSWAP, still
-requires a tensor update. Plugins without these capabilities retain physical-SWAP
+SWAPs when supported. Plugins without these capabilities retain physical-SWAP
 planning and fusion behavior.
+
+The GPU plugin receives the full matrix for generic gates. For a SWAP with a
+global phase, such as `i × SWAP`, Maestro keeps the bond estimates if the
+plugin exchanges the labels. If the plugin updates the two tensors instead,
+Maestro records a two-site gate. A matrix with relative phases, such as iSWAP,
+still requires a tensor update. A global phase times identity, such as `i × I`,
+preserves the estimates when the qubit map stays unchanged, even for distant
+entangled sites.
+
+Non-unit scales still undergo normalization or validation. For example, on
+the GPU, MPS renormalization after `2 × SWAP` resets the estimates to native
+bond dimensions. The default MPO Kraus completeness check rejects that matrix.
 
 `mps_routing_virtual_bonds` defaults to `false`. Setting it to `true` enables
 bounded estimates above the physical bond cap for initial layout and lookahead
