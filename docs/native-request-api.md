@@ -1480,6 +1480,18 @@ initialization and preserve virtual bond history for named and exact matrix
 SWAPs when supported. Plugins without these capabilities retain physical-SWAP
 planning and fusion behavior.
 
+The GPU plugin receives the full matrix for generic gates. For a SWAP with a
+global phase, such as `i × SWAP`, Maestro keeps the bond estimates if the
+plugin exchanges the labels. If the plugin updates the two tensors instead,
+Maestro records a two-site gate. A matrix with relative phases, such as iSWAP,
+still requires a tensor update. A global phase times identity, such as `i × I`,
+preserves the estimates when the qubit map stays unchanged, even for distant
+entangled sites.
+
+Non-unit scales still undergo normalization or validation. For example, on
+the GPU, MPS renormalization after `2 × SWAP` resets the estimates to native
+bond dimensions. The default MPO Kraus completeness check rejects that matrix.
+
 `mps_routing_virtual_bonds` defaults to `false`. Setting it to `true` enables
 bounded estimates above the physical bond cap for initial layout and lookahead
 routing. It does not change the simulator's physical bond limit. Online history

@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   estimates across a controlled gate that the GPU library applies without
   routing, as it does for a control in an isolated basis state. Such a gate
   used to discard the estimates recorded so far.
+- GPU MPS and MPO routing preserves virtual bond estimates when the GPU
+  library exchanges qubit labels for `i × SWAP` or leaves the qubit map
+  unchanged for `i × I`. This applies to any global phase.
 - On Linux, installing a `build.sh` build also installs the Boost libraries
   that build produced, beside `libmaestro.so`, and the installed `maestro`
   executable looks for them there. The installed library, executables and

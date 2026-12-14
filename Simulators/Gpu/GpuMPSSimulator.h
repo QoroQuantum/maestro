@@ -629,7 +629,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
         ApplyKeepingNorm(gate, apply2,
                          "GpuSimulator::ApplyGenericTwoQubitGate: Failed to apply the generic two-qubit gate on the matrix product state simulator.",
                          [&](GpuLibMPSSim &trial) { return apply2(trial) && Renormalize(trial); });
-        RecordExecutedTwoQubitGate(qubit0, qubit1, swapGatesRelabelQubits && IsExactSwapMatrix(gate), EffectiveSchmidtRank(gate));
+        RecordGpuTwoQubitMatrix(qubit0, qubit1, gate);
         NotifyObservers({qubit0, qubit1});
     }
 
