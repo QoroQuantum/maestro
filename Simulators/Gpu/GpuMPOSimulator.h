@@ -873,7 +873,7 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             throw std::runtime_error("GpuSimulator::ApplyGenericTwoQubitGate: Failed to apply the "
                                      "generic two-qubit gate on the matrix product operator "
                                      "simulator.");
-        RecordExecutedTwoQubitGate(qubit0, qubit1, swapGatesRelabelQubits && IsExactSwapMatrix(gate), EffectiveSchmidtRank(gate));
+        RecordGpuTwoQubitMatrix(qubit0, qubit1, gate);
         NotifyObservers({qubit0, qubit1});
         return;
     }

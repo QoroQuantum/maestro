@@ -1124,22 +1124,69 @@ static void LogicalSwapHistory(const char *cap, SwapRepresentation representatio
 template <class Backend> static void PhasedSwapHistory(const char *cap, bool doublePrecision = true)
 {
     HistoryProbe<Backend> sim;
-    if (sim.GetType() == SimulatorType::kGpuSim)
+    const bool gpu = sim.GetType() == SimulatorType::kGpuSim;
+    if (gpu)
         sim.Configure("use_double_precision", doublePrecision ? "true" : "false");
     sim.AllocateQubits(9);
     sim.Configure("mps_routing_virtual_bonds", "true");
     sim.Configure("matrix_product_state_max_bond_dimension", cap);
     sim.Configure("matrix_product_operator_max_bond_dimension", cap);
     sim.Initialize();
+    sim.Reset();
     sim.SetLookaheadDepth(3);
     sim.setGrowthFactorGate(1.);
     GrowVirtualHistory(sim);
-    const auto before = sim.VirtualBonds();
+    sim.ApplyX(6);
+    const auto history = sim.VirtualBonds(), bonds = sim.NativeBonds();
+    Check(!history.empty() && history != bonds, "phased SWAP test needs estimates above the physical cap");
     const auto map = sim.NativeMap();
-    const Eigen::Matrix4cd phased = std::complex<double>(0., 1.) * Circuits::SwapGate<>(6, 7).GetMatrix();
+    const bool mps = sim.GetSimulationType() == SimulationType::kMatrixProductState;
+    const std::complex<double> phase(0., 1.);
+    const auto amplitude = mps ? sim.Amplitude(1 << 6) : 0.;
+    const Eigen::Matrix4cd phased = phase * Circuits::SwapGate<>(6, 7).GetMatrix();
+    sim.SaveState();
+    sim.SetUpcomingGates({}); // Install the gate counter without a routing hint.
     sim.ApplyGenericTwoQubitGate(6, 7, phased);
-    Check(sim.NativeMap() == map && sim.PredictedMap() == map, "phased SWAP was incorrectly relabeled");
-    Check(!sim.VirtualBonds().empty() && sim.VirtualBonds() != before, "phased SWAP was not recorded as a tensor gate");
+    Check(sim.GetGatesCounter() == 1, "phased SWAP did not advance the gate counter once");
+    if (mps)
+        Check(std::abs(amplitude) > 1e-3 && std::abs(sim.Amplitude(1 << 7) - phase * amplitude) < (doublePrecision ? 1e-10 : 1e-5),
+              "phased SWAP lost the MPS phase or exchanged the wrong states");
+
+    // QCSim and older GPU plugins apply this matrix physically. Newer plugins exchange
+    // just the labels, in which case every estimate on the physical chain must survive.
+    if (gpu && sim.NativeMap() != map)
+    {
+        auto expected = map;
+        std::swap(expected[6], expected[7]);
+        Check(sim.NativeMap() == expected && sim.PredictedMap() == expected, "phased SWAP relabeled the wrong qubits");
+        Check(sim.NativeBonds() == bonds && sim.VirtualBonds() == history, "phased SWAP relabeling discarded bond history");
+    }
+    else
+    {
+        Check(sim.NativeMap() == map && sim.PredictedMap() == map, "physical phased SWAP changed the map");
+        Check(!sim.VirtualBonds().empty() && sim.VirtualBonds() != history, "physical phased SWAP was not recorded as a tensor gate");
+    }
+
+    // Different phases on the four entries cannot be factored out as a global phase.
+    sim.RestoreState();
+    Eigen::Matrix4cd relative = phased;
+    relative(3, 3) = 1.;
+    sim.ApplyGenericTwoQubitGate(7, 6, relative);
+    Check(sim.NativeMap() == map && sim.PredictedMap() == map, "SWAP with a relative phase was relabeled");
+    Check(!sim.VirtualBonds().empty() && sim.VirtualBonds() != history, "SWAP with a relative phase did not update bond history");
+
+    if (gpu)
+    {
+        // The distant pair also distinguishes the states tracked for the two labels.
+        const auto estimates = sim.VirtualBonds();
+        auto expected = sim.NativeMap();
+        std::swap(expected[0], expected[8]);
+        Check(!sim.Untouched(0) && sim.Untouched(8), "distant phased SWAP needs an untouched site");
+        sim.ApplyGenericTwoQubitGate(8, 0, phased);
+        Check(sim.PredictedMap() == sim.NativeMap() && !sim.VirtualBonds().empty(), "distant phased SWAP lost routing history");
+        if (sim.NativeMap() == expected)
+            Check(sim.VirtualBonds() == estimates && sim.Untouched(0) && !sim.Untouched(8), "distant phased SWAP lost bond or site history");
+    }
 }
 
 template <class Backend> static void FusedMatrixSwapHistory(const char *cap, bool doublePrecision = true)

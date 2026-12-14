@@ -21,15 +21,16 @@ template <class Backend> class TensorChainRouting : public Backend
     {
     }
 
-    // Only an exact SWAP can use the logical relabelling path. Approximate SWAPs
-    // still update tensors and must be recorded as ordinary matrix gates.
-    static bool IsExactSwapMatrix(const Eigen::Matrix4cd &gate)
+    // Match scale * SWAP exactly. Even a small relative phase can require a tensor update.
+    static bool IsExactSwapMatrix(const Eigen::Matrix4cd &gate, std::complex<double> scale = 1.)
     {
+        if (scale == 0. || !std::isfinite(scale.real()) || !std::isfinite(scale.imag()))
+            return false;
         for (Eigen::Index row = 0; row < 4; ++row)
             for (Eigen::Index col = 0; col < 4; ++col)
             {
                 const Eigen::Index swapped = ((col & 1) << 1) | (col >> 1);
-                if (gate(row, col) != std::complex<double>(row == swapped ? 1. : 0., 0.))
+                if (gate(row, col) != (row == swapped ? scale : 0.))
                     return false;
             }
         return true;
@@ -389,7 +390,7 @@ template <class Backend> class TensorChainRouting : public Backend
 
     // schmidtRank: the executed gate's effective Schmidt rank (2 for CX, 4 for
     // SWAP or a generic gate, near 1 for a small-angle controlled rotation).
-    void RecordExecutedTwoQubitGate(Types::qubit_t q0, Types::qubit_t q1, bool isSwap, double schmidtRank) noexcept
+    void RecordExecutedTwoQubitGate(Types::qubit_t q0, Types::qubit_t q1, bool isSwap, double schmidtRank, bool verifyRelabel = false) noexcept
     {
         inactiveBondDims.clear();
         // One map read serves the check for an untouched chain and the history update below.
@@ -402,6 +403,13 @@ template <class Backend> class TensorChainRouting : public Backend
             {
                 map = CurrentRoutingMap();
                 mapRead = true;
+                // Older GPU plugins can relabel a plain SWAP but apply a phased SWAP to the tensors.
+                // Check the exchanged labels here. The full map is still checked before keeping the history.
+                if (verifyRelabel && dummyHistoryValid && dummySim && map.size() == nrQubits)
+                {
+                    const auto &previous = dummySim->getQubitsMap();
+                    isSwap = map[q0] == previous[q1] && map[q1] == previous[q0];
+                }
                 unchanged = !isSwap && ChainLeftUnchanged(map, q0, q1);
             }
             catch (...)
