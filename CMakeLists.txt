@@ -166,7 +166,7 @@ if(NOT DEFINED QCSIM_INCLUDE_DIR)
         FetchContent_Declare(
             qcsim
             GIT_REPOSITORY https://github.com/QoroQuantum/QCSim.git
-            GIT_TAG a84a6edefe2acabaf6acc38262e696f0598ceb47
+            GIT_TAG 98055d36f63f478d52b3b930305db056e55925b7
         )
         FetchContent_GetProperties(qcsim)
         if(NOT qcsim_POPULATED)
