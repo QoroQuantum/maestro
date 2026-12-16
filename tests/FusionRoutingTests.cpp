@@ -1152,9 +1152,9 @@ template <class Backend> static void PhasedSwapHistory(const char *cap, bool dou
         Check(std::abs(amplitude) > 1e-3 && std::abs(sim.Amplitude(1 << 7) - phase * amplitude) < (doublePrecision ? 1e-10 : 1e-5),
               "phased SWAP lost the MPS phase or exchanged the wrong states");
 
-    // QCSim and older GPU plugins apply this matrix physically. Newer plugins exchange
-    // just the labels, in which case every estimate on the physical chain must survive.
-    if (gpu && sim.NativeMap() != map)
+    // QCSim and newer GPU plugins exchange the labels and preserve the physical
+    // chain. Older GPU plugins can still apply the matrix physically.
+    if (!gpu || sim.NativeMap() != map)
     {
         auto expected = map;
         std::swap(expected[6], expected[7]);
@@ -1175,29 +1175,48 @@ template <class Backend> static void PhasedSwapHistory(const char *cap, bool dou
     Check(sim.NativeMap() == map && sim.PredictedMap() == map, "SWAP with a relative phase was relabeled");
     Check(!sim.VirtualBonds().empty() && sim.VirtualBonds() != history, "SWAP with a relative phase did not update bond history");
 
-    if (gpu)
+    // Both distant sites already carry bonds. An unrouted scalar identity must
+    // preserve the estimates without relying on either site being isolated.
+    sim.RestoreState();
+    sim.ApplyGenericTwoQubitGate(1, 4, phase * Eigen::Matrix4cd::Identity());
+    if (!gpu || sim.NativeMap() == map)
     {
-        // Both distant sites already carry bonds. An unrouted scalar identity must
-        // preserve the estimates without relying on either site being isolated.
-        sim.RestoreState();
-        sim.ApplyGenericTwoQubitGate(1, 4, phase * Eigen::Matrix4cd::Identity());
-        if (sim.NativeMap() == map)
-        {
-            Check(sim.VirtualBonds() == history && sim.NativeBonds() == bonds, "scalar identity lost bond history");
-            if (mps)
-                Check(std::abs(sim.Amplitude(1 << 6) - phase * amplitude) < (doublePrecision ? 1e-10 : 1e-5), "scalar identity lost its phase");
-        }
+        Check(sim.NativeMap() == map && sim.PredictedMap() == map, "scalar identity changed the map");
+        Check(sim.VirtualBonds() == history && sim.NativeBonds() == bonds, "scalar identity lost bond history");
+        if (mps)
+            Check(std::abs(sim.Amplitude(1 << 6) - phase * amplitude) < (doublePrecision ? 1e-10 : 1e-5), "scalar identity lost its phase");
+    }
 
-        // The distant pair also distinguishes the states tracked for the two labels.
+    // The distant pair also distinguishes the states tracked for the two labels.
+    sim.RestoreState();
+    auto expected = map;
+    std::swap(expected[0], expected[8]);
+    Check(!sim.Untouched(0) && sim.Untouched(8), "distant phased SWAP needs an untouched site");
+    sim.ApplyGenericTwoQubitGate(8, 0, phased);
+    Check(sim.PredictedMap() == sim.NativeMap() && !sim.VirtualBonds().empty(), "distant phased SWAP lost routing history");
+    if (!gpu || sim.NativeMap() == expected)
+        Check(sim.NativeMap() == expected && sim.VirtualBonds() == history && sim.Untouched(0) && !sim.Untouched(8),
+              "distant phased SWAP lost bond or site history");
+
+    if constexpr (std::is_base_of_v<Private::QCSimTensorChainSimulator, Backend>)
+    {
+        // A non-unit scale cancels from the MPS norm and multiplies the MPO trace.
         sim.RestoreState();
-        const auto estimates = sim.VirtualBonds();
-        auto expected = sim.NativeMap();
-        std::swap(expected[0], expected[8]);
-        Check(!sim.Untouched(0) && sim.Untouched(8), "distant phased SWAP needs an untouched site");
-        sim.ApplyGenericTwoQubitGate(8, 0, phased);
-        Check(sim.PredictedMap() == sim.NativeMap() && !sim.VirtualBonds().empty(), "distant phased SWAP lost routing history");
-        if (sim.NativeMap() == expected)
-            Check(sim.VirtualBonds() == estimates && sim.Untouched(0) && !sim.Untouched(8), "distant phased SWAP lost bond or site history");
+        sim.ApplyGenericTwoQubitGate(6, 7, 2. * phased);
+        Check(sim.VirtualBonds() == history && sim.PredictedMap() == sim.NativeMap(), "scaled SWAP lost routing history");
+        if (mps)
+            Check(std::abs(sim.Amplitude(1 << 7) - phase * amplitude) < 1e-10, "scaled SWAP changed the normalized amplitude");
+        else
+        {
+            Check(std::abs(sim.DensityMatrixTrace() - 4.) < 1e-10, "scaled SWAP lost its MPO trace factor");
+            for (bool normalize : {false, true})
+            {
+                sim.RestoreState();
+                sim.ApplyOperator({8, 0}, 2. * phased, normalize);
+                Check(sim.NativeMap() == expected && sim.PredictedMap() == expected && sim.VirtualBonds() == history, "MPO SWAP operator lost history");
+                Check(std::abs(sim.DensityMatrixTrace() - (normalize ? 1. : 4.)) < 1e-10, "MPO SWAP operator ignored normalization");
+            }
+        }
     }
 }
 

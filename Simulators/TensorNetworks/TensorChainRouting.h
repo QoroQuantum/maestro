@@ -398,6 +398,28 @@ template <class Backend> class TensorChainRouting : public Backend
         ScaledSwap
     };
 
+    // Both tensor backends can apply these matrices without splitting a bond.
+    // Match every entry so a relative phase still goes through the tensor update.
+    MapCheck ScalarMatrixAction(const Eigen::Matrix4cd &gate) const
+    {
+        const auto scale = gate(0, 0);
+        if (scale != 0. && gate(1, 1) == scale && gate == scale * Eigen::Matrix4cd::Identity())
+            return MapCheck::ScaledIdentity;
+        if (swapGatesRelabelQubits && IsExactSwapMatrix(gate, scale))
+            return MapCheck::ScaledSwap;
+        return MapCheck::None;
+    }
+
+    void RecordTwoQubitMatrix(Types::qubit_t q0, Types::qubit_t q1, const Eigen::Matrix4cd &gate, MapCheck action)
+    {
+        if (action == MapCheck::ScaledIdentity)
+            RecordExecutedTwoQubitGate(q0, q1, false, 1., action);
+        else if (action == MapCheck::ScaledSwap)
+            RecordExecutedTwoQubitGate(q0, q1, true, 4., gate(0, 0) == 1. ? MapCheck::None : action);
+        else
+            RecordExecutedTwoQubitGate(q0, q1, false, EffectiveSchmidtRank(gate));
+    }
+
     // schmidtRank: the executed gate's effective Schmidt rank (2 for CX, 4 for
     // SWAP or a generic gate, near 1 for a small-angle controlled rotation).
     void RecordExecutedTwoQubitGate(Types::qubit_t q0, Types::qubit_t q1, bool isSwap, double schmidtRank, MapCheck check = MapCheck::None) noexcept
@@ -417,7 +439,7 @@ template <class Backend> class TensorChainRouting : public Backend
                 {
                     const auto &previous = dummySim->getQubitsMap();
                     // A scalar identity cannot entangle the sites, even when both already carry bonds.
-                    // If the plugin routed them, account for the new placement below.
+                    // If the backend routed them, account for the new placement below.
                     if (check == MapCheck::ScaledIdentity && map == previous)
                         return;
                     if (check == MapCheck::ScaledSwap)

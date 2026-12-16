@@ -593,22 +593,40 @@ void MPOTruncationHistoryPersists()
     Require(agree(*hermitized, 2, 8192), "a hermitized MPO left the native sampler");
 }
 
-// Below a trace of machine epsilon the marginal cannot normalize; the native
-// sampler rescales along the chain and keeps such a positive operator.
-void MPOSmallTraceKeepsNativeSampler()
+// A common factor cancels from the marginal even when the raw trace falls
+// below machine epsilon. Each policy must reproduce its own unscaled draws.
+void MPOSmallTraceSampling()
 {
-    const auto sample = [](const char *policy) {
+    const auto prepare = [] {
         auto sim = SimulatorsFactory::CreateSimulatorUnique(SimulatorType::kQCSim, SimulationType::kMatrixProductOperator);
         sim->AllocateQubits(1);
         sim->Initialize();
         sim->ApplyH(0);
-        sim->ApplyOperator({0}, Eigen::MatrixXcd::Identity(2, 2) * 1e-9, false);
-        sim->Configure("counts_policy", policy);
-        sim->SetSeed(5);
-        return sim->SampleCounts({0}, 1024);
+        return sim;
     };
-    const auto counts = sample("multinomial_v1");
-    Require(counts == sample("legacy") && counts.size() == 2, "an MPO with a tiny trace lost its native sampler");
+    const auto sample = [](ISimulator &sim, const char *policy) {
+        sim.Configure("counts_policy", policy);
+        sim.SetSeed(5);
+        return sim.SampleCounts({0}, 1024);
+    };
+    auto reference = prepare(), scaled = prepare();
+    scaled->ApplyOperator({0}, Eigen::Matrix2cd::Identity() * 1e-9, false);
+    Require(std::abs(scaled->DensityMatrixTrace() - 1e-18) < 1e-30 && std::abs(scaled->Probability(0) - .5) < 1e-12, "wrong scaled MPO weight");
+    for (const char *policy : {"multinomial_v1", "legacy"})
+    {
+        const auto counts = sample(*scaled, policy);
+        Require(counts.size() == 2 && counts == sample(*reference, policy), "a common scale changed MPO sampling");
+    }
+
+    // Three nonscalar filters leave the same tiny weight inside the tensor.
+    // If QCSim cannot resolve the marginal, the native sampler still works.
+    auto filtered = prepare();
+    Eigen::Matrix2cd filter = Eigen::Matrix2cd::Identity() * 1e-3;
+    filter(1, 1) = -1e-3;
+    for (int i = 0; i < 3; ++i)
+        filtered->ApplyOperator({0}, filter, false);
+    const auto counts = sample(*filtered, "multinomial_v1");
+    Require(counts.size() == 2 && counts == sample(*filtered, "legacy"), "an unresolved MPO marginal lost its native sampler");
 }
 
 // Installs retained rows of a path-integral state directly.
@@ -1750,7 +1768,7 @@ int main(int argc, char **argv)
         run("QCSim gathered statevector marginal", StatevectorGatheredMarginal);
         run("QCSim truncated MPO keeps native sampling", MPOTruncationKeepsNativeSampler);
         run("QCSim MPO truncation history persists", MPOTruncationHistoryPersists);
-        run("QCSim small-trace MPO keeps native sampling", MPOSmallTraceKeepsNativeSampler);
+        run("QCSim small-trace MPO sampling", MPOSmallTraceSampling);
         run("QCSim extended marginal rounding residue", ExtendedRoundingResidue);
         run("QCSim extended diagonal marginal precision", ExtendedDiagonalPrecision);
         run("QCSim tiny path-integral one-shot sampling", PathIntegralTinyOneShot);

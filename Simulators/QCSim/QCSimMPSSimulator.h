@@ -36,6 +36,8 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             InitializeSamplingSeed();
             {
                 mpsSimulator = std::make_unique<QC::TensorNetworks::MPSSimulator>(nrQubits, Utils::RandomStream::FreshNativeSeed());
+                // Keep Maestro's local bond-cost policy when lookahead supplies no meeting position.
+                mpsSimulator.Read().SetUseBondCostRouting(true);
                 mpsSimulator.Read().setLimitEntanglement(std::stod(GetConfiguration("matrix_product_state_truncation_threshold")));
                 if (!useOptimalMeetingPosition)
                     mpsSimulator.Read().SetUseOptimalMeetingPosition(false);
@@ -666,10 +668,11 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     void ApplyGenericTwoQubitGate(Types::qubit_t qubit0, Types::qubit_t qubit1, const Eigen::Matrix4cd &gate) override
     {
-        if (IsExactSwapMatrix(gate))
+        const auto action = ScalarMatrixAction(gate);
+        if (action == MapCheck::ScaledSwap && gate(0, 0) == 1.)
             return ApplySwap(qubit0, qubit1);
-        ApplyKeepingNorm(QC::Gates::AppliedGate<>(gate, qubit0, qubit1), gate);
-        RecordExecutedTwoQubitGate(qubit0, qubit1, false, EffectiveSchmidtRank(gate));
+        ApplyKeepingNorm(QC::Gates::AppliedGate<>(gate, qubit0, qubit1), gate, action);
+        RecordTwoQubitMatrix(qubit0, qubit1, gate, action);
         NotifyObservers({qubit0, qubit1});
     }
 
@@ -680,14 +683,16 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
     // state is refused with the chain as it was. A matrix it takes for unitary can still move the norm by less than
     // it tells from rounding, and many of them by their sum: the deviations add up, and once they pass the tolerance
     // the chain is rebuilt from its tensors, which normalizes it.
-    template <class Matrix> void ApplyKeepingNorm(const QC::Gates::AppliedGate<> &agate, const Matrix &gate)
+    template <class Matrix> void ApplyKeepingNorm(const QC::Gates::AppliedGate<> &agate, const Matrix &gate, MapCheck action = MapCheck::None)
     {
         if (!agate.isUnitary()) // tested once: the gate keeps what it found for QCSim
         {
             try
             {
                 mpsSimulator->ApplyGate(agate);
-                InvalidateDummyHistory();
+                // QCSim normalizes scalar multiples of I and SWAP without splitting a bond.
+                if (action == MapCheck::None)
+                    InvalidateDummyHistory();
             }
             catch (const std::domain_error &)
             {

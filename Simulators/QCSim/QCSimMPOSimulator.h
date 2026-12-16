@@ -35,6 +35,8 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
             InitializeSamplingSeed();
             {
                 mpoSimulator = std::make_unique<QC::TensorNetworks::MPOSimulator>(nrQubits, Utils::RandomStream::FreshNativeSeed());
+                // Keep Maestro's local bond-cost policy when lookahead supplies no meeting position.
+                mpoSimulator->SetUseBondCostRouting(true);
                 const double threshold = std::stod(GetConfiguration("matrix_product_state_truncation_threshold"));
                 mpoSimulator->setLimitEntanglement(threshold);
                 cutoffEnabled = threshold > 0.;
@@ -476,8 +478,8 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         if (!mpoSimulator)
             return IState::ApplyOperator(qubits, matrix, normalize);
         const auto selected = MPOValidation::Operator(qubits, matrix, nrQubits);
-        if (!normalize && qubits.size() == 2 && IsExactSwapMatrix(matrix))
-            return ApplySwap(qubits[0], qubits[1]);
+        if (qubits.size() == 2 && TryApplyScalarPair(qubits[0], qubits[1], matrix, normalize))
+            return;
         const QC::Gates::AppliedGate<> op(matrix, selected[0], selected.size() == 2 ? selected[1] : 0);
         // Native channel/operator application can invoke routing before it
         // finishes; discard old estimates both before and after that call.
@@ -785,8 +787,8 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
 
     void ApplyGenericTwoQubitGate(Types::qubit_t qubit0, Types::qubit_t qubit1, const Eigen::Matrix4cd &gate) override
     {
-        if (IsExactSwapMatrix(gate))
-            return ApplySwap(qubit0, qubit1);
+        if (TryApplyScalarPair(qubit0, qubit1, gate, false))
+            return;
         const QC::Gates::AppliedGate<> agate(gate, qubit0, qubit1);
         ApplyNativeGate(agate);
         NotifyObservers({qubit0, qubit1});
@@ -1068,14 +1070,14 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         return result;
     }
 
-    // P(q = 0) = Tr(rho P0_q) / Tr(rho): two traced chain contractions, O(n chi^2)
-    // with one chi x chi site matrix of scratch at a time. The native sampler
+    // QCSim computes P(q = 0) from local weights and scaled trace boundaries.
+    // A common scale cancels even when the raw trace is tiny. The native sampler
     // conditions every shot along the chain up to the measured site instead.
     // Both follow the Born law of an exact operator. Truncation can leave
     // negative populations, where the native sampler clamps each conditional
     // and the single clamped marginal would sample another law, so a possibly
-    // truncated operator keeps the native sampler. So does a trace too small
-    // to normalize, which the native sampler rescales along the chain.
+    // truncated operator keeps the native sampler. We also fall back if QCSim
+    // cannot resolve the marginal after scaling.
     template <bool Many> bool TrySingleQubitCounts(const Types::qubits_vector &qubits, size_t shots, Utils::Sampling::Counts<Many> &result)
     {
         return mpoSimulator && SingleQubitCounts<Many>(qubits, shots, result, [&](Types::qubit_t q) -> std::optional<double> {
@@ -1248,6 +1250,28 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
     std::optional<PendingDeflation> savedPendingDeflate;
 
   private:
+    // QCSim applies the scalar and exchanges any labels without sweeping the span.
+    // Keep pending deflations on their logical states, including after postselection.
+    bool TryApplyScalarPair(Types::qubit_t q0, Types::qubit_t q1, const Eigen::Matrix4cd &matrix, bool normalize)
+    {
+        const auto action = ScalarMatrixAction(matrix);
+        if (action == MapCheck::None)
+            return false;
+        if (!normalize && action == MapCheck::ScaledSwap && matrix(0, 0) == 1.)
+        {
+            ApplySwap(q0, q1);
+            return true;
+        }
+        const QC::Gates::AppliedGate<> op(matrix, q0, q1);
+        if (normalize)
+            mpoSimulator->ApplyOperatorAndNormalize(op);
+        else
+            mpoSimulator->ApplyOperator(op);
+        RecordTwoQubitMatrix(q0, q1, matrix, action);
+        NotifyObservers({q0, q1});
+        return true;
+    }
+
     template <class Function> void ApplyDecomposedGate(Function &&apply, const Types::qubits_vector &affectedQubits)
     {
         {
