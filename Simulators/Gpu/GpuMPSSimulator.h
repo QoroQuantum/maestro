@@ -307,47 +307,40 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     size_t Measure(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
-        if (qubits.size() > sizeof(size_t) * 8)
-            std::cerr << "Warning: The number of qubits to measure is larger than the "
-                         "number of bits in the size_t type, the outcome will be undefined"
-                      << std::endl;
-        size_t res = 0;
-        size_t mask = 1ULL;
-        DontNotify();
-        {
-            for (size_t qubit : qubits)
-            {
-                if (mps->Measure(static_cast<unsigned int>(qubit)))
-                    res |= mask;
-                mask <<= 1;
-            }
-        }
-        Notify();
-        NotifyObservers(qubits);
-        return res;
+        if (qubits.size() > std::numeric_limits<size_t>::digits)
+            throw std::invalid_argument("Use MeasureMany for wide measurements");
+        const auto bits = MeasureMany(qubits);
+        size_t result = 0;
+        for (size_t i = 0; i < bits.size(); ++i)
+            result |= size_t(bits[i]) << i;
+        return result;
+    }
+
+    std::vector<bool> CollapseSites(const Types::qubits_vector &qubits)
+    {
+        return Collapse<unsigned int>(qubits, [&](auto &sites, auto &bits) {
+            if (sites.size() == 1 && mps->Extensions().Has(&GpuApi::MPSMeasureChecked))
+                return bool(mps->Extensions().Call(&GpuApi::MPSMeasureChecked, sites.front(), bits.data()));
+            return mps->MeasureQubits(sites.size(), sites.data(), bits.data());
+        });
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
     {
         InvalidateDummyHistory();
-        std::vector<bool> res(qubits.size(), false);
-        DontNotify();
-        {
-            for (size_t i = 0; i < qubits.size(); ++i)
-                res[i] = mps->Measure(static_cast<unsigned int>(qubits[i]));
-        }
-        Notify();
+        auto bits = CollapseSites(qubits);
         NotifyObservers(qubits);
-        return res;
+        return bits;
     }
 
     void ApplyReset(const Types::qubits_vector &qubits) override
     {
         InvalidateDummyHistory();
-        for (size_t qubit : qubits)
-            if (mps->Measure(static_cast<unsigned int>(qubit)))
-                RequireGateSuccess(mps->ApplyX(static_cast<unsigned int>(qubit)), "X");
+        const auto bits = CollapseSites(qubits);
+        std::unordered_set<Types::qubit_t> flipped;
+        for (size_t i = 0; i < qubits.size(); ++i)
+            if (bits[i] && flipped.insert(qubits[i]).second)
+                RequireGateSuccess(mps->ApplyX(static_cast<unsigned int>(qubits[i])), "X");
         NotifyObservers(qubits);
     }
 
@@ -438,6 +431,18 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
     // and a generic gate whose matrix moves it is applied so that it is restored (ApplyKeepingNorm).
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (qubits.size() == 1 && mps->Extensions().Has(&GpuApi::MPSQubitDensityMatrix))
+        {
+            double density[8];
+            RequireGateSuccess(mps->Extensions().Call(&GpuApi::MPSQubitDensityMatrix, qubits.front(), density), "local density");
+            return {density[0], density[6]};
+        }
+        return IState::MarginalProbabilities(qubits);
+    }
+
     double TotalProbability() override
     {
         RequireQubits(GetNumberOfQubits());
@@ -508,14 +513,29 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             }
             if (qubits.empty() || shots == 0)
                 return {};
-            std::sort(selected.begin(), selected.end());
-            selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
-            const auto counts = mps->SampleHistogram(shots, std::move(selected));
+            const bool ordered = mps->Extensions().Has(&GpuApi::MPSSampleOrdered);
+            if (!ordered)
+            {
+                std::sort(selected.begin(), selected.end());
+                selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
+            }
+            auto counts = mps->SampleHistogram(shots, std::move(selected));
             // Current plugins sample without moving sites. Check the map for
             // plugins that implement selected sampling by reordering the chain.
             ValidateDummyHistoryMap();
-            const auto positions = SampleBitPositions(qubits);
             std::unordered_map<std::vector<bool>, Types::qubit_t> result;
+            if (ordered)
+            {
+                result.reserve(counts.size());
+                while (!counts.empty())
+                {
+                    auto node = counts.extract(counts.begin());
+                    result.emplace(std::move(node.key()), node.mapped());
+                }
+                NotifyObservers(qubits);
+                return result;
+            }
+            const auto positions = SampleBitPositions(qubits);
             for (const auto &entry : counts)
             {
                 std::vector<bool> bits(qubits.size());

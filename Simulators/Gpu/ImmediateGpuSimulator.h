@@ -11,6 +11,7 @@
 #include <limits>
 #include <random>
 #include <sstream>
+#include <unordered_set>
 #include <utility>
 
 namespace Simulators::Private
@@ -23,6 +24,39 @@ class ImmediateGpuSimulator : public ISimulator
     virtual const char *MethodName() const = 0;
 
   protected:
+    // Submit each logical qubit once. Repeated positions refer to the
+    // same outcome, and written order requests keep their sequential draws.
+    template <class Index, class Measure> std::vector<bool> Collapse(const Types::qubits_vector &qubits, Measure measure) const
+    {
+        std::vector<Index> sites;
+        std::unordered_map<Types::qubit_t, size_t> positions;
+        for (auto q : qubits)
+        {
+            if (q >= nrQubits || q > std::numeric_limits<int>::max())
+                throw std::out_of_range("GPU measurement qubit is out of range");
+            if (positions.emplace(q, sites.size()).second)
+                sites.push_back(static_cast<Index>(q));
+        }
+        std::vector<int> bits(sites.size());
+        if (sites.size() > 1 && UsesWrittenMeasurementOrder(GetConfigMap()))
+        {
+            std::vector<int> bit(1);
+            for (size_t i = 0; i < sites.size(); ++i)
+            {
+                std::vector<Index> site{sites[i]};
+                RequireGateSuccess(measure(site, bit), "measurement");
+                bits[i] = bit[0];
+            }
+        }
+        else if (!sites.empty())
+            RequireGateSuccess(measure(sites, bits), "measurement");
+        std::vector<bool> result;
+        result.reserve(qubits.size());
+        for (auto q : qubits)
+            result.push_back(bits[positions.at(q)] != 0);
+        return result;
+    }
+
     void RequireGateSuccess(bool applied, const char *gate) const
     {
         if (!applied)

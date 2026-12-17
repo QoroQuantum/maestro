@@ -497,6 +497,17 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
     // and a generic gate whose matrix moves it is applied so that it is restored (ApplyKeepingNorm).
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (qubits.size() == 1)
+        {
+            const auto site = static_cast<Eigen::Index>(qubits.front());
+            return {mpsSimulator.Read().GetProbability(site, true), mpsSimulator.Read().GetProbability(site, false)};
+        }
+        return IState::MarginalProbabilities(qubits);
+    }
+
     double TotalProbability() override
     {
         RequireQubits(GetNumberOfQubits());

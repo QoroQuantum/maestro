@@ -436,18 +436,20 @@ class GpuLibMPSSim
         using Map = std::unordered_map<std::vector<bool>, int64_t>;
         auto deleter = [this](Map *map) { FreeMapForSample(map); };
         std::unique_ptr<Map, decltype(deleter)> map(GetMapForSample(), deleter);
-        if (!map || !Sample(shots, qubits.size(), qubits.data(), map.get()))
+        const bool ordered = Extensions().Has(&GpuApi::MPSSampleOrdered);
+        if (!map || !(ordered ? Extensions().Call(&GpuApi::MPSSampleOrdered, shots, qubits.size(), qubits.data(), map.get())
+                              : Sample(shots, qubits.size(), qubits.data(), map.get())))
             throw std::runtime_error("GPU MPS sampling failed");
         size_t total = 0;
         for (const auto &entry : *map)
         {
-            if (entry.second < 0 || static_cast<size_t>(entry.second) > shots - total)
-                throw std::runtime_error("GPU MPS returned invalid sample counts");
+            if (entry.first.size() != qubits.size() || entry.second < 0 || static_cast<size_t>(entry.second) > shots - total)
+                throw std::runtime_error("GPU returned invalid sample counts");
             total += static_cast<size_t>(entry.second);
         }
         if (total != shots)
-            throw std::runtime_error("GPU MPS returned incomplete sample counts");
-        return *map;
+            throw std::runtime_error("GPU returned incomplete sample counts");
+        return std::move(*map);
     }
 
     bool Amplitude(long int numFixedValues, long int *fixedValues, double *real, double *imaginary) const

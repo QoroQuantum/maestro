@@ -630,6 +630,25 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
             throw std::runtime_error("Canonicalization is only available for QCSim MPS and MPO");
     }
 
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (qubits.size() == 1)
+        {
+            const auto site = static_cast<Eigen::Index>(qubits.front());
+            return {mpoSimulator->GetProbability(site, true), mpoSimulator->GetProbability(site, false)};
+        }
+        if (!qubits.empty() && qubits.size() <= 3)
+        {
+            const auto density = PartialTrace(qubits);
+            std::vector<double> result(density.rows());
+            for (Eigen::Index i = 0; i < density.rows(); ++i)
+                result[i] = density(i, i).real();
+            return result;
+        }
+        return IState::MarginalProbabilities(qubits);
+    }
+
     double Probability(Types::qubit_t outcome) override
     {
         RequireBasisState(outcome);

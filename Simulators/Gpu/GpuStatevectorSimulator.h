@@ -188,45 +188,50 @@ class GpuStatevectorSimulator : public ImmediateGpuSimulator
 
     size_t Measure(const Types::qubits_vector &qubits) override
     {
-        if (qubits.size() > sizeof(size_t) * 8)
-            std::cerr << "Warning: The number of qubits to measure is larger than the "
-                         "number of bits in the size_t type, the outcome will be undefined"
-                      << std::endl;
-        size_t res = 0;
-        size_t mask = 1ULL;
-        DontNotify();
-        {
-            for (size_t qubit : qubits)
-            {
-                if (state->MeasureQubitCollapse(static_cast<int>(qubit)))
-                    res |= mask;
-                mask <<= 1;
-            }
-        }
-        Notify();
-        NotifyObservers(qubits);
-        return res;
+        if (qubits.size() > std::numeric_limits<size_t>::digits)
+            throw std::invalid_argument("Use MeasureMany for wide measurements");
+        const auto bits = MeasureMany(qubits);
+        size_t result = 0;
+        for (size_t i = 0; i < bits.size(); ++i)
+            result |= size_t(bits[i]) << i;
+        return result;
+    }
+
+    std::vector<bool> CollapseSites(const Types::qubits_vector &qubits)
+    {
+        return Collapse<int>(qubits, [&](auto &sites, auto &bits) {
+            return state->MeasureQubitsCollapse(sites.data(), bits.data(), static_cast<int>(sites.size()));
+        });
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
     {
-        std::vector<bool> res(qubits.size(), false);
-        DontNotify();
-        {
-            for (size_t i = 0; i < qubits.size(); ++i)
-                res[i] = state->MeasureQubitCollapse(static_cast<int>(qubits[i]));
-        }
-        Notify();
+        auto bits = CollapseSites(qubits);
         NotifyObservers(qubits);
-        return res;
+        return bits;
     }
 
     void ApplyReset(const Types::qubits_vector &qubits) override
     {
-        for (size_t qubit : qubits)
-            if (state->MeasureQubitCollapse(static_cast<int>(qubit)))
-                RequireGateSuccess(state->ApplyX(static_cast<int>(qubit)), "X");
+        const auto bits = CollapseSites(qubits);
+        std::unordered_set<Types::qubit_t> flipped;
+        for (size_t i = 0; i < qubits.size(); ++i)
+            if (bits[i] && flipped.insert(qubits[i]).second)
+                RequireGateSuccess(state->ApplyX(static_cast<int>(qubits[i])), "X");
         NotifyObservers(qubits);
+    }
+
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (!qubits.empty() && qubits.size() <= 3 && state->Extensions().Has(&GpuApi::StateVectorLocalPopulations))
+        {
+            const std::vector<int> sites(qubits.begin(), qubits.end());
+            std::vector<double> result(size_t{1} << sites.size());
+            RequireGateSuccess(state->Extensions().Call(&GpuApi::StateVectorLocalPopulations, sites.size(), sites.data(), result.data()), "local populations");
+            return result;
+        }
+        return IState::MarginalProbabilities(qubits);
     }
 
     double Probability(Types::qubit_t outcome) override

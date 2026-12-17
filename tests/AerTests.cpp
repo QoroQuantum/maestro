@@ -1202,7 +1202,7 @@ BOOST_AUTO_TEST_CASE(basis_state_queries_at_the_edges_of_the_register)
         }
     }
 
-    // Too wide to list every basis state: the marginal throws rather than summing nothing.
+    // Tensor chains can read one site even when the full distribution is too wide to list.
     struct Wide
     {
         Type type;
@@ -1221,7 +1221,10 @@ BOOST_AUTO_TEST_CASE(basis_state_queries_at_the_edges_of_the_register)
         sim->AllocateQubits(wide.qubits);
         sim->Initialize();
         sim->ApplyX(wide.qubits - 1);
-        BOOST_CHECK_THROW(sim->MarginalProbabilities({wide.qubits - 1}), std::length_error);
+        if (wide.method == Method::kMatrixProductState || wide.method == Method::kMatrixProductOperator)
+            BOOST_TEST(std::abs(sim->MarginalProbabilities({wide.qubits - 1}).at(1) - 1.) < 1e-9);
+        else
+            BOOST_CHECK_THROW(sim->MarginalProbabilities({wide.qubits - 1}), std::length_error);
         BOOST_CHECK_THROW(sim->AllProbabilities(), std::length_error);
         BOOST_TEST(std::abs(sim->Probability(Types::qubit_t{1} << (wide.qubits - 1)) - 1.) < 1e-9);
     }

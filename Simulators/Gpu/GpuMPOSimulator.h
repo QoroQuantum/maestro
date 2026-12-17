@@ -396,41 +396,28 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
 
     size_t Measure(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
-        if (mpo && qubits.size() > sizeof(size_t) * 8)
-            throw std::invalid_argument("Use MeasureMany for more than 64 measured qubits");
-        if (qubits.size() > sizeof(size_t) * 8)
-            std::cerr << "Warning: The number of qubits to measure is larger than the "
-                         "number of bits in the size_t type, the outcome will be undefined"
-                      << std::endl;
-        size_t res = 0;
-        size_t mask = 1ULL;
-        DontNotify();
-        {
-            for (size_t qubit : qubits)
-            {
-                if (mpo->Measure(static_cast<unsigned int>(qubit)))
-                    res |= mask;
-                mask <<= 1;
-            }
-        }
-        Notify();
-        NotifyObservers(qubits);
-        return res;
+        if (qubits.size() > std::numeric_limits<size_t>::digits)
+            throw std::invalid_argument("Use MeasureMany for wide measurements");
+        const auto bits = MeasureMany(qubits);
+        size_t result = 0;
+        for (size_t i = 0; i < bits.size(); ++i)
+            result |= size_t(bits[i]) << i;
+        return result;
+    }
+
+    std::vector<bool> CollapseSites(const Types::qubits_vector &qubits)
+    {
+        return Collapse<int>(qubits, [&](auto &sites, auto &bits) {
+            return mpo->MeasureQubits(sites, bits);
+        });
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
     {
         InvalidateDummyHistory();
-        std::vector<bool> res(qubits.size(), false);
-        DontNotify();
-        {
-            for (size_t i = 0; i < qubits.size(); ++i)
-                res[i] = mpo->Measure(static_cast<unsigned int>(qubits[i]));
-        }
-        Notify();
+        auto bits = CollapseSites(qubits);
         NotifyObservers(qubits);
-        return res;
+        return bits;
     }
 
     void ApplyReset(const Types::qubits_vector &qubits) override
@@ -663,6 +650,20 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             throw std::runtime_error("Canonicalization is only available for GPU MPS and MPO");
     }
 
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (!qubits.empty() && qubits.size() <= 3)
+        {
+            const auto density = PartialTrace(qubits);
+            std::vector<double> result(density.rows());
+            for (Eigen::Index i = 0; i < density.rows(); ++i)
+                result[i] = density(i, i).real();
+            return result;
+        }
+        return IState::MarginalProbabilities(qubits);
+    }
+
     double Probability(Types::qubit_t outcome) override
     {
         RequireBasisState(outcome);
@@ -744,14 +745,29 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             }
             if (qubits.empty() || shots == 0)
                 return {};
-            std::sort(selected.begin(), selected.end());
-            selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
-            const auto counts = mpo->SampleHistogram(shots, std::move(selected));
+            const bool ordered = mpo->Extensions().Has(&GpuApi::MPOSampleOrdered);
+            if (!ordered)
+            {
+                std::sort(selected.begin(), selected.end());
+                selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
+            }
+            auto counts = mpo->SampleHistogram(shots, std::move(selected));
             // Current plugins sample without moving sites. Check the map for
             // plugins that implement selected sampling by reordering the chain.
             ValidateDummyHistoryMap();
-            const auto positions = SampleBitPositions(qubits);
             std::unordered_map<std::vector<bool>, Types::qubit_t> result;
+            if (ordered)
+            {
+                result.reserve(counts.size());
+                while (!counts.empty())
+                {
+                    auto node = counts.extract(counts.begin());
+                    result.emplace(std::move(node.key()), node.mapped());
+                }
+                NotifyObservers(qubits);
+                return result;
+            }
+            const auto positions = SampleBitPositions(qubits);
             for (const auto &entry : counts)
             {
                 std::vector<bool> bits(qubits.size());

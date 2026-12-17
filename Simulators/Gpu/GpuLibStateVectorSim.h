@@ -37,6 +37,11 @@ class GpuLibStateVectorSim
         }
     }
 
+    GpuExtensionView Extensions() const
+    {
+        return {lib, obj};
+    }
+
     int GetGpuDevice() const
     {
         return lib ? lib->GetStateVectorGpuId(obj) : -1;

@@ -33,6 +33,11 @@ class GpuPauliPropagator
     {
     }
 
+    GpuExtensionView Extensions() const
+    {
+        return {lib, obj};
+    }
+
     int GetGpuDevice() const
     {
         return lib ? lib->PauliPropGetGpuId(obj) : -1;
