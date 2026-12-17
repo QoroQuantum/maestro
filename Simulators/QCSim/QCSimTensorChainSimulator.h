@@ -5,6 +5,7 @@
 #include "QCSimGateSimulator.h"
 #include "QCSimTensorUtils.h"
 #include "RoutingMap.h"
+#include "TensorFactors.h"
 
 #include <optional>
 
@@ -76,6 +77,20 @@ class QCSimTensorChainSimulator : public TensorChainRouting<QCSimGateSimulator>
     }
 
   protected:
+    // Use the same exact tests as QCSim's pair dispatch. An effective Schmidt
+    // rank near one does not rule out a coupling that requires a real sweep.
+    MapCheck PairMatrixAction(const Eigen::MatrixXcd &matrix) const
+    {
+        const auto scalar = ScalarMatrixAction(matrix);
+        if (scalar != MapCheck::None)
+            return scalar;
+        if (QC::TensorNetworks::detail::DropSpectator(matrix, 0, nullptr) || QC::TensorNetworks::detail::DropSpectator(matrix, 1, nullptr))
+            return MapCheck::LocalProduct;
+        Eigen::MatrixXcd local[3];
+        double gain;
+        return QC::TensorNetworks::detail::ScaledLocalProduct(matrix, local, gain) ? MapCheck::LocalProduct : MapCheck::None;
+    }
+
     // QCSim changes logical labels without moving tensors. Bond estimates stay
     // on the same cuts, while site ranks and reset markers follow the old label
     // to its new logical index. Older QCSim releases cannot supply that map.

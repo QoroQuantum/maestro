@@ -1121,6 +1121,143 @@ static void LogicalSwapHistory(const char *cap, SwapRepresentation representatio
     Check(sim.PredictedMap() == sim.NativeMap() && sim.VirtualBonds() == sim.NativeBonds(), "SWAP accepted unrelated map drift");
 }
 
+template <class Backend> static void LocalProductHistory(const char *cap)
+{
+    HistoryProbe<Backend> sim;
+    sim.AllocateQubits(9);
+    sim.Configure("mps_routing_virtual_bonds", "true");
+    sim.Configure("matrix_product_state_max_bond_dimension", cap);
+    sim.Configure("matrix_product_operator_max_bond_dimension", cap);
+    sim.Initialize();
+    sim.SetLookaheadDepth(3);
+    sim.setGrowthFactorGate(1.);
+    GrowVirtualHistory(sim);
+    sim.SetUpcomingGates({CF::CreateReset({2})});
+    sim.ApplyReset({2});
+    const auto history = sim.VirtualBonds(), bonds = sim.NativeBonds(), deflated = sim.DeflatedBonds();
+    const auto map = sim.NativeMap();
+    const bool mpo = sim.GetSimulationType() == SimulationType::kMatrixProductOperator;
+    Check(!history.empty() && history != bonds && bonds[0] > 1. && bonds[4] > 1., "local product needs two distant entangled sites");
+    Check(!mpo || deflated[1] < 16., "local product needs a pending reset between the sites");
+    sim.SaveState();
+
+    // X tensor Z and a nonunitary filter with either wire as a spectator.
+    Eigen::Matrix4cd xz = Eigen::Matrix4cd::Zero(), first = Eigen::Matrix4cd::Identity(), second = Eigen::Matrix4cd::Identity();
+    xz(0, 2) = xz(2, 0) = 1.;
+    xz(1, 3) = xz(3, 1) = -1.;
+    first(1, 1) = first(3, 3) = .5;
+    second(2, 2) = second(3, 3) = .5;
+    const auto checkMatrix = [&](const Eigen::Matrix4cd &matrix, const char *observable, double expected) {
+        const auto check = [&](auto apply) {
+            sim.RestoreState();
+            sim.SetGatesCounter(0);
+            apply();
+            Check(sim.GetGatesCounter() == 1, "local product was not counted once");
+            Check(sim.NativeMap() == map && sim.PredictedMap() == map && sim.NativeBonds() == bonds, "local product routed the sites");
+            Check(sim.VirtualBonds() == history && sim.DeflatedBonds() == deflated, "local product lost bond history or swept a pending reset");
+            Check(std::abs(sim.ExpectationValue(observable) - expected) < 1e-10, "local product changed the wrong state");
+        };
+        check([&] { sim.ApplyGenericTwoQubitGate(0, 4, matrix); });
+        if (mpo)
+            for (bool normalize : {false, true})
+                check([&] { sim.ApplyOperator({0, 4}, matrix, normalize); });
+    };
+    // X flips the parity of the Bell pair on 4 and 5. Filtering either
+    // balanced endpoint leaves probabilities 4/5 and 1/5 on that qubit.
+    checkMatrix(xz, "IIIIZZIII", -1.);
+    checkMatrix(2. * xz, "IIIIZZIII", -1.);
+    checkMatrix(first, "ZIIIIIIII", .6);
+    checkMatrix(second, "IIIIZIIII", .6);
+
+    // Even a very small controlled phase requires a real sweep.
+    sim.RestoreState();
+    Eigen::Matrix4cd coupled = Eigen::Matrix4cd::Identity();
+    coupled(3, 3) = std::polar(1., 1e-10);
+    sim.ApplyGenericTwoQubitGate(0, 4, coupled);
+    Check(sim.NativeMap() != map && sim.PredictedMap() == sim.NativeMap(), "weak coupling lost the routed map");
+    Check(!mpo || sim.DeflatedBonds() == std::vector<double>(8, 16.), "a real sweep retained a pending reset");
+}
+
+static void MpsLocalFilterHistory()
+{
+    HistoryProbe<Private::QCSimMPSSimulator> sim;
+    sim.AllocateQubits(9);
+    sim.Configure("mps_routing_virtual_bonds", "true");
+    sim.Configure("matrix_product_state_max_bond_dimension", "2");
+    sim.Initialize();
+    sim.SetLookaheadDepth(3);
+    sim.setGrowthFactorGate(1.);
+    GrowVirtualHistory(sim);
+    sim.ApplySwap(0, 8); // Logical qubit 8 is now at the left end of the chain.
+    sim.SetUpcomingGates({CF::CreateGate(Kind::kCXGateType, 8, 3)});
+    const auto history = sim.VirtualBonds();
+    const auto map = sim.NativeMap();
+    Check(!history.empty() && history != sim.NativeBonds() && map[8] == 0, "filter test needs relabeled virtual history");
+    sim.SaveState();
+
+    for (Types::qubit_t q : {8, 3})
+    {
+        const Types::qubit_t other = q == 8 ? 3 : 8;
+        sim.RestoreState();
+        sim.ApplyReset({q});
+        const auto projected = sim.VirtualBonds();
+        Check(!projected.empty() && projected != history, "filter test needs a visible local rank reduction");
+        const auto checkFilter = [&](const Eigen::Matrix2cd &local, bool projects) {
+            const auto check = [&](auto apply) {
+                sim.RestoreState();
+                sim.SetGatesCounter(0);
+                apply();
+                Check(sim.GetGatesCounter() == 1 && sim.NativeMap() == map && sim.PredictedMap() == map, "filter changed the map or gate count");
+                Check(sim.VirtualBonds() == (projects ? projected : history), "MPS filter recorded the wrong bond history");
+                Check(sim.SiteRank(q) == (projects ? 1. : 2.) && sim.SiteRank(other) == 2., "MPS filter changed the wrong site rank");
+            };
+            check([&] { sim.ApplyGenericOneQubitGate(q, local); });
+            for (bool first : {true, false})
+            {
+                Eigen::Matrix4cd pair = Eigen::Matrix4cd::Zero();
+                for (int i = 0; i < 2; ++i)
+                    for (int j = 0; j < 2; ++j)
+                        if (first)
+                            pair(i, j) = pair(i + 2, j + 2) = local(i, j);
+                        else
+                            pair(2 * i, 2 * j) = pair(2 * i + 1, 2 * j + 1) = local(i, j);
+                check([&] { sim.ApplyGenericTwoQubitGate(first ? q : other, first ? other : q, pair); });
+            }
+        };
+        for (double weight : {0., .5, 1e-18, 1e-300})
+        {
+            Eigen::Matrix2cd local = Eigen::Matrix2cd::Identity();
+            local(1, 1) = weight;
+            checkFilter(local, weight == 0.);
+        }
+        // A common scale can make both determinant products underflow.
+        checkFilter(1e-180 * Eigen::Vector2cd(1., .5).asDiagonal().toDenseMatrix(), false);
+        // Rotated projectors can have a nonzero determinant from cancellation.
+        Eigen::Vector2cd direction(std::cos(M_PI / 8), std::sin(M_PI / 8));
+        checkFilter(direction * direction.adjoint(), true);
+        direction[1] *= std::polar(1., .7);
+        const Eigen::Matrix2cd rotated = direction * direction.adjoint();
+        checkFilter(rotated, true);
+        checkFilter(rotated + 1e-13 * Eigen::Matrix2cd::Identity(), false);
+    }
+
+    // Qubit 6 is still zero, so projecting it onto one must fail atomically.
+    sim.RestoreState();
+    sim.SetGatesCounter(0);
+    Eigen::Matrix4cd rejected = Eigen::Matrix4cd::Zero();
+    rejected(1, 1) = rejected(3, 3) = 1.;
+    try
+    {
+        sim.ApplyGenericTwoQubitGate(6, 8, rejected);
+    }
+    catch (const std::runtime_error &)
+    {
+        Check(sim.GetGatesCounter() == 0 && sim.VirtualBonds() == history && sim.SiteRank(6) == 2., "rejected projector changed routing history");
+        return;
+    }
+    Check(false, "MPS accepted a projector that annihilates the state");
+}
+
 template <class Backend> static void PhasedSwapHistory(const char *cap, bool doublePrecision = true)
 {
     HistoryProbe<Backend> sim;
@@ -1152,9 +1289,9 @@ template <class Backend> static void PhasedSwapHistory(const char *cap, bool dou
         Check(std::abs(amplitude) > 1e-3 && std::abs(sim.Amplitude(1 << 7) - phase * amplitude) < (doublePrecision ? 1e-10 : 1e-5),
               "phased SWAP lost the MPS phase or exchanged the wrong states");
 
-    // QCSim and older GPU plugins apply this matrix physically. Newer plugins exchange
-    // just the labels, in which case every estimate on the physical chain must survive.
-    if (gpu && sim.NativeMap() != map)
+    // QCSim and newer GPU plugins exchange the labels and preserve the physical
+    // chain. Older GPU plugins can still apply the matrix physically.
+    if (!gpu || sim.NativeMap() != map)
     {
         auto expected = map;
         std::swap(expected[6], expected[7]);
@@ -1175,29 +1312,48 @@ template <class Backend> static void PhasedSwapHistory(const char *cap, bool dou
     Check(sim.NativeMap() == map && sim.PredictedMap() == map, "SWAP with a relative phase was relabeled");
     Check(!sim.VirtualBonds().empty() && sim.VirtualBonds() != history, "SWAP with a relative phase did not update bond history");
 
-    if (gpu)
+    // Both distant sites already carry bonds. An unrouted scalar identity must
+    // preserve the estimates without relying on either site being isolated.
+    sim.RestoreState();
+    sim.ApplyGenericTwoQubitGate(1, 4, phase * Eigen::Matrix4cd::Identity());
+    if (!gpu || sim.NativeMap() == map)
     {
-        // Both distant sites already carry bonds. An unrouted scalar identity must
-        // preserve the estimates without relying on either site being isolated.
-        sim.RestoreState();
-        sim.ApplyGenericTwoQubitGate(1, 4, phase * Eigen::Matrix4cd::Identity());
-        if (sim.NativeMap() == map)
-        {
-            Check(sim.VirtualBonds() == history && sim.NativeBonds() == bonds, "scalar identity lost bond history");
-            if (mps)
-                Check(std::abs(sim.Amplitude(1 << 6) - phase * amplitude) < (doublePrecision ? 1e-10 : 1e-5), "scalar identity lost its phase");
-        }
+        Check(sim.NativeMap() == map && sim.PredictedMap() == map, "scalar identity changed the map");
+        Check(sim.VirtualBonds() == history && sim.NativeBonds() == bonds, "scalar identity lost bond history");
+        if (mps)
+            Check(std::abs(sim.Amplitude(1 << 6) - phase * amplitude) < (doublePrecision ? 1e-10 : 1e-5), "scalar identity lost its phase");
+    }
 
-        // The distant pair also distinguishes the states tracked for the two labels.
+    // The distant pair also distinguishes the states tracked for the two labels.
+    sim.RestoreState();
+    auto expected = map;
+    std::swap(expected[0], expected[8]);
+    Check(!sim.Untouched(0) && sim.Untouched(8), "distant phased SWAP needs an untouched site");
+    sim.ApplyGenericTwoQubitGate(8, 0, phased);
+    Check(sim.PredictedMap() == sim.NativeMap() && !sim.VirtualBonds().empty(), "distant phased SWAP lost routing history");
+    if (!gpu || sim.NativeMap() == expected)
+        Check(sim.NativeMap() == expected && sim.VirtualBonds() == history && sim.Untouched(0) && !sim.Untouched(8),
+              "distant phased SWAP lost bond or site history");
+
+    if constexpr (std::is_base_of_v<Private::QCSimTensorChainSimulator, Backend>)
+    {
+        // A non-unit scale cancels from the MPS norm and multiplies the MPO trace.
         sim.RestoreState();
-        const auto estimates = sim.VirtualBonds();
-        auto expected = sim.NativeMap();
-        std::swap(expected[0], expected[8]);
-        Check(!sim.Untouched(0) && sim.Untouched(8), "distant phased SWAP needs an untouched site");
-        sim.ApplyGenericTwoQubitGate(8, 0, phased);
-        Check(sim.PredictedMap() == sim.NativeMap() && !sim.VirtualBonds().empty(), "distant phased SWAP lost routing history");
-        if (sim.NativeMap() == expected)
-            Check(sim.VirtualBonds() == estimates && sim.Untouched(0) && !sim.Untouched(8), "distant phased SWAP lost bond or site history");
+        sim.ApplyGenericTwoQubitGate(6, 7, 2. * phased);
+        Check(sim.VirtualBonds() == history && sim.PredictedMap() == sim.NativeMap(), "scaled SWAP lost routing history");
+        if (mps)
+            Check(std::abs(sim.Amplitude(1 << 7) - phase * amplitude) < 1e-10, "scaled SWAP changed the normalized amplitude");
+        else
+        {
+            Check(std::abs(sim.DensityMatrixTrace() - 4.) < 1e-10, "scaled SWAP lost its MPO trace factor");
+            for (bool normalize : {false, true})
+            {
+                sim.RestoreState();
+                sim.ApplyOperator({8, 0}, 2. * phased, normalize);
+                Check(sim.NativeMap() == expected && sim.PredictedMap() == expected && sim.VirtualBonds() == history, "MPO SWAP operator lost history");
+                Check(std::abs(sim.DensityMatrixTrace() - (normalize ? 1. : 4.)) < 1e-10, "MPO SWAP operator ignored normalization");
+            }
+        }
     }
 }
 
@@ -3139,6 +3295,9 @@ int main(int argc, char **argv)
             LogicalSwapHistory<Private::QCSimMPOSimulator>("4", representation);
         }
         LogicalSwapHistory<Private::QCSimMPOSimulator>("4", SwapRepresentation::Operator);
+        LocalProductHistory<Private::QCSimMPSSimulator>("2");
+        LocalProductHistory<Private::QCSimMPOSimulator>("4");
+        MpsLocalFilterHistory();
         PhasedSwapHistory<Private::QCSimMPSSimulator>("2");
         PhasedSwapHistory<Private::QCSimMPOSimulator>("4");
         FusedMatrixSwapHistory<Private::QCSimMPSSimulator>("2");

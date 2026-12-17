@@ -22,9 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   estimates across a controlled gate that the GPU library applies without
   routing, as it does for a control in an isolated basis state. Such a gate
   used to discard the estimates recorded so far.
-- GPU MPS and MPO routing preserves virtual bond estimates when the GPU
-  library exchanges qubit labels for `i × SWAP` or leaves the qubit map
+- QCSim and GPU MPS and MPO routing preserve virtual bond estimates when
+  the backend exchanges qubit labels for `i × SWAP` or leaves the qubit map
   unchanged for `i × I`. This applies to any global phase.
+- When QCSim applies a product such as `X ⊗ Z` as two local operations,
+  Maestro keeps the intervening bond estimates and any pending MPO rank
+  adjustments from measurements or resets.
+- QCSim MPS routing now handles a local filter consistently with or without
+  an idle second qubit. A successful projection lowers the target's estimated
+  rank to one, including for rotated projectors whose determinants vanish
+  only to roundoff. Filters such as `diag(1, 1e-18)` preserve the bond estimates.
+- Maestro keeps the local bond-cost rule for CPU MPS and MPO routing after
+  QCSim changed its default to the leftmost smallest bond. This preserves
+  routing decisions when lookahead supplies no meeting position.
 - On Linux, installing a `build.sh` build also installs the Boost libraries
   that build produced, beside `libmaestro.so`, and the installed `maestro`
   executable looks for them there. The installed library, executables and

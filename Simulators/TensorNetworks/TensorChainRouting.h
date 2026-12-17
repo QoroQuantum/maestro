@@ -394,9 +394,31 @@ template <class Backend> class TensorChainRouting : public Backend
     enum class MapCheck
     {
         None,
-        ScaledIdentity,
+        LocalProduct,
         ScaledSwap
     };
+
+    // Both tensor backends can apply these matrices without splitting a bond.
+    // Match every entry so a relative phase still goes through the tensor update.
+    MapCheck ScalarMatrixAction(const Eigen::Matrix4cd &gate) const
+    {
+        const auto scale = gate(0, 0);
+        if (scale != 0. && gate(1, 1) == scale && gate == scale * Eigen::Matrix4cd::Identity())
+            return MapCheck::LocalProduct;
+        if (swapGatesRelabelQubits && IsExactSwapMatrix(gate, scale))
+            return MapCheck::ScaledSwap;
+        return MapCheck::None;
+    }
+
+    void RecordTwoQubitMatrix(Types::qubit_t q0, Types::qubit_t q1, const Eigen::Matrix4cd &gate, MapCheck action)
+    {
+        if (action == MapCheck::LocalProduct)
+            RecordExecutedTwoQubitGate(q0, q1, false, 1., action);
+        else if (action == MapCheck::ScaledSwap)
+            RecordExecutedTwoQubitGate(q0, q1, true, 4., gate(0, 0) == 1. ? MapCheck::None : action);
+        else
+            RecordExecutedTwoQubitGate(q0, q1, false, EffectiveSchmidtRank(gate));
+    }
 
     // schmidtRank: the executed gate's effective Schmidt rank (2 for CX, 4 for
     // SWAP or a generic gate, near 1 for a small-angle controlled rotation).
@@ -416,9 +438,9 @@ template <class Backend> class TensorChainRouting : public Backend
                 if (check != MapCheck::None && dummyHistoryValid && dummySim && map.size() == nrQubits)
                 {
                     const auto &previous = dummySim->getQubitsMap();
-                    // A scalar identity cannot entangle the sites, even when both already carry bonds.
-                    // If the plugin routed them, account for the new placement below.
-                    if (check == MapCheck::ScaledIdentity && map == previous)
+                    // Local factors cannot entangle the sites, even when both already carry bonds.
+                    // If the backend routed them, account for the new placement below.
+                    if (check == MapCheck::LocalProduct && map == previous)
                         return;
                     if (check == MapCheck::ScaledSwap)
                         isSwap = map[q0] == previous[q1] && map[q1] == previous[q0];
@@ -444,7 +466,7 @@ template <class Backend> class TensorChainRouting : public Backend
                     ExchangeTrackedStates(q0, q1);
                 }
             }
-            else if (!unchanged && check != MapCheck::ScaledIdentity)
+            else if (!unchanged && check != MapCheck::LocalProduct)
             {
                 MarkTouched(q0);
                 MarkTouched(q1);

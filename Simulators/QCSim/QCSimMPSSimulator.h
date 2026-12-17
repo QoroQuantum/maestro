@@ -3,6 +3,7 @@
 #include "MPSSimulator.h"
 #include "QCSimTensorChainSimulator.h"
 #include <boost/container/static_vector.hpp>
+#include <limits>
 #define _USE_MATH_DEFINES
 #include <math.h>
 
@@ -36,6 +37,8 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             InitializeSamplingSeed();
             {
                 mpsSimulator = std::make_unique<QC::TensorNetworks::MPSSimulator>(nrQubits, Utils::RandomStream::FreshNativeSeed());
+                // Keep Maestro's local bond-cost policy when lookahead supplies no meeting position.
+                mpsSimulator.Read().SetUseBondCostRouting(true);
                 mpsSimulator.Read().setLimitEntanglement(std::stod(GetConfiguration("matrix_product_state_truncation_threshold")));
                 if (!useOptimalMeetingPosition)
                     mpsSimulator.Read().SetUseOptimalMeetingPosition(false);
@@ -660,16 +663,22 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     void ApplyGenericOneQubitGate(Types::qubit_t qubit, const Eigen::Matrix2cd &gate) override
     {
-        ApplyKeepingNorm(QC::Gates::AppliedGate<>(gate, qubit), gate);
+        ApplyKeepingNorm(QC::Gates::AppliedGate<>(gate, qubit), gate, MapCheck::LocalProduct);
         NotifyObservers({qubit});
     }
 
     void ApplyGenericTwoQubitGate(Types::qubit_t qubit0, Types::qubit_t qubit1, const Eigen::Matrix4cd &gate) override
     {
-        if (IsExactSwapMatrix(gate))
+        const QC::Gates::AppliedGate<> op(gate, qubit0, qubit1);
+        const auto action = PairMatrixAction(op.getRawOperatorMatrix());
+        if (action == MapCheck::ScaledSwap && gate(0, 0) == 1.)
             return ApplySwap(qubit0, qubit1);
-        ApplyKeepingNorm(QC::Gates::AppliedGate<>(gate, qubit0, qubit1), gate);
-        RecordExecutedTwoQubitGate(qubit0, qubit1, false, EffectiveSchmidtRank(gate));
+        ApplyKeepingNorm(op, gate, action);
+        // A spectator must not re-seed history discarded by a local projection.
+        if (action == MapCheck::LocalProduct)
+            ValidateDummyHistoryMap();
+        else
+            RecordTwoQubitMatrix(qubit0, qubit1, gate, action);
         NotifyObservers({qubit0, qubit1});
     }
 
@@ -680,19 +689,22 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
     // state is refused with the chain as it was. A matrix it takes for unitary can still move the norm by less than
     // it tells from rounding, and many of them by their sum: the deviations add up, and once they pass the tolerance
     // the chain is rebuilt from its tensors, which normalizes it.
-    template <class Matrix> void ApplyKeepingNorm(const QC::Gates::AppliedGate<> &agate, const Matrix &gate)
+    template <class Matrix> void ApplyKeepingNorm(const QC::Gates::AppliedGate<> &agate, const Matrix &gate, MapCheck action)
     {
         if (!agate.isUnitary()) // tested once: the gate keeps what it found for QCSim
         {
             try
             {
                 mpsSimulator->ApplyGate(agate);
-                InvalidateDummyHistory();
             }
             catch (const std::domain_error &)
             {
                 throw std::runtime_error("The matrix of the generic gate leaves no state: a matrix product state cannot hold a state of zero norm");
             }
+            if (action == MapCheck::LocalProduct)
+                RecordLocalFilter(agate);
+            else if (action == MapCheck::None)
+                InvalidateDummyHistory();
             return;
         }
         mpsSimulator->ApplyGate(agate);
@@ -1016,6 +1028,42 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
     }
 
   protected:
+    // A successful rank-one filter leaves its target in a product state, just
+    // like a measurement. An invertible filter preserves the Schmidt ranks.
+    void RecordLocalFilter(const QC::Gates::AppliedGate<> &op)
+    {
+        Types::qubit_t target = op.getQubit1();
+        Eigen::Matrix2cd filter;
+        if (op.getQubitsNumber() == 1)
+            filter = op.getRawOperatorMatrix();
+        else
+        {
+            const auto part = QuantumChannel::LocalPartOfTwoQubitUnitary(op.getRawOperatorMatrix(), filter);
+            if (part == QuantumChannel::LocalPart::kSecond)
+                target = op.getQubit2();
+            else if (part != QuantumChannel::LocalPart::kFirst)
+                return; // A scalar identity or a scaled product of two unitaries.
+        }
+        // Scaling each column changes both determinant terms by the same
+        // factor and keeps products of very large or small coefficients in range.
+        for (int j = 0; j < 2; ++j)
+        {
+            const auto column = filter.col(j);
+            const double scale = std::max(column.real().cwiseAbs().maxCoeff(), column.imag().cwiseAbs().maxCoeff());
+            if (scale > 0.)
+            {
+                filter(0, j) /= scale;
+                filter(1, j) /= scale;
+            }
+        }
+        // As in QCSim's ProjectionLike, allow for rounding only where the
+        // products cancel. Even a tiny w in diag(1, w) is a resolved direction.
+        const auto ad = filter(0, 0) * filter(1, 1), bc = filter(0, 1) * filter(1, 0);
+        constexpr double rounding = 64. * std::numeric_limits<double>::epsilon();
+        if (std::abs(ad - bc) <= rounding * (std::abs(ad) + std::abs(bc)))
+            RecordDisentangledQubits({target});
+    }
+
     template <bool Many> Utils::Sampling::Counts<Many> SampleMPSCounts(const Types::qubits_vector &qubits, size_t shots)
     {
         Utils::Sampling::Counts<Many> result;
