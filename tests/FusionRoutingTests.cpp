@@ -1202,27 +1202,43 @@ static void MpsLocalFilterHistory()
         sim.ApplyReset({q});
         const auto projected = sim.VirtualBonds();
         Check(!projected.empty() && projected != history, "filter test needs a visible local rank reduction");
-        for (double weight : {0., .5, 1e-18})
-        {
+        const auto checkFilter = [&](const Eigen::Matrix2cd &local, bool projects) {
             const auto check = [&](auto apply) {
                 sim.RestoreState();
                 sim.SetGatesCounter(0);
                 apply();
                 Check(sim.GetGatesCounter() == 1 && sim.NativeMap() == map && sim.PredictedMap() == map, "filter changed the map or gate count");
-                Check(sim.VirtualBonds() == (weight == 0. ? projected : history), "MPS filter recorded the wrong bond history");
-                Check(sim.SiteRank(q) == (weight == 0. ? 1. : 2.) && sim.SiteRank(other) == 2., "MPS filter changed the wrong site rank");
+                Check(sim.VirtualBonds() == (projects ? projected : history), "MPS filter recorded the wrong bond history");
+                Check(sim.SiteRank(q) == (projects ? 1. : 2.) && sim.SiteRank(other) == 2., "MPS filter changed the wrong site rank");
             };
-            Eigen::Matrix2cd local = Eigen::Matrix2cd::Identity();
-            local(1, 1) = weight;
             check([&] { sim.ApplyGenericOneQubitGate(q, local); });
             for (bool first : {true, false})
             {
-                Eigen::Matrix4cd pair = Eigen::Matrix4cd::Identity();
-                const int i = first ? 1 : 2;
-                pair(i, i) = pair(3, 3) = weight;
+                Eigen::Matrix4cd pair = Eigen::Matrix4cd::Zero();
+                for (int i = 0; i < 2; ++i)
+                    for (int j = 0; j < 2; ++j)
+                        if (first)
+                            pair(i, j) = pair(i + 2, j + 2) = local(i, j);
+                        else
+                            pair(2 * i, 2 * j) = pair(2 * i + 1, 2 * j + 1) = local(i, j);
                 check([&] { sim.ApplyGenericTwoQubitGate(first ? q : other, first ? other : q, pair); });
             }
+        };
+        for (double weight : {0., .5, 1e-18, 1e-300})
+        {
+            Eigen::Matrix2cd local = Eigen::Matrix2cd::Identity();
+            local(1, 1) = weight;
+            checkFilter(local, weight == 0.);
         }
+        // A common scale can make both determinant products underflow.
+        checkFilter(1e-180 * Eigen::Vector2cd(1., .5).asDiagonal().toDenseMatrix(), false);
+        // Rotated projectors can have a nonzero determinant from cancellation.
+        Eigen::Vector2cd direction(std::cos(M_PI / 8), std::sin(M_PI / 8));
+        checkFilter(direction * direction.adjoint(), true);
+        direction[1] *= std::polar(1., .7);
+        const Eigen::Matrix2cd rotated = direction * direction.adjoint();
+        checkFilter(rotated, true);
+        checkFilter(rotated + 1e-13 * Eigen::Matrix2cd::Identity(), false);
     }
 
     // Qubit 6 is still zero, so projecting it onto one must fail atomically.

@@ -2,8 +2,8 @@
 #if defined(INCLUDED_BY_FACTORY)
 #include "MPSSimulator.h"
 #include "QCSimTensorChainSimulator.h"
-#include <Eigen/LU>
 #include <boost/container/static_vector.hpp>
+#include <limits>
 #define _USE_MATH_DEFINES
 #include <math.h>
 
@@ -1044,9 +1044,23 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             else if (part != QuantumChannel::LocalPart::kFirst)
                 return; // A scalar identity or a scaled product of two unitaries.
         }
-        // A very small nonzero direction can be amplified by a later filter.
-        auto lu = filter.fullPivLu();
-        if (lu.setThreshold(0.).rank() == 1)
+        // Scaling each column changes both determinant terms by the same
+        // factor and keeps products of very large or small coefficients in range.
+        for (int j = 0; j < 2; ++j)
+        {
+            const auto column = filter.col(j);
+            const double scale = std::max(column.real().cwiseAbs().maxCoeff(), column.imag().cwiseAbs().maxCoeff());
+            if (scale > 0.)
+            {
+                filter(0, j) /= scale;
+                filter(1, j) /= scale;
+            }
+        }
+        // As in QCSim's ProjectionLike, allow for rounding only where the
+        // products cancel. Even a tiny w in diag(1, w) is a resolved direction.
+        const auto ad = filter(0, 0) * filter(1, 1), bc = filter(0, 1) * filter(1, 0);
+        constexpr double rounding = 64. * std::numeric_limits<double>::epsilon();
+        if (std::abs(ad - bc) <= rounding * (std::abs(ad) + std::abs(bc)))
             RecordDisentangledQubits({target});
     }
 

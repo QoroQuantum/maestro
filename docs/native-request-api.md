@@ -1494,10 +1494,13 @@ A matrix with relative phases, such as iSWAP, still requires a tensor update.
 When QCSim applies a product of local unitaries such as `X ⊗ Z`, Maestro
 keeps the intervening bond estimates. For MPS, a local filter `B` has the
 same effect on routing whether supplied alone, as `I ⊗ B`, or as `B ⊗ I`.
-An invertible filter preserves the estimates. A successful rank-one filter
-leaves its target in a product state, so the planner updates its estimates
-as it does after a measurement. On an MPO, a pending rank adjustment from
-a measurement or reset stays in effect until a sweep reaches that site.
+The planner treats a successful filter as rank one when the two terms
+of its determinant cancel to roundoff. This includes projectors onto
+rotated states. The target's estimated rank drops to one, as it does
+after a measurement. A filter such as `diag(1, 1e-18)` keeps both
+directions and preserves the estimates because there is no cancellation.
+On an MPO, a pending rank adjustment from a measurement or reset stays
+in effect until a sweep reaches that site.
 
 Non-unit scales still undergo normalization or validation. For `2 × SWAP`,
 QCSim normalizes the MPS and multiplies the raw MPO trace by four. MPO
