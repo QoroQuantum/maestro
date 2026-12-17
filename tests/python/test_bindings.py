@@ -6603,14 +6603,14 @@ NON_DEFAULT_CONFIG_FIELDS = {
     "tensor_cut_statistics": True,
     "mps_use_gram_split": True,
     "mps_environment_cache_bytes": 65536,
-    "mpo_sparse_sampling": True,
+    "mpo_sparse_sampling": None,
     "mps_prefix_sampling": True,
     "mps_shot_major_sampling": True,
     "jacobi_svd_limit": 64,
-    "gpu_tile_qubits": 6,
+    "gpu_tile_qubits": None,
     "tensor_pair_routing": "cap_aware",
     "tensor_track_peak_bond": False,
-    "mps_stage_independent_gates": True,
+    "mps_stage_independent_gates": None,
 }
 
 
@@ -6726,6 +6726,40 @@ class TestSimulatorConfigFields:
         with pytest.raises(TypeError):
             setattr(config, field, value)
         assert getattr(config, field) is False
+
+    @pytest.mark.parametrize("field,value,backend,method", [
+        ("keep_nonzero_singular_values", False, "QCSim", "MatrixProductState"),
+        ("tensor_cut_statistics", True, "Gpu", "MatrixProductOperator"),
+        ("tensor_pair_routing", "cap_aware", "QCSim", "MatrixProductOperator"),
+        ("tensor_track_peak_bond", False, "Gpu", "MatrixProductState"),
+        ("mps_use_gram_split", False, "Gpu", "MatrixProductState"),
+        ("mps_environment_cache_bytes", 0, "QCSim", "MatrixProductState"),
+        ("mpo_sparse_sampling", True, "QCSim", "MatrixProductOperator"),
+        ("mps_stage_independent_gates", True, "QCSim", "MatrixProductState"),
+        ("mps_prefix_sampling", True, "Gpu", "MatrixProductState"),
+        ("mps_shot_major_sampling", False, "Gpu", "MatrixProductState"),
+        ("jacobi_svd_limit", 0, "Gpu", "MatrixProductOperator"),
+        ("gpu_tile_qubits", 0, "Gpu", "Statevector"),
+    ])
+    def test_backend_tuning_options(self, field, value, backend, method):
+        pair = getattr(maestro.SimulatorType, backend), getattr(maestro.SimulationType, method)
+        config = maestro.SimulatorConfig(simulator_type=pair[0], simulation_type=pair[1], **{field: value})
+        assert getattr(pickle.loads(pickle.dumps(config)), field) == value
+        with pytest.raises(ValueError, match=field):
+            maestro.SimulatorConfig(**{field: value})
+        with pytest.raises(ValueError, match=field):
+            config.simulation_type = maestro.SimulationType.Stabilizer
+        assert config.simulation_type == pair[1]
+        config.optimization_candidates = [pair]
+        with pytest.raises(ValueError, match=field):
+            config.optimization_candidates = [pair, (maestro.SimulatorType.QCSim, maestro.SimulationType.Statevector)]
+        assert config.optimization_candidates == [pair]
+        setattr(config, field, None)
+        config.optimization_candidates = []
+        config.simulation_type = maestro.SimulationType.Stabilizer
+        with pytest.raises(ValueError, match=field):
+            setattr(config, field, value)
+        assert getattr(config, field) is None
 
     def test_constructor_accepts_every_field(self):
         config = maestro.SimulatorConfig(**NON_DEFAULT_CONFIG_FIELDS)

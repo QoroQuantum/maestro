@@ -2767,6 +2767,13 @@ void TestPauliPropagatorExactNoise()
     Check(advertised("qcsim"), "Capabilities omit exact QCSim Pauli propagation");
 #ifdef __linux__
     Check(advertised("gpu"), "Capabilities omit exact GPU Pauli propagation");
+    const auto &requirements = capabilities.at("noise").at("gpu_plugin_requirements");
+    Check(requirements.at("statevector").at("symbols") == j::array{"StateVectorApplyKrausTrajectory"} &&
+              requirements.at("matrix_product_state").at("symbols") == j::array{"MPSApplyKrausTrajectory"} &&
+              requirements.at("pauli_propagator").at("symbols") == j::array{"PauliPropAddReset", "PauliPropAddKrausChannel"} &&
+              requirements.at("statevector").at("probe") == "MaestroSamplesQuantumChannels" &&
+              requirements.at("pauli_propagator").at("probe") == "MaestroSupportsQuantumChannels",
+          "GPU channel capabilities must name their runtime requirements");
 #endif
 }
 

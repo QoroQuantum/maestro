@@ -1,8 +1,16 @@
 #include "core.h"
+#include "Execution/Options.h"
 #include "module.h"
 
 namespace maestro_bindings
 {
+
+static void ValidateConfig(const SimulatorConfig &config)
+{
+    config.Validate();
+    if (const auto *name = MaestroExecution::UnsupportedTuningOption(config))
+        throw std::invalid_argument(std::string("Option is unsupported by selected backend/method: ") + name);
+}
 
 template <typename T> struct IsOptional : std::false_type
 {
@@ -35,7 +43,7 @@ template <bool Convert = true, typename T> void BindConfigField(nb::class_<Simul
         [member](SimulatorConfig &c, T value) {
             SimulatorConfig next = c;
             next.*member = std::move(value);
-            next.Validate();
+            ValidateConfig(next);
             c = std::move(next);
         },
         nb::for_setter(SetterArg<Convert, T>()), doc);
@@ -249,7 +257,7 @@ void bind_config(nb::module_ &m)
             config.mps_routing_virtual_bonds = mps_routing_virtual_bonds;
             config.mps_routing_truncation_weight = mps_routing_truncation_weight;
             config.mps_routing_strategy = std::move(mps_routing_strategy);
-            config.Validate();
+            ValidateConfig(config);
             new (self) SimulatorConfig(std::move(config));
         },
         nb::kw_only(), "simulator_type"_a = defaults.simulator_type, "simulation_type"_a = defaults.simulation_type, "max_bond_dimension"_a = nb::none(),
@@ -293,7 +301,7 @@ void bind_config(nb::module_ &m)
         [](SimulatorConfig &config, bool enabled) {
             auto next = config;
             next.SetMpsFusionBranchRelease(enabled);
-            next.Validate();
+            ValidateConfig(next);
             config = std::move(next);
         },
         nb::for_setter(SetterArg<false, bool>()), "Allow QCSim and GPU MPS/MPO fusion to release completed chain branches early. Requires gate fusion.");

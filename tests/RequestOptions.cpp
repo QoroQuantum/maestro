@@ -1048,6 +1048,20 @@ void TestVirtualRoutingConfiguration()
                            {"candidates", json::array{qcsimMpo}},
                            {"options", json::object{{releaseKey, true}}}};
     Check(ParseConfig(automatic).MpsFusionBranchRelease(), "Candidate list of native tensor chains rejected branch release");
+    auto tuned = automatic;
+    tuned["options"] = json::object{{"tensor_track_peak_bond", false}, {"mpo_sparse_sampling", true}};
+    Check(ParseConfig(tuned).native_options.at("mpo_sparse_sampling") == "true", "Tuning should apply to an explicit MPO candidate");
+    tuned.at("candidates").as_array().push_back(unsupportedRelease.front());
+    bool tuningRejected = false;
+    try
+    {
+        ParseConfig(tuned);
+    }
+    catch (const Error &e)
+    {
+        tuningRejected = e.code == "unsupported_capability";
+    }
+    Check(tuningRejected, "A candidate cannot silently ignore tensor tuning");
     automatic.at("candidates").as_array().push_back(unsupportedRelease.front());
     unsupportedRelease.push_back(automatic);
     for (auto sim : unsupportedRelease)

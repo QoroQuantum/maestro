@@ -263,12 +263,20 @@ inline json::object NativeCapabilities(const std::set<std::string> &operations)
                SamplesQuantumChannels(config);
     };
     const auto exactConfigurations = Configurations(exact);
+    json::object gpuChannelRequirements;
+#ifdef __linux__
+    gpuChannelRequirements = {
+        {"statevector", json::object{{"probe", "MaestroSamplesQuantumChannels"}, {"symbols", json::array{"StateVectorApplyKrausTrajectory"}}}},
+        {"matrix_product_state", json::object{{"probe", "MaestroSamplesQuantumChannels"}, {"symbols", json::array{"MPSApplyKrausTrajectory"}}}},
+        {"pauli_propagator", json::object{{"probe", "MaestroSupportsQuantumChannels"}, {"symbols", json::array{"PauliPropAddReset", "PauliPropAddKrausChannel"}}}}};
+#endif
     // The noise block: how realization counts resolve and what is reported.
     const json::object noise{
         {"modes", json::array{"combined", "pauli", "coherent", "analytical"}},
         {"evaluations", json::array{"auto", "exact", "trajectories"}},
         {"exact_configurations", exactConfigurations},
         {"sampled_channel_configurations", Configurations(sampled)},
+        {"gpu_plugin_requirements", std::move(gpuChannelRequirements)},
         {"realizations",
          json::object{
              {"accepts", json::array{"positive_integer", "null", "auto"}},
