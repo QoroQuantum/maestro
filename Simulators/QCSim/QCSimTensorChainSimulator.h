@@ -77,72 +77,9 @@ class QCSimTensorChainSimulator : public TensorChainRouting<QCSimGateSimulator>
     }
 
   protected:
-    // Use the same exact tests as QCSim's pair dispatch. An effective Schmidt
-    // rank near one does not rule out a coupling that requires a real sweep.
-    MapCheck PairMatrixAction(const Eigen::MatrixXcd &matrix) const
-    {
-        const auto scalar = ScalarMatrixAction(matrix);
-        if (scalar != MapCheck::None)
-            return scalar;
-        if (QC::TensorNetworks::detail::DropSpectator(matrix, 0, nullptr) || QC::TensorNetworks::detail::DropSpectator(matrix, 1, nullptr))
-            return MapCheck::LocalProduct;
-        Eigen::MatrixXcd local[3];
-        double gain;
-        return QC::TensorNetworks::detail::ScaledLocalProduct(matrix, local, gain) ? MapCheck::LocalProduct : MapCheck::None;
-    }
-
-    // QCSim changes logical labels without moving tensors. Bond estimates stay
-    // on the same cuts, while site ranks and reset markers follow the old label
-    // to its new logical index. Older QCSim releases cannot supply that map.
     template <class Chain> bool RelabelQubitsMap(Chain &chain, const std::vector<long long> &map)
     {
-        if (map.size() != nrQubits)
-            throw std::invalid_argument("Initial qubit map must match the register size");
-        std::vector<size_t> logicalAtSite(nrQubits, nrQubits);
-        for (size_t q = 0; q < nrQubits; ++q)
-        {
-            const auto p = static_cast<size_t>(map[q]);
-            if (p >= nrQubits || logicalAtSite[p] != nrQubits)
-                throw std::invalid_argument("Initial qubit map must be a permutation");
-            logicalAtSite[p] = q;
-        }
-        auto oldMap = ReadRoutingMap(&chain);
-        if (oldMap == map)
-            return true;
-        chain.SetInitialQubitsMap(map);
-        if (oldMap.size() != nrQubits)
-        {
-            InvalidateDummyHistory();
-            if (std::find(liveUntouched.begin(), liveUntouched.end(), uint8_t{0}) != liveUntouched.end())
-            {
-                MarkAllTouched();
-                std::fill(liveSiteRank.begin(), liveSiteRank.end(), operatorChain ? 4. : 2.);
-            }
-            return false;
-        }
-        if (dummyHistoryValid && dummySim->getQubitsMap() != oldMap)
-            InvalidateDummyHistory();
-        // Convert the old map to each logical qubit's new index, then apply
-        // that permutation to every per-qubit field in the same swaps.
-        for (auto &p : oldMap)
-            p = static_cast<long long>(logicalAtSite[p]);
-        for (size_t q = 0; q < nrQubits; ++q)
-        {
-            while (static_cast<size_t>(oldMap[q]) != q)
-            {
-                const auto other = static_cast<size_t>(oldMap[q]);
-                std::swap(liveSiteRank[q], liveSiteRank[other]);
-                std::swap(liveUntouched[q], liveUntouched[other]);
-                ExchangeTrackedStates(q, other);
-                std::swap(oldMap[q], oldMap[other]);
-            }
-        }
-        if (dummySim)
-        {
-            dummySim->SetRoutingMap(map);
-            dummySim->SetCurrentSiteRanks(liveSiteRank);
-        }
-        return true;
+        return RelabelMap(map, [&] { chain.SetInitialQubitsMap(map); });
     }
 
     // A configured zero still sets QCSim's threshold flag, disabling its fixed-cap

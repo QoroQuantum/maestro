@@ -236,6 +236,26 @@ void DenseBatches(SimulatorType backend)
         }
     }
 }
+
+void Routing(SimulatorType backend)
+{
+    for (auto method : {Method::kMatrixProductState, Method::kMatrixProductOperator})
+        for (const char *mode : {"minimum_bond", "bond_cost", "cap_aware"})
+        {
+            auto sim = Create(backend, method, 5, true);
+            sim->Configure("tensor_pair_routing", mode);
+            sim->Configure("tensor_track_peak_bond", "false");
+            sim->SetInitialQubitsMap({4, 3, 2, 1, 0});
+            sim->ApplyH(0);
+            sim->ApplyCX(0, 4);
+            Check(std::abs(sim->Probability(17) - .5) < 1.e-5 && sim->GetCurrentMaxBondDimension() == 0, "native pair routing");
+            auto copy = sim->Clone();
+            copy->Configure("tensor_track_peak_bond", "true");
+            copy->ApplyH(1);
+            copy->ApplyCX(1, 3);
+            Check(copy->GetCurrentMaxBondDimension() >= 2 && sim->GetCurrentMaxBondDimension() == 0, "peak bond activation on clone");
+        }
+}
 } // namespace
 
 int main(int argc, char **)
@@ -253,6 +273,7 @@ int main(int argc, char **)
         MixedChannels(backend);
         Trajectories(backend);
         DenseBatches(backend);
+        Routing(backend);
     }
     catch (const std::exception &e)
     {

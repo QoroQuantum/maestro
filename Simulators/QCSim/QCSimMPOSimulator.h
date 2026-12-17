@@ -179,7 +179,18 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         {
             const std::string_view setting(key);
             const bool enabled = std::string_view(value) == "true" || std::string_view(value) == "1";
-            if (setting == "keep_nonzero_singular_values")
+            if (setting == "tensor_pair_routing")
+            {
+                const int mode = RoutingConfig::PairMode(value);
+                mpoSimulator->SetPairRoutingMode(mode);
+                nativePairHints = mode == 2;
+            }
+            else if (setting == "tensor_track_peak_bond")
+            {
+                trackPeakBond = enabled;
+                mpoSimulator->SetBondDimensionSummaryCallback(enabled ? bondDimensionCallback : nullptr);
+            }
+            else if (setting == "keep_nonzero_singular_values")
                 mpoSimulator->setKeepNonzeroSingularValues(enabled);
             else if (setting == "tensor_cut_statistics")
             {
@@ -645,6 +656,11 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         }
         else
             throw std::runtime_error("Canonicalization is only available for QCSim MPS and MPO");
+    }
+
+    bool SetPairHint(int first, int second) override
+    {
+        return mpoSimulator && mpoSimulator->SetPairRoutingLookahead(first, second);
     }
 
     TensorStatistics GetTensorStatistics() const override

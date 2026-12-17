@@ -6608,6 +6608,8 @@ NON_DEFAULT_CONFIG_FIELDS = {
     "mps_shot_major_sampling": True,
     "jacobi_svd_limit": 64,
     "gpu_tile_qubits": 6,
+    "tensor_pair_routing": "cap_aware",
+    "tensor_track_peak_bond": False,
 }
 
 

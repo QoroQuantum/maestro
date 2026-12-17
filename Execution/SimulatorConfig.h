@@ -42,6 +42,12 @@ inline const std::vector<std::string> &Precisions()
     return values;
 }
 
+inline const std::vector<std::string> &PairRoutingModes()
+{
+    static const std::vector<std::string> values{"minimum_bond", "bond_cost", "cap_aware"};
+    return values;
+}
+
 inline const std::vector<std::string> &SvdSolvers()
 {
     static const std::vector<std::string> values{"gesvd", "gesvdj", "gesvdp", "gesvdr"};
@@ -157,6 +163,8 @@ struct SimulatorConfig
     std::optional<bool> mps_shot_major_sampling;
     std::optional<int> jacobi_svd_limit;
     std::optional<int> gpu_tile_qubits;
+    std::optional<std::string> tensor_pair_routing;
+    std::optional<bool> tensor_track_peak_bond;
     // GPU SVD solver per backend: "gesvd", "gesvdj", "gesvdp" or "gesvdr"; unset
     // keeps the GPU library's default.
     std::optional<std::string> mps_svd_solver = std::nullopt;
@@ -337,6 +345,7 @@ struct SimulatorConfig
             throw std::invalid_argument("gpu_tile_qubits must be at least -1");
         if (jacobi_svd_limit && (*jacobi_svd_limit < -1 || *jacobi_svd_limit > 256))
             throw std::invalid_argument("jacobi_svd_limit must be -1 to 256");
+        RequireOneOf(tensor_pair_routing, PairRoutingModes(), "tensor_pair_routing");
         RequireOneOf(mps_svd_solver, SvdSolvers(), "mps_svd_solver");
         RequireOneOf(mpo_svd_solver, SvdSolvers(), "mpo_svd_solver");
         RequireOneOf(tensor_network_svd_solver, SvdSolvers(), "tensor_network_svd_solver");
@@ -949,6 +958,14 @@ inline std::shared_ptr<Network::INetwork<double>> ConfigureNetwork(unsigned long
         network->Configure("gpu_tile_qubits", std::to_string(*config.gpu_tile_qubits).c_str());
     else if (!config.native_options.count("gpu_tile_qubits"))
         network->RemoveConfiguration("gpu_tile_qubits");
+    if (config.tensor_pair_routing)
+        network->Configure("tensor_pair_routing", config.tensor_pair_routing->c_str());
+    else if (!config.native_options.count("tensor_pair_routing"))
+        network->RemoveConfiguration("tensor_pair_routing");
+    if (config.tensor_track_peak_bond)
+        network->Configure("tensor_track_peak_bond", *config.tensor_track_peak_bond ? "true" : "false");
+    else if (!config.native_options.count("tensor_track_peak_bond"))
+        network->RemoveConfiguration("tensor_track_peak_bond");
     if (!config.native_options.count(Simulators::RoutingConfig::kFusionBranchRelease))
         network->RemoveConfiguration(Simulators::RoutingConfig::kFusionBranchRelease);
     network->SetOptimizeSimulator(!config.fixed_backend);

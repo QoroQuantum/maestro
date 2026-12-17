@@ -11,6 +11,17 @@
 
 namespace Simulators::RoutingConfig
 {
+inline int PairMode(const std::string &value)
+{
+    if (value == "minimum_bond")
+        return 0;
+    if (value == "bond_cost")
+        return 1;
+    if (value == "cap_aware")
+        return 2;
+    throw std::invalid_argument("tensor_pair_routing must be minimum_bond, bond_cost or cap_aware");
+}
+
 inline constexpr const char *kStrategy = "mps_routing_strategy";
 inline constexpr const char *kFusionBranchRelease = "mps_fusion_branch_release";
 inline constexpr const char *kVirtualBonds = "mps_routing_virtual_bonds";

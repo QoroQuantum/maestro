@@ -16,7 +16,12 @@ class GpuTensorChainSimulator : public TensorChainRouting<ImmediateGpuSimulator>
     // A common scalar times identity or SWAP can leave every bond untouched.
     void RecordGpuTwoQubitMatrix(Types::qubit_t q0, Types::qubit_t q1, const Eigen::Matrix4cd &gate)
     {
-        RecordTwoQubitMatrix(q0, q1, gate, ScalarMatrixAction(gate));
+        RecordTwoQubitMatrix(q0, q1, gate, PairMatrixAction(gate));
+    }
+
+    bool TracksDisentangling() const override
+    {
+        return true;
     }
 
     static void CutCallback(void *context, int32_t, int64_t, int64_t, int64_t rank, int64_t retained, double discarded, double, double) noexcept

@@ -36,6 +36,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
     void Initialize() override
     {
         statistics = {};
+        ResetLiveSiteRanks();
         normDeviation = 0.;
         normSaved = false; // the chain is replaced, and its save with it
         RefreshRoutingSettings();
@@ -117,6 +118,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             curMaxBondDim = 1;
         }
         upcomingGateIndex = 0;
+        ResetLiveSiteRanks();
         ResetDummySimulator();
     }
 
@@ -124,9 +126,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
     {
         if (mps)
         {
-            mps->SetInitialQubitsMap(initialMap);
-            EnsureDummySimulator(initialMap.size());
-            dummySim->SetInitialQubitsMap(initialMap);
+            RelabelMap(initialMap, [&] { RequireGateSuccess(mps->SetInitialQubitsMap(initialMap), "initial qubit map"); });
         }
     }
 
@@ -206,7 +206,19 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
         {
             const auto api = mps->Extensions();
             const std::string_view setting(key);
-            if (setting == "jacobi_svd_limit" || setting == "mps_use_gram_split")
+            if (setting == "tensor_pair_routing")
+            {
+                const int mode = RoutingConfig::PairMode(value);
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetPairRoutingMode, mode), key);
+                nativePairHints = mode == 2 && api.Has(&GpuApi::MPSSetPairRoutingLookahead);
+            }
+            else if (setting == "tensor_track_peak_bond")
+            {
+                trackPeakBond = RoutingConfig::ParseFlag(value);
+                mps->InstallBondSummary(trackPeakBond ? &GpuTensorChainSimulator::BondSummaryCallback : nullptr,
+                                         trackPeakBond ? &GpuTensorChainSimulator::BondDimCallback : nullptr);
+            }
+            else if (setting == "jacobi_svd_limit" || setting == "mps_use_gram_split")
                 ConfigureSplits(api, true);
             else if (setting == "keep_nonzero_singular_values")
                 RequireGateSuccess(api.Call(&GpuApi::MPSSetKeepNonzeroSingularValues, RoutingConfig::ParseFlag(value)), key);
@@ -351,20 +363,20 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
         auto bits = CollapseSites(qubits);
+        RecordDisentangledQubits(qubits);
         NotifyObservers(qubits);
         return bits;
     }
 
     void ApplyReset(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
         const auto bits = CollapseSites(qubits);
         std::unordered_set<Types::qubit_t> flipped;
         for (size_t i = 0; i < qubits.size(); ++i)
             if (bits[i] && flipped.insert(qubits[i]).second)
                 RequireGateSuccess(mps->ApplyX(static_cast<unsigned int>(qubits[i])), "X");
+        RecordDisentangledQubits(qubits);
         NotifyObservers(qubits);
     }
 
@@ -455,6 +467,11 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
     // and a generic gate whose matrix moves it is applied so that it is restored (ApplyKeepingNorm).
+    bool SetPairHint(int first, int second) override
+    {
+        return mps && mps->Extensions().Call(&GpuApi::MPSSetPairRoutingLookahead, first, second);
+    }
+
     TensorStatistics GetTensorStatistics() const override
     {
         auto result = statistics;
@@ -1086,6 +1103,8 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
         cloned->growthFactorGate = growthFactorGate;
         cloned->growthFactorSwap = growthFactorSwap;
         cloned->configuration = configuration;
+        cloned->nativePairHints = nativePairHints;
+        cloned->trackPeakBond = trackPeakBond;
         if (mps)
         {
             cloned->mps = mps->Clone();

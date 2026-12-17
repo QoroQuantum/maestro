@@ -106,6 +106,8 @@ inline json::object OptionCapability(const Option &option)
         choices = &TruncationModes();
     else if (name == "mpo_kraus_completeness_check")
         choices = &KrausCompletenessChecks();
+    else if (name == "tensor_pair_routing")
+        choices = &PairRoutingModes();
     else if (name == "mps_svd_solver" || name == "mpo_svd_solver" || name == "tensor_network_svd_solver")
         choices = &SvdSolvers();
     else if (name == "extended_stabilizer_sampling_method")

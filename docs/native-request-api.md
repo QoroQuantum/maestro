@@ -616,6 +616,8 @@ these gates in source order and rejects `true`.
 | `mps_shot_major_sampling` | `mps_shot_major_sampling` | boolean | gpu_mps |
 | `jacobi_svd_limit` | `jacobi_svd_limit` | integer | gpu_chain |
 | `gpu_tile_qubits` | `gpu_tile_qubits` | integer | gpu_dense |
+| `tensor_pair_routing` | `tensor_pair_routing` | string | native_routing |
+| `tensor_track_peak_bond` | `tensor_track_peak_bond` | boolean | native_routing |
 | `mps_svd_solver` | `` | string | gpu_mps |
 | `mpo_svd_solver` | `` | string | gpu_mpo |
 | `tensor_network_svd_solver` | `` | string | gpu_tn |

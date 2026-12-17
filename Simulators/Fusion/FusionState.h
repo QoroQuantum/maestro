@@ -18,6 +18,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
   public:
     explicit FusionState(std::shared_ptr<ISimulator> immediate)
         : immediate_(std::move(immediate)), batch_(dynamic_cast<BackendOperationBatch *>(immediate_.get())),
+          pairHints_(dynamic_cast<IPairRoutingHints *>(immediate_.get())),
           localPairPolicy_(dynamic_cast<const ILocalFusionPairPolicy *>(immediate_.get())), cache_(3)
     {
         const auto seed = immediate_->GetConfiguration("sampling_seed");
@@ -542,7 +543,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
 
     bool IsRoutingLookaheadEnabled() const override
     {
-        return immediate_->IsRoutingLookaheadEnabled();
+        return immediate_->IsRoutingLookaheadEnabled() || (pairHints_ && pairHints_->UsesPairHints());
     }
 
     bool SupportsQuantumChannels() const override
@@ -1030,6 +1031,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         Flush();
         copy.immediate_ = executionSeed ? immediate_->CloneForExecution(*executionSeed) : immediate_->Clone();
         copy.batch_ = dynamic_cast<BackendOperationBatch *>(copy.immediate_.get());
+        copy.pairHints_ = dynamic_cast<IPairRoutingHints *>(copy.immediate_.get());
         copy.localPairPolicy_ = dynamic_cast<const ILocalFusionPairPolicy *>(copy.immediate_.get());
         copy.requested_ = requested_;
         copy.branchRelease_ = branchRelease_;
@@ -1082,6 +1084,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         if (!IsGateFusionEnabled())
         {
             immediate_->SetGatesCounter(sourceIndex_);
+            PairHint hint;
+            PrepareHint(hint, sourceIndex_, gate.qubits, sources_);
             gate.Apply(*immediate_);
             ++stats_.submittedGates;
             ++stats_.backendGates;
@@ -2039,6 +2043,36 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         }
     }
 
+    struct PairHint
+    {
+        IPairRoutingHints *owner = nullptr;
+        ~PairHint()
+        {
+            if (owner)
+                owner->SetPairHint(-1, -1);
+        }
+    };
+
+    // The emitted plan includes fusion and decompositions. A measurement,
+    // channel or conditional ends the search for a future pair.
+    void PrepareHint(PairHint &scope, size_t index, const Types::qubits_vector &current, const std::vector<Operation> &plan)
+    {
+        if (!pairHints_ || !pairHints_->UsesPairHints() || current.size() != 2 || index >= plan.size() || !plan[index] ||
+            plan[index]->GetType() != Circuits::OperationType::kGate || plan[index]->AffectedQubits() != current)
+            return;
+        for (size_t i = index + 1; i < plan.size(); ++i)
+        {
+            if (!plan[i] || plan[i]->GetType() != Circuits::OperationType::kGate)
+                break;
+            const auto sites = plan[i]->AffectedQubits();
+            if (sites.size() == 1)
+                continue;
+            if (sites.size() == 2 && pairHints_->SetPairHint(static_cast<int>(sites[0]), static_cast<int>(sites[1])))
+                scope.owner = pairHints_;
+            break;
+        }
+    }
+
     void Emit(const Cache::Block &block)
     {
         if (planValid_)
@@ -2049,6 +2083,9 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
             else
                 immediate_->SetGatesCounter(routingPlan_->planned[planIndex_].routingIndex);
         }
+        PairHint hint;
+        if (planValid_)
+            PrepareHint(hint, routingPlan_->planned[planIndex_].routingIndex, block.targets, routingPlan_->routing);
         BackendOperationBatch::Submit(batch_, [&] {
             if (batch_ && batch_->QueueGate(block.IsSingle() ? &block.original : nullptr, block.targets, block.matrix))
                 return;
@@ -2075,6 +2112,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     }
 
     BackendOperationBatch *batch_;
+    IPairRoutingHints *pairHints_;
     const ILocalFusionPairPolicy *localPairPolicy_;
     GateFusionStatistics stats_;
 

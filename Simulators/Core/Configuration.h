@@ -291,7 +291,9 @@ class Configuration
             SetConfiguration("matrix_product_state_truncation_threshold", value);
             return;
         }
-        if (key == "keep_nonzero_singular_values" || key == "tensor_cut_statistics" || key == "mps_use_gram_split" ||
+        if (key == "tensor_pair_routing")
+            RoutingConfig::PairMode(value);
+        else if (key == "tensor_track_peak_bond" || key == "keep_nonzero_singular_values" || key == "tensor_cut_statistics" || key == "mps_use_gram_split" ||
             key == "mpo_sparse_sampling" || key == "mps_prefix_sampling" || key == "mps_shot_major_sampling")
         {
             if (value != "true" && value != "false" && value != "1" && value != "0")

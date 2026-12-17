@@ -126,7 +126,18 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         {
             const std::string_view setting(key);
             const bool enabled = std::string_view(value) == "true" || std::string_view(value) == "1";
-            if (setting == "keep_nonzero_singular_values")
+            if (setting == "tensor_pair_routing")
+            {
+                const int mode = RoutingConfig::PairMode(value);
+                mpsSimulator.Read().SetPairRoutingMode(mode);
+                nativePairHints = mode == 2;
+            }
+            else if (setting == "tensor_track_peak_bond")
+            {
+                trackPeakBond = enabled;
+                mpsSimulator.Read().SetBondDimensionSummaryCallback(enabled ? bondDimensionCallback : nullptr);
+            }
+            else if (setting == "keep_nonzero_singular_values")
                 mpsSimulator.Read().setKeepNonzeroSingularValues(enabled);
             else if (setting == "tensor_cut_statistics")
             {
@@ -516,6 +527,11 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
     // and a generic gate whose matrix moves it is applied so that it is restored (ApplyKeepingNorm).
+    bool SetPairHint(int first, int second) override
+    {
+        return mpsSimulator && mpsSimulator.Read().SetPairRoutingLookahead(first, second);
+    }
+
     TensorStatistics GetTensorStatistics() const override
     {
         auto result = statistics;

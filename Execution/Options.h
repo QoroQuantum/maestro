@@ -128,6 +128,8 @@ inline const std::vector<Option> &Options()
         {"mpo_restore_trace_after_truncation", "matrix_product_operator_restore_trace_after_truncation", "boolean", "mpo"},
         {"mpo_hermitize_after_truncation", "matrix_product_operator_hermitize_after_truncation", "boolean", "mpo"},
         {"keep_nonzero_singular_values", "keep_nonzero_singular_values", "boolean", "native_routing"},
+        {"tensor_pair_routing", "tensor_pair_routing", "string", "native_routing"},
+        {"tensor_track_peak_bond", "tensor_track_peak_bond", "boolean", "native_routing"},
         {"tensor_cut_statistics", "tensor_cut_statistics", "boolean", "native_routing"},
         {"mps_use_gram_split", "mps_use_gram_split", "boolean", "native_mps"},
         {"mps_environment_cache_bytes", "mps_environment_cache_bytes", "integer", "native_mps"},
@@ -381,6 +383,8 @@ inline SimulatorConfig ParseConfig(const json::object &simulator, const char *de
             config.mps_sampling = choice(value, MpsSamplingModes(), key);
         else if (name == "precision")
             config.precision = choice(value, Precisions(), key);
+        else if (name == "tensor_pair_routing")
+            config.tensor_pair_routing = choice(value, PairRoutingModes(), key);
         else if (name == "mps_svd_solver")
             config.mps_svd_solver = choice(value, SvdSolvers(), key);
         else if (name == "mpo_svd_solver")

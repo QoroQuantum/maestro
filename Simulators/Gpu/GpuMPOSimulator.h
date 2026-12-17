@@ -24,6 +24,7 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
     void Initialize() override
     {
         statistics = {};
+        ResetLiveSiteRanks();
         RefreshRoutingSettings();
         InvalidateDummyHistory();
         ClearSavedRoutingState();
@@ -177,6 +178,7 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             curMaxBondDim = 1;
         }
         upcomingGateIndex = 0;
+        ResetLiveSiteRanks();
         ResetDummySimulator();
     }
 
@@ -184,9 +186,7 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
     {
         if (mpo)
         {
-            mpo->SetInitialQubitsMap(initialMap);
-            EnsureDummySimulator(initialMap.size());
-            dummySim->SetInitialQubitsMap(initialMap);
+            RelabelMap(initialMap, [&] { RequireGateSuccess(mpo->SetInitialQubitsMap(initialMap), "initial qubit map"); });
         }
     }
 
@@ -266,7 +266,19 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
         {
             const auto api = mpo->Extensions();
             const std::string_view setting(key);
-            if (setting == "jacobi_svd_limit" || setting == "mps_use_gram_split")
+            if (setting == "tensor_pair_routing")
+            {
+                const int mode = RoutingConfig::PairMode(value);
+                RequireGateSuccess(api.Call(&GpuApi::MPOSetPairRoutingMode, mode), key);
+                nativePairHints = mode == 2 && api.Has(&GpuApi::MPOSetPairRoutingLookahead);
+            }
+            else if (setting == "tensor_track_peak_bond")
+            {
+                trackPeakBond = RoutingConfig::ParseFlag(value);
+                mpo->InstallBondSummary(trackPeakBond ? &GpuTensorChainSimulator::BondSummaryCallback : nullptr,
+                                         trackPeakBond ? &GpuTensorChainSimulator::BondDimCallback : nullptr);
+            }
+            else if (setting == "jacobi_svd_limit" || setting == "mps_use_gram_split")
                 ConfigureSplits(api, false);
             else if (setting == "keep_nonzero_singular_values")
                 RequireGateSuccess(api.Call(&GpuApi::MPOSetKeepNonzeroSingularValues, RoutingConfig::ParseFlag(value)), key);
@@ -432,21 +444,17 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
         auto bits = CollapseSites(qubits);
+        RecordDisentangledQubits(qubits);
         NotifyObservers(qubits);
         return bits;
     }
 
     void ApplyReset(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
-        DontNotify();
-        {
-            for (size_t qubit : qubits)
-                mpo->ApplyReset(static_cast<int>(qubit));
-        }
-        Notify();
+        for (auto qubit : qubits)
+            mpo->ApplyReset(static_cast<int>(qubit));
+        RecordDisentangledQubits(qubits);
         NotifyObservers(qubits);
     }
 
@@ -663,6 +671,11 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             mpo->ReCanonicalize();
         else
             throw std::runtime_error("Canonicalization is only available for GPU MPS and MPO");
+    }
+
+    bool SetPairHint(int first, int second) override
+    {
+        return mpo && mpo->Extensions().Call(&GpuApi::MPOSetPairRoutingLookahead, first, second);
     }
 
     TensorStatistics GetTensorStatistics() const override
@@ -1177,6 +1190,8 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
         cloned->growthFactorGate = growthFactorGate;
         cloned->growthFactorSwap = growthFactorSwap;
         cloned->configuration = configuration;
+        cloned->nativePairHints = nativePairHints;
+        cloned->trackPeakBond = trackPeakBond;
         if (mpo)
         {
             cloned->mpo = mpo->Clone();
