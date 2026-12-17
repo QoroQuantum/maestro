@@ -89,6 +89,25 @@ def noise(args):
         measure(args, "depolarizing", 6, config(method), layers(6, 2), args.shots or 256, model)
 
 
+def trajectories(args):
+    # Compare equal numbers of trajectories. Older builds still implement
+    # T1 as a sampled reset, so also check the separate accuracy case.
+    for method in (SV, MPS):
+        shots = args.shots or 128
+        model = m.NoiseModel()
+        model.set_all_t1(6, .016)
+        measure(args, "independent_T1", 6, config(method), layers(6, 2), shots, model, shots)
+
+
+def routing(args):
+    for width in (6, 8):
+        for shuffled in (False, True):
+            circuit = layers(width, 5, shuffled)
+            for fused in (False, True):
+                measure(args, "routing", width, config(MPS, gate_fusion=fused), circuit,
+                        args.shots or 256, fused=fused, shuffled=shuffled)
+
+
 def accuracy(args):
     # With damping gamma after each H, P(1) = (1-gamma) * (1-sqrt(1-gamma)) / 2.
     circuit = QuantumCircuit()
@@ -121,7 +140,7 @@ def collapse(args):
 
 
 if __name__ == "__main__":
-    cases = {fn.__name__: fn for fn in (dense, noise, accuracy, collapse)}
+    cases = {fn.__name__: fn for fn in (dense, noise, trajectories, routing, accuracy, collapse)}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", action="append", choices=cases)
     parser.add_argument("--repeat", type=int, default=3)
