@@ -43,6 +43,12 @@ class GpuStatevectorSimulator : public GpuDenseSimulator
                     for (const auto &[key, value] : configuration.GetConfigMap())
                         if (key != "method")
                             Configure(key.c_str(), value.c_str());
+                    // Retain batched submission, but skip the slower FP64 tile
+                    // kernel unless the caller chose a threshold (including
+                    // -1 for the plugin default). Keep this out of the config
+                    // map so Clear + a precision change re-evaluates it.
+                    if (state->IsDoublePrecision() && !configuration.IsSet("gpu_tile_qubits") && DenseApi().Has(&GpuApi::StateVectorSetTileQubits))
+                        RequireGateSuccess(DenseApi().Call(&GpuApi::StateVectorSetTileQubits, 0), "tile size");
                     const bool res = state->Create(nrQubits);
                     if (!res)
                         throw std::runtime_error("GpuState::Initialize: Failed to create "
