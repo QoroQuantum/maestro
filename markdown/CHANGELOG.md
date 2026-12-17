@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - QCSim and GPU MPS and MPO routing preserve virtual bond estimates when
   the backend exchanges qubit labels for `i × SWAP` or leaves the qubit map
   unchanged for `i × I`. This applies to any global phase.
+- When QCSim applies a product such as `X ⊗ Z` as two local operations,
+  Maestro keeps the intervening bond estimates and any pending MPO rank
+  adjustments from measurements or resets.
 - Maestro keeps the local bond-cost rule for CPU MPS and MPO routing after
   QCSim changed its default to the leftmost smallest bond. This preserves
   routing decisions when lookahead supplies no meeting position.

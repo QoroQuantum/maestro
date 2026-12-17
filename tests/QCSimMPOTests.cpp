@@ -287,6 +287,29 @@ BOOST_AUTO_TEST_CASE(two_site_updates_clear_reset_markers_and_skip_unused_map_re
     check([&](auto &sim) { sim.ApplySuperoperator({0, 1}, channel.Superoperator()); });
 }
 
+BOOST_AUTO_TEST_CASE(scaled_identity_and_swap_keep_reset_markers_on_the_same_physical_sites)
+{
+    const std::vector<double> bonds(4, 8.);
+    const Eigen::Matrix4cd identity = 2. * Eigen::Matrix4cd::Identity();
+    const Eigen::Matrix4cd swap = 2. * Circuits::SwapGate<>(0, 4).GetMatrix();
+    const auto check = [&](auto apply) {
+        MPORoutingProbe sim(5);
+        sim.ApplyReset({0, 2});
+        const auto marked = sim.EstimatedBonds(bonds);
+        BOOST_REQUIRE(marked.front() == 1. && marked[1] < 8. && marked.back() == 8.);
+        apply(sim, identity);
+        BOOST_TEST(sim.EstimatedBonds(bonds) == marked, boost::test_tools::per_element());
+        apply(sim, swap);
+        BOOST_TEST(sim.EstimatedBonds(bonds) == marked, boost::test_tools::per_element());
+        // Logical qubit 4 now carries the reset at physical site zero.
+        sim.ApplyCZ(4, 1);
+        BOOST_TEST(sim.EstimatedBonds(bonds).front() == 8.);
+    };
+    check([](auto &sim, const auto &matrix) { sim.ApplyGenericTwoQubitGate(0, 4, matrix); });
+    for (bool normalize : {false, true})
+        check([&](auto &sim, const auto &matrix) { sim.ApplyOperator({0, 4}, matrix, normalize); });
+}
+
 BOOST_AUTO_TEST_CASE(consecutive_product_sites_have_equal_bonds_in_physical_order)
 {
     for (bool reverse : {false, true})
@@ -580,6 +603,43 @@ BOOST_AUTO_TEST_CASE(pure_state_initialization_is_rejected)
     // Unlike the dense density-matrix backend, the MPO backend currently only
     // supports the canonical |0...0> initialization path.
     BOOST_CHECK_THROW(mpo->InitializeState(2, amplitudes), std::runtime_error);
+}
+
+BOOST_AUTO_TEST_CASE(unresolved_marginal_falls_back_to_native_sampling)
+{
+    // Force the backend failure independently of how QCSim scales small traces.
+    struct UnresolvedMPO : QC::TensorNetworks::MPOSimulator
+    {
+        using MPOSimulator::MPOSimulator;
+        mutable size_t attempts = 0;
+
+        double GetProbability(IndexType, bool) const override
+        {
+            ++attempts;
+            throw std::runtime_error("unresolved marginal");
+        }
+    };
+
+    struct Probe : Simulators::Private::QCSimMPOSimulator
+    {
+        using QCSimMPOSimulator::mpoSimulator;
+    } sim;
+
+    sim.AllocateQubits(1);
+    sim.Initialize();
+    auto backend = std::make_unique<UnresolvedMPO>(1);
+    const auto &attempts = backend->attempts;
+    sim.mpoSimulator = std::move(backend);
+    sim.ApplyH(0);
+    const auto sample = [&](const char *policy) {
+        sim.Configure("counts_policy", policy);
+        sim.SetSeed(5);
+        return sim.SampleCounts({0}, 1024);
+    };
+    const auto counts = sample("multinomial_v1");
+    BOOST_TEST(attempts == 1U);
+    BOOST_TEST(counts.size() == 2U);
+    BOOST_CHECK(counts == sample("legacy"));
 }
 
 BOOST_AUTO_TEST_CASE(sampling_matches_marginals_without_collapsing)

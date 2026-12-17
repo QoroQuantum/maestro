@@ -478,9 +478,9 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         if (!mpoSimulator)
             return IState::ApplyOperator(qubits, matrix, normalize);
         const auto selected = MPOValidation::Operator(qubits, matrix, nrQubits);
-        if (qubits.size() == 2 && TryApplyScalarPair(qubits[0], qubits[1], matrix, normalize))
-            return;
         const QC::Gates::AppliedGate<> op(matrix, selected[0], selected.size() == 2 ? selected[1] : 0);
+        if (qubits.size() == 2 && TryApplyUnroutedPair(op, normalize))
+            return;
         // Native channel/operator application can invoke routing before it
         // finishes; discard old estimates both before and after that call.
         InvalidateDummyHistory();
@@ -787,9 +787,9 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
 
     void ApplyGenericTwoQubitGate(Types::qubit_t qubit0, Types::qubit_t qubit1, const Eigen::Matrix4cd &gate) override
     {
-        if (TryApplyScalarPair(qubit0, qubit1, gate, false))
-            return;
         const QC::Gates::AppliedGate<> agate(gate, qubit0, qubit1);
+        if (TryApplyUnroutedPair(agate, false))
+            return;
         ApplyNativeGate(agate);
         NotifyObservers({qubit0, qubit1});
     }
@@ -1250,19 +1250,20 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
     std::optional<PendingDeflation> savedPendingDeflate;
 
   private:
-    // QCSim applies the scalar and exchanges any labels without sweeping the span.
+    // QCSim applies local factors or exchanges labels without sweeping the span.
     // Keep pending deflations on their logical states, including after postselection.
-    bool TryApplyScalarPair(Types::qubit_t q0, Types::qubit_t q1, const Eigen::Matrix4cd &matrix, bool normalize)
+    bool TryApplyUnroutedPair(const QC::Gates::AppliedGate<> &op, bool normalize)
     {
-        const auto action = ScalarMatrixAction(matrix);
+        const auto &matrix = op.getRawOperatorMatrix();
+        const auto action = PairMatrixAction(matrix);
         if (action == MapCheck::None)
             return false;
+        const Types::qubit_t q0 = op.getQubit1(), q1 = op.getQubit2();
         if (!normalize && action == MapCheck::ScaledSwap && matrix(0, 0) == 1.)
         {
             ApplySwap(q0, q1);
             return true;
         }
-        const QC::Gates::AppliedGate<> op(matrix, q0, q1);
         if (normalize)
             mpoSimulator->ApplyOperatorAndNormalize(op);
         else

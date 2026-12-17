@@ -1121,6 +1121,63 @@ static void LogicalSwapHistory(const char *cap, SwapRepresentation representatio
     Check(sim.PredictedMap() == sim.NativeMap() && sim.VirtualBonds() == sim.NativeBonds(), "SWAP accepted unrelated map drift");
 }
 
+template <class Backend> static void LocalProductHistory(const char *cap)
+{
+    HistoryProbe<Backend> sim;
+    sim.AllocateQubits(9);
+    sim.Configure("mps_routing_virtual_bonds", "true");
+    sim.Configure("matrix_product_state_max_bond_dimension", cap);
+    sim.Configure("matrix_product_operator_max_bond_dimension", cap);
+    sim.Initialize();
+    sim.SetLookaheadDepth(3);
+    sim.setGrowthFactorGate(1.);
+    GrowVirtualHistory(sim);
+    sim.SetUpcomingGates({CF::CreateReset({2})});
+    sim.ApplyReset({2});
+    const auto history = sim.VirtualBonds(), bonds = sim.NativeBonds(), deflated = sim.DeflatedBonds();
+    const auto map = sim.NativeMap();
+    const bool mpo = sim.GetSimulationType() == SimulationType::kMatrixProductOperator;
+    Check(!history.empty() && history != bonds && bonds[0] > 1. && bonds[4] > 1., "local product needs two distant entangled sites");
+    Check(!mpo || deflated[1] < 16., "local product needs a pending reset between the sites");
+    sim.SaveState();
+
+    // X tensor Z and a nonunitary filter with either wire as a spectator.
+    Eigen::Matrix4cd xz = Eigen::Matrix4cd::Zero(), first = Eigen::Matrix4cd::Identity(), second = Eigen::Matrix4cd::Identity();
+    xz(0, 2) = xz(2, 0) = 1.;
+    xz(1, 3) = xz(3, 1) = -1.;
+    first(1, 1) = first(3, 3) = .5;
+    second(2, 2) = second(3, 3) = .5;
+    const auto checkMatrix = [&](const Eigen::Matrix4cd &matrix, const char *observable, double expected) {
+        const auto check = [&](auto apply) {
+            sim.RestoreState();
+            sim.SetGatesCounter(0);
+            apply();
+            Check(sim.GetGatesCounter() == 1, "local product was not counted once");
+            Check(sim.NativeMap() == map && sim.PredictedMap() == map && sim.NativeBonds() == bonds, "local product routed the sites");
+            Check(sim.VirtualBonds() == history && sim.DeflatedBonds() == deflated, "local product lost bond history or swept a pending reset");
+            Check(std::abs(sim.ExpectationValue(observable) - expected) < 1e-10, "local product changed the wrong state");
+        };
+        check([&] { sim.ApplyGenericTwoQubitGate(0, 4, matrix); });
+        if (mpo)
+            for (bool normalize : {false, true})
+                check([&] { sim.ApplyOperator({0, 4}, matrix, normalize); });
+    };
+    // X flips the parity of the Bell pair on 4 and 5. Filtering either
+    // balanced endpoint leaves probabilities 4/5 and 1/5 on that qubit.
+    checkMatrix(xz, "IIIIZZIII", -1.);
+    checkMatrix(2. * xz, "IIIIZZIII", -1.);
+    checkMatrix(first, "ZIIIIIIII", .6);
+    checkMatrix(second, "IIIIZIIII", .6);
+
+    // Even a very small controlled phase requires a real sweep.
+    sim.RestoreState();
+    Eigen::Matrix4cd coupled = Eigen::Matrix4cd::Identity();
+    coupled(3, 3) = std::polar(1., 1e-10);
+    sim.ApplyGenericTwoQubitGate(0, 4, coupled);
+    Check(sim.NativeMap() != map && sim.PredictedMap() == sim.NativeMap(), "weak coupling lost the routed map");
+    Check(!mpo || sim.DeflatedBonds() == std::vector<double>(8, 16.), "a real sweep retained a pending reset");
+}
+
 template <class Backend> static void PhasedSwapHistory(const char *cap, bool doublePrecision = true)
 {
     HistoryProbe<Backend> sim;
@@ -3158,6 +3215,8 @@ int main(int argc, char **argv)
             LogicalSwapHistory<Private::QCSimMPOSimulator>("4", representation);
         }
         LogicalSwapHistory<Private::QCSimMPOSimulator>("4", SwapRepresentation::Operator);
+        LocalProductHistory<Private::QCSimMPSSimulator>("2");
+        LocalProductHistory<Private::QCSimMPOSimulator>("4");
         PhasedSwapHistory<Private::QCSimMPSSimulator>("2");
         PhasedSwapHistory<Private::QCSimMPOSimulator>("4");
         FusedMatrixSwapHistory<Private::QCSimMPSSimulator>("2");

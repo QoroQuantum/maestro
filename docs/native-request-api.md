@@ -1491,12 +1491,17 @@ even for distant entangled sites. On the GPU, Maestro checks the plugin's
 placement and records a two-site gate if an older plugin routed the pair.
 A matrix with relative phases, such as iSWAP, still requires a tensor update.
 
+When QCSim applies a two-qubit matrix as separate one-qubit operations,
+Maestro keeps the bond estimates between the sites. For example, `X ⊗ Z`
+leaves the chain layout intact. On an MPO, a pending rank adjustment from
+a measurement or reset stays in effect until a sweep reaches that site.
+
 Non-unit scales still undergo normalization or validation. For `2 × SWAP`,
 QCSim normalizes the MPS and multiplies the raw MPO trace by four. MPO
 `ApplyOperator` with `normalize=true` checks the resulting weight before
 committing the label exchange and restores unit trace. On the GPU, MPS
-renormalization resets the estimates to native bond dimensions. The default
-MPO Kraus completeness check rejects that matrix.
+renormalization resets the estimates to native bond dimensions. The GPU
+MPO backend rejects `2 × SWAP` under its default Kraus completeness check.
 
 `mps_routing_virtual_bonds` defaults to `false`. Setting it to `true` enables
 bounded estimates above the physical bond cap for initial layout and lookahead

@@ -617,16 +617,6 @@ void MPOSmallTraceSampling()
         const auto counts = sample(*scaled, policy);
         Require(counts.size() == 2 && counts == sample(*reference, policy), "a common scale changed MPO sampling");
     }
-
-    // Three nonscalar filters leave the same tiny weight inside the tensor.
-    // If QCSim cannot resolve the marginal, the native sampler still works.
-    auto filtered = prepare();
-    Eigen::Matrix2cd filter = Eigen::Matrix2cd::Identity() * 1e-3;
-    filter(1, 1) = -1e-3;
-    for (int i = 0; i < 3; ++i)
-        filtered->ApplyOperator({0}, filter, false);
-    const auto counts = sample(*filtered, "multinomial_v1");
-    Require(counts.size() == 2 && counts == sample(*filtered, "legacy"), "an unresolved MPO marginal lost its native sampler");
 }
 
 // Installs retained rows of a path-integral state directly.

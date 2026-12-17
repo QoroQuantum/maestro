@@ -668,10 +668,11 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     void ApplyGenericTwoQubitGate(Types::qubit_t qubit0, Types::qubit_t qubit1, const Eigen::Matrix4cd &gate) override
     {
-        const auto action = ScalarMatrixAction(gate);
+        const QC::Gates::AppliedGate<> op(gate, qubit0, qubit1);
+        const auto action = PairMatrixAction(op.getRawOperatorMatrix());
         if (action == MapCheck::ScaledSwap && gate(0, 0) == 1.)
             return ApplySwap(qubit0, qubit1);
-        ApplyKeepingNorm(QC::Gates::AppliedGate<>(gate, qubit0, qubit1), gate, action);
+        ApplyKeepingNorm(op, gate, action);
         RecordTwoQubitMatrix(qubit0, qubit1, gate, action);
         NotifyObservers({qubit0, qubit1});
     }
@@ -690,7 +691,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             try
             {
                 mpsSimulator->ApplyGate(agate);
-                // QCSim normalizes scalar multiples of I and SWAP without splitting a bond.
+                // QCSim applies local factors and scaled SWAPs without routing the pair.
                 if (action == MapCheck::None)
                     InvalidateDummyHistory();
             }
