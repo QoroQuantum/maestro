@@ -165,6 +165,7 @@ struct SimulatorConfig
     std::optional<int> gpu_tile_qubits;
     std::optional<std::string> tensor_pair_routing;
     std::optional<bool> tensor_track_peak_bond;
+    std::optional<bool> mps_stage_independent_gates;
     // GPU SVD solver per backend: "gesvd", "gesvdj", "gesvdp" or "gesvdr"; unset
     // keeps the GPU library's default.
     std::optional<std::string> mps_svd_solver = std::nullopt;
@@ -966,6 +967,10 @@ inline std::shared_ptr<Network::INetwork<double>> ConfigureNetwork(unsigned long
         network->Configure("tensor_track_peak_bond", *config.tensor_track_peak_bond ? "true" : "false");
     else if (!config.native_options.count("tensor_track_peak_bond"))
         network->RemoveConfiguration("tensor_track_peak_bond");
+    if (config.mps_stage_independent_gates)
+        network->Configure("mps_stage_independent_gates", *config.mps_stage_independent_gates ? "true" : "false");
+    else if (!config.native_options.count("mps_stage_independent_gates"))
+        network->RemoveConfiguration("mps_stage_independent_gates");
     if (!config.native_options.count(Simulators::RoutingConfig::kFusionBranchRelease))
         network->RemoveConfiguration(Simulators::RoutingConfig::kFusionBranchRelease);
     network->SetOptimizeSimulator(!config.fixed_backend);

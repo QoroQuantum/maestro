@@ -77,6 +77,18 @@ class QCSimTensorChainSimulator : public TensorChainRouting<QCSimGateSimulator>
     }
 
   protected:
+    static std::vector<QC::Gates::AppliedGate<>> BatchGates(const std::vector<Operation> &batch)
+    {
+        std::vector<QC::Gates::AppliedGate<>> gates;
+        gates.reserve(batch.size());
+        for (const auto &op : batch)
+            if (op.targets.size() == 1)
+                gates.emplace_back(op.matrix, op.targets[0]);
+            else
+                gates.emplace_back(op.matrix, op.targets[0], op.targets[1]);
+        return gates;
+    }
+
     template <class Chain> bool RelabelQubitsMap(Chain &chain, const std::vector<long long> &map)
     {
         return RelabelMap(map, [&] { chain.SetInitialQubitsMap(map); });

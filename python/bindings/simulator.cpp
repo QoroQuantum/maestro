@@ -201,6 +201,7 @@ void bind_simulator(nb::module_ &m)
         .def("tensor_statistics", [](const Simulators::ISimulator &sim) {
             const auto stats = sim.GetTensorStatistics();
             nb::dict result;
+            result["batched_gates"] = stats.batchedGates;
             if (stats.squaredNorm)
                 result["squared_norm"] = *stats.squaredNorm;
             if (stats.samplingExcursion)

@@ -130,6 +130,7 @@ inline const std::vector<Option> &Options()
         {"keep_nonzero_singular_values", "keep_nonzero_singular_values", "boolean", "native_routing"},
         {"tensor_pair_routing", "tensor_pair_routing", "string", "native_routing"},
         {"tensor_track_peak_bond", "tensor_track_peak_bond", "boolean", "native_routing"},
+        {"mps_stage_independent_gates", "mps_stage_independent_gates", "boolean", "cpu_mps"},
         {"tensor_cut_statistics", "tensor_cut_statistics", "boolean", "native_routing"},
         {"mps_use_gram_split", "mps_use_gram_split", "boolean", "native_mps"},
         {"mps_environment_cache_bytes", "mps_environment_cache_bytes", "integer", "native_mps"},
@@ -215,6 +216,8 @@ inline bool Applies(const Option &option, const SimulatorConfig &config)
         return mps || mpo;
     if (family == "mpo")
         return mpo;
+    if (family == "cpu_mps")
+        return mps && backend == Backend::kQCSim;
     if (family == "cpu_mpo")
         return mpo && backend == Backend::kQCSim;
     if (family == "native_mps")

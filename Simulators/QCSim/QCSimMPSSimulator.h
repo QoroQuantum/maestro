@@ -149,6 +149,8 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
                     };
                 mpsSimulator.Read().setCutObserver(std::move(observer));
             }
+            else if (setting == "mps_stage_independent_gates")
+                mpsSimulator.Read().setStageIndependentGates(enabled);
             else if (setting == "mps_use_gram_split")
                 mpsSimulator.Read().setUseGramSplit(enabled);
             else if (setting == "mps_environment_cache_bytes")
@@ -527,6 +529,23 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
     // and a generic gate whose matrix moves it is applied so that it is restored (ApplyKeepingNorm).
+    bool HasBatchApi() const override
+    {
+        return mpsSimulator && mpsSimulator.get()->getStageIndependentGates();
+    }
+
+    void ApplyUnitaryBatch(const std::vector<Operation> &batch) override
+    {
+        mpsSimulator->ApplyGates(BatchGates(batch));
+        for (const auto &op : batch)
+            normDeviation += NormDeviation(op.matrix);
+        if (normDeviation > kNormDeviationTolerance)
+        {
+            mpsSimulator->RepairGauge();
+            normDeviation = 0.;
+        }
+    }
+
     bool SetPairHint(int first, int second) override
     {
         return mpsSimulator && mpsSimulator.Read().SetPairRoutingLookahead(first, second);

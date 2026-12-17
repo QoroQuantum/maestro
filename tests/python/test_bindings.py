@@ -6610,6 +6610,7 @@ NON_DEFAULT_CONFIG_FIELDS = {
     "gpu_tile_qubits": 6,
     "tensor_pair_routing": "cap_aware",
     "tensor_track_peak_bond": False,
+    "mps_stage_independent_gates": True,
 }
 
 

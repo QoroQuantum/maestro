@@ -70,6 +70,7 @@ peak bond dimension on the circuit and gate encoding you intend to run.
 | `gpu_tile_qubits` | `int` or `None` | `None` | GPU statevector and density matrix tile threshold. Use -1 for automatic selection or 0 to disable. |
 | `tensor_pair_routing` | `str` or `None` | `None` | Native pair routing policy. Choose minimum_bond, bond_cost or cap_aware. Maestro meeting callbacks retain priority. |
 | `tensor_track_peak_bond` | `bool` or `None` | `None` | Track the historical peak bond on native MPS and MPO. Disabling tracking omits the peak report and allows callback-free execution. |
+| `mps_stage_independent_gates` | `bool` or `None` | `None` | Stage independent adjacent pairs on QCSim MPS when gate fusion is enabled and peak tracking is disabled. |
 | `mps_svd_solver`, `mpo_svd_solver`, `tensor_network_svd_solver` | `str` or `None` | `None` | GPU SVD solver: `"gesvd"`, `"gesvdj"`, `"gesvdp"` or `"gesvdr"`; see {ref}`py_mps_gpu_svd` (GPU access only) |
 | `mpo_kraus_completeness_check` | `str` or `None` | `None` | MPO handling of incomplete Kraus sets: `"ignore"`, `"warn"` or `"strict"` |
 | `mpo_restore_trace_after_truncation`, `mpo_hermitize_after_truncation` | `bool` | `False` | Renormalize the MPO (CPU or GPU) after each truncation |

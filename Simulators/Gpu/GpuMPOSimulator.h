@@ -470,6 +470,7 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
 
     void ApplySuperoperator(const Types::qubits_vector &targets, const Eigen::MatrixXcd &matrix) override
     {
+        FlushBatch();
         const auto sites = ChannelSites(targets, targets.size());
         const Eigen::Index dimension = 1 << (2 * sites.size());
         if (matrix.rows() != dimension || matrix.cols() != dimension || !matrix.allFinite())
@@ -671,6 +672,16 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             mpo->ReCanonicalize();
         else
             throw std::runtime_error("Canonicalization is only available for GPU MPS and MPO");
+    }
+
+    bool HasBatchApi() const override
+    {
+        return mpo && mpo->Extensions().Has(&GpuApi::MPOApplyUnitaries);
+    }
+
+    void ApplyUnitaryBatch(const std::vector<Operation> &batch) override
+    {
+        SubmitUnitaries(mpo->Extensions(), batch);
     }
 
     bool SetPairHint(int first, int second) override

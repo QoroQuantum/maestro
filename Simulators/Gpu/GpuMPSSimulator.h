@@ -467,6 +467,23 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
     // and a generic gate whose matrix moves it is applied so that it is restored (ApplyKeepingNorm).
+    bool HasBatchApi() const override
+    {
+        return mps && mps->Extensions().Has(&GpuApi::MPSApplyUnitaries);
+    }
+
+    void ApplyUnitaryBatch(const std::vector<Operation> &batch) override
+    {
+        SubmitUnitaries(mps->Extensions(), batch);
+        for (const auto &op : batch)
+            normDeviation += NormDeviation(op.matrix);
+        if (normDeviation > kNormDeviationTolerance)
+        {
+            RequireGateSuccess(Renormalize(*mps), "batch gauge repair");
+            normDeviation = 0.;
+        }
+    }
+
     bool SetPairHint(int first, int second) override
     {
         return mps && mps->Extensions().Call(&GpuApi::MPSSetPairRoutingLookahead, first, second);

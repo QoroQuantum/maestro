@@ -110,6 +110,7 @@ const char *const kConfigFields[] = {
     "gpu_tile_qubits",
     "tensor_pair_routing",
     "tensor_track_peak_bond",
+    "mps_stage_independent_gates",
 };
 
 void bind_config(nb::module_ &m)
@@ -177,7 +178,8 @@ void bind_config(nb::module_ &m)
            std::optional<int> jacobi_svd_limit,
            std::optional<int> gpu_tile_qubits,
            std::optional<std::string> tensor_pair_routing,
-           std::optional<bool> tensor_track_peak_bond) {
+           std::optional<bool> tensor_track_peak_bond,
+           std::optional<bool> mps_stage_independent_gates) {
             SimulatorConfig config;
             config.simulator_type = simulator_type;
             config.simulation_type = simulation_type;
@@ -227,6 +229,7 @@ void bind_config(nb::module_ &m)
             config.gpu_tile_qubits = gpu_tile_qubits;
             config.tensor_pair_routing = tensor_pair_routing;
             config.tensor_track_peak_bond = tensor_track_peak_bond;
+            config.mps_stage_independent_gates = mps_stage_independent_gates;
             config.SetMpsFusionBranchRelease(mps_fusion_branch_release);
             config.enable_causal_cone_reduction = enable_causal_cone_reduction;
             config.enable_observable_clustering = enable_observable_clustering;
@@ -282,7 +285,8 @@ void bind_config(nb::module_ &m)
         "jacobi_svd_limit"_a.noconvert() = nb::none(),
         "gpu_tile_qubits"_a.noconvert() = nb::none(),
         "tensor_pair_routing"_a.noconvert() = nb::none(),
-        "tensor_track_peak_bond"_a.noconvert() = nb::none());
+        "tensor_track_peak_bond"_a.noconvert() = nb::none(),
+        "mps_stage_independent_gates"_a.noconvert() = nb::none());
 
     config_class.def_prop_rw(
         "mps_fusion_branch_release", &SimulatorConfig::MpsFusionBranchRelease,
@@ -420,6 +424,7 @@ void bind_config(nb::module_ &m)
     BindConfigField<false>(config_class, "gpu_tile_qubits", &SimulatorConfig::gpu_tile_qubits, "GPU statevector and density matrix tile threshold. Use -1 for automatic selection or 0 to disable.");
     BindConfigField<false>(config_class, "tensor_pair_routing", &SimulatorConfig::tensor_pair_routing, "Native pair routing policy. Choose minimum_bond, bond_cost or cap_aware. Maestro meeting callbacks retain priority.");
     BindConfigField<false>(config_class, "tensor_track_peak_bond", &SimulatorConfig::tensor_track_peak_bond, "Track the historical peak bond on native MPS and MPO. Disabling tracking omits the peak report and allows callback-free execution.");
+    BindConfigField<false>(config_class, "mps_stage_independent_gates", &SimulatorConfig::mps_stage_independent_gates, "Stage independent adjacent pairs on QCSim MPS when gate fusion is enabled and peak tracking is disabled.");
     BindConfigField(config_class, "mps_svd_solver", &SimulatorConfig::mps_svd_solver,
                     "GPU SVD solver for MPS truncation: 'gesvd', 'gesvdj' (Jacobi), "
                     "'gesvdp' (polar) or 'gesvdr' (randomised). None keeps the GPU "

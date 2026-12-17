@@ -393,6 +393,7 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
      */
     void ApplySuperoperator(const Types::qubits_vector &targets, const Eigen::MatrixXcd &superoperator) override
     {
+        FlushBatch();
         if (targets.empty() || targets.size() > 2 || (targets.size() == 2 && targets[0] == targets[1]))
             throw std::invalid_argument("A superoperator acts on one or two distinct qubits");
         const Eigen::Index dimension = Eigen::Index{1} << (2 * targets.size());
@@ -656,6 +657,18 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         }
         else
             throw std::runtime_error("Canonicalization is only available for QCSim MPS and MPO");
+    }
+
+    bool HasBatchApi() const override
+    {
+        return mpoSimulator && !pendingDeflate.count;
+    }
+
+    void ApplyUnitaryBatch(const std::vector<Operation> &batch) override
+    {
+        if (std::any_of(batch.begin(), batch.end(), [](const auto &op) { return op.targets.size() == 2; }))
+            NotePossibleTruncation();
+        mpoSimulator->ApplyGates(BatchGates(batch));
     }
 
     bool SetPairHint(int first, int second) override

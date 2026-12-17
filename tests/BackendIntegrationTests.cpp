@@ -256,6 +256,34 @@ void Routing(SimulatorType backend)
             Check(copy->GetCurrentMaxBondDimension() >= 2 && sim->GetCurrentMaxBondDimension() == 0, "peak bond activation on clone");
         }
 }
+
+void TensorBatches(SimulatorType backend)
+{
+    for (auto method : {Method::kMatrixProductState, Method::kMatrixProductOperator})
+    {
+        auto sim = Create(backend, method, 6, true);
+        sim->Configure("gate_fusion", "true");
+        sim->Configure("tensor_track_peak_bond", "false");
+        if (backend == SimulatorType::kQCSim && method == Method::kMatrixProductState)
+            sim->Configure("mps_stage_independent_gates", "true");
+        for (int q = 0; q < 6; q += 2)
+        {
+            sim->ApplyH(q + 1);
+            sim->ApplyCX(q + 1, q);
+        }
+        Check(std::abs(sim->Probability(63) - .125) < 1.e-5, "adjacent tensor pair batch");
+        Check(sim->GetTensorStatistics().batchedGates >= 3, "tensor batch was bypassed");
+        sim->ApplyX(2);
+        sim->ApplyCX(4, 5);
+        sim->ApplySwap(0, 5);
+        sim->ApplyCX(5, 1);
+        Check(std::abs(sim->Probability(4) - .125) < 1.e-5, "mixed tensor batch and swap");
+        sim->Configure("tensor_track_peak_bond", "true");
+        const auto count = sim->GetTensorStatistics().batchedGates;
+        sim->ApplyCX(2, 3);
+        Check(sim->GetTensorStatistics().batchedGates == count, "batch ignored peak tracking");
+    }
+}
 } // namespace
 
 int main(int argc, char **)
@@ -274,6 +302,7 @@ int main(int argc, char **)
         Trajectories(backend);
         DenseBatches(backend);
         Routing(backend);
+        TensorBatches(backend);
     }
     catch (const std::exception &e)
     {

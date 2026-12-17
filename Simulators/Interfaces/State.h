@@ -185,6 +185,7 @@ struct TensorStatistics
     std::optional<size_t> cacheUsageBytes;
     std::optional<int> lastSvdAlgorithm;
     bool observingCuts = false;
+    size_t batchedGates = 0;
     size_t cuts = 0, truncatedCuts = 0, incompleteCuts = 0;
     double sumDiscardedWeight = 0., maxDiscardedWeight = 0.;
 

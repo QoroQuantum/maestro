@@ -1,5 +1,6 @@
 #pragma once
 #include "MPSDummySimulator.h"
+#include "../Fusion/MatrixOperationBatch.h"
 #include "RoutingConfig.h"
 #include "TensorFactors.h"
 #include <cmath>
@@ -11,10 +12,65 @@ namespace Simulators::Private
 {
 // CPU and GPU adapters supply native maps and bonds; all history and planning
 // policy lives here so a boundary has identical semantics on both backends.
-template <class Backend> class TensorChainRouting : public Backend, public IPairRoutingHints
+template <class Backend> class TensorChainRouting : public Backend, public IPairRoutingHints, public MatrixOperationBatch
 {
   protected:
     TensorStatistics statistics;
+
+    virtual bool HasBatchApi() const = 0;
+    virtual void ApplyUnitaryBatch(const std::vector<Operation> &batch) = 0;
+
+    bool CanBatch() const final
+    {
+        return !trackPeakBond && !statistics.observingCuts && upcomingGates.empty() && !this->HasObserversOtherThan(this->gateCounterObserver.get()) &&
+               configuration.GetConfiguration("reproducible_trajectory") != "true" && HasBatchApi();
+    }
+
+    bool QueueGate(const FusionGate *original, const Types::qubits_vector &targets, const Eigen::MatrixXcd &matrix) final
+    {
+        if (!collecting)
+            return false;
+        Operation op{original ? original->Targets() : targets, original ? original->Matrix() : matrix};
+        const auto &sites = op.targets;
+        if (sites.empty() || sites.size() > 2 || !(this->NormDeviation(op.matrix) <= 1.e-13))
+        {
+            FlushBatch();
+            return false;
+        }
+        if (sites.size() == 2)
+        {
+            // Moving or relabeling a site would invalidate the map used for
+            // the next admission. Keep these operations on the scalar path.
+            const auto map = CurrentRoutingMap();
+            if (map.size() != nrQubits || std::abs(map[sites[0]] - map[sites[1]]) != 1 || PairMatrixAction(op.matrix) != MapCheck::None)
+            {
+                FlushBatch();
+                return false;
+            }
+        }
+        operations.push_back(std::move(op));
+        this->NotifyObservers(operations.back().targets);
+        return true;
+    }
+
+    void ApplyBatch(const std::vector<Operation> &batch) final
+    {
+        try
+        {
+            ApplyUnitaryBatch(batch);
+        }
+        catch (...)
+        {
+            InvalidateDummyHistory();
+            MarkAllTouched();
+            throw;
+        }
+        statistics.batchedGates += batch.size();
+        for (const auto &op : batch)
+            if (op.targets.size() == 2)
+                RecordExecutedTwoQubitGate(op.targets[0], op.targets[1], false, EffectiveSchmidtRank(op.matrix));
+    }
+
     bool nativePairHints = false;
     bool trackPeakBond = true;
 

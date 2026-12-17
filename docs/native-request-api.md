@@ -489,6 +489,13 @@ Depending on backend support it returns `squared_norm` (raw MPS contraction),
 4 for Jacobi and 5 for Gram). Explicit GESVD disables automatic Jacobi and
 Gram selection. Leave the solver unset to use plugin defaults.
 
+The `batched_gates` counter reports gates submitted in ordered tensor batches.
+To allow batching, enable gate fusion and set `tensor_track_peak_bond` to false.
+This disables the historical peak report. For QCSim MPS also enable
+`mps_stage_independent_gates`. Routing windows, cut observers, reproducible
+trajectories and external immediate-backend observers keep scalar execution.
+Nonadjacent gates and swaps finish the current batch before they run.
+
 Set `tensor_cut_statistics` to collect `cuts`, `truncated_cuts` (known rank
 above retained rank), `incomplete_cuts`, `sum_discarded_weight` and
 `max_discarded_weight`. These summarize executed splits since initialization,
@@ -618,6 +625,7 @@ these gates in source order and rejects `true`.
 | `gpu_tile_qubits` | `gpu_tile_qubits` | integer | gpu_dense |
 | `tensor_pair_routing` | `tensor_pair_routing` | string | native_routing |
 | `tensor_track_peak_bond` | `tensor_track_peak_bond` | boolean | native_routing |
+| `mps_stage_independent_gates` | `mps_stage_independent_gates` | boolean | cpu_mps |
 | `mps_svd_solver` | `` | string | gpu_mps |
 | `mpo_svd_solver` | `` | string | gpu_mpo |
 | `tensor_network_svd_solver` | `` | string | gpu_tn |
