@@ -23,6 +23,7 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
 
     void Initialize() override
     {
+        statistics = {};
         InvalidateBoundedRouting(true);
         RefreshRoutingSettings();
         InvalidateDummyHistory();
@@ -176,7 +177,23 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         }
         if (mpoSimulator)
         {
-            if (Configuration::CanonicalKey(key) == "matrix_product_state_truncation_threshold")
+            const std::string_view setting(key);
+            const bool enabled = std::string_view(value) == "true" || std::string_view(value) == "1";
+            if (setting == "keep_nonzero_singular_values")
+                mpoSimulator->setKeepNonzeroSingularValues(enabled);
+            else if (setting == "tensor_cut_statistics")
+            {
+                statistics.observingCuts = enabled;
+                QC::TensorNetworks::TensorCutObserver observer;
+                if (enabled)
+                    observer = [this](const QC::TensorNetworks::TensorCut &cut) {
+                        statistics.RecordCut(cut.numericalRank, cut.retainedRank, cut.discardedWeight);
+                    };
+                mpoSimulator->setCutObserver(std::move(observer));
+            }
+            else if (setting == "mpo_sparse_sampling")
+                mpoSimulator->setSparseSampling(enabled);
+            else if (Configuration::CanonicalKey(key) == "matrix_product_state_truncation_threshold")
             {
                 const double threshold = configuration.GetConfigurationAsDouble(key);
                 if (threshold >= 0.)
@@ -630,6 +647,13 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
             throw std::runtime_error("Canonicalization is only available for QCSim MPS and MPO");
     }
 
+    TensorStatistics GetTensorStatistics() const override
+    {
+        auto result = statistics;
+        result.samplingExcursion = mpoSimulator->getLastSamplingExcursion();
+        return result;
+    }
+
     std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
     {
         RequireMarginalQubits(qubits);
@@ -1044,6 +1068,7 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         cloned->growthFactorSwap = growthFactorSwap;
         if (mpoSimulator)
         {
+            cloned->statistics = statistics;
             cloned->mpoSimulator = mpoSimulator->Clone();
             cloned->curMaxBondDim = curMaxBondDim;
             cloned->gateCounterObserver = std::make_shared<GateCounterObserver>(cloned->upcomingGateIndex);

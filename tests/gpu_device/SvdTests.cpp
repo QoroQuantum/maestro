@@ -86,6 +86,11 @@ template <class Backend> void CheckSplits(const std::shared_ptr<GpuLibrary> &lib
             Backend backend(lib);
             backend.SetDataType(precision);
             backend.SetMaxExtent(8);
+            // Exercise explicit cuTensorNet selection. The automatic path
+            // also has an in-house Jacobi kernel on recent plugins.
+            const auto limit = std::is_same_v<Backend, GpuLibMPSSim> ? &GpuApi::MPSSetJacobiSvdLimit : &GpuApi::MPOSetJacobiSvdLimit;
+            if (backend.Extensions().Has(limit))
+                Require(backend.Extensions().Call(limit, 0), "failed to disable automatic Jacobi kernel");
             Select(backend, algorithm);
             Require(backend.Create(4), "SVD backend creation failed");
             Require(backend.GetLastSvdAlgo() == -1, "split reported before first gate");

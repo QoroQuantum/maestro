@@ -6599,6 +6599,14 @@ NON_DEFAULT_CONFIG_FIELDS = {
     "terminal_channel_policy": "trajectories",
     "measurement_order": "written",
     "optimize_circuit": False,
+    "keep_nonzero_singular_values": True,
+    "tensor_cut_statistics": True,
+    "mps_use_gram_split": True,
+    "mps_environment_cache_bytes": 65536,
+    "mpo_sparse_sampling": True,
+    "mps_prefix_sampling": True,
+    "mps_shot_major_sampling": True,
+    "jacobi_svd_limit": 64,
 }
 
 

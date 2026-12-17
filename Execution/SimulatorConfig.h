@@ -148,6 +148,14 @@ struct SimulatorConfig
     std::optional<std::string> mpo_kraus_completeness_check = std::nullopt;
     bool mpo_restore_trace_after_truncation = false;
     bool mpo_hermitize_after_truncation = false;
+    std::optional<bool> keep_nonzero_singular_values;
+    std::optional<bool> tensor_cut_statistics;
+    std::optional<bool> mps_use_gram_split;
+    std::optional<uint64_t> mps_environment_cache_bytes;
+    std::optional<bool> mpo_sparse_sampling;
+    std::optional<bool> mps_prefix_sampling;
+    std::optional<bool> mps_shot_major_sampling;
+    std::optional<int> jacobi_svd_limit;
     // GPU SVD solver per backend: "gesvd", "gesvdj", "gesvdp" or "gesvdr"; unset
     // keeps the GPU library's default.
     std::optional<std::string> mps_svd_solver = std::nullopt;
@@ -324,6 +332,8 @@ struct SimulatorConfig
         RequireOneOf(mps_sampling, MpsSamplingModes(), "mps_sampling");
         RequireOneOf(mps_routing_strategy, MpsRoutingStrategies(), "mps_routing_strategy");
         RequireOneOf(mpo_kraus_completeness_check, KrausCompletenessChecks(), "mpo_kraus_completeness_check");
+        if (jacobi_svd_limit && (*jacobi_svd_limit < -1 || *jacobi_svd_limit > 256))
+            throw std::invalid_argument("jacobi_svd_limit must be -1 to 256");
         RequireOneOf(mps_svd_solver, SvdSolvers(), "mps_svd_solver");
         RequireOneOf(mpo_svd_solver, SvdSolvers(), "mpo_svd_solver");
         RequireOneOf(tensor_network_svd_solver, SvdSolvers(), "tensor_network_svd_solver");
@@ -900,6 +910,38 @@ inline std::shared_ptr<Network::INetwork<double>> ConfigureNetwork(unsigned long
         return nullptr;
 
     network->Configure("gate_fusion", !config.gate_fusion ? "auto" : *config.gate_fusion ? "true" : "false");
+    if (config.keep_nonzero_singular_values)
+        network->Configure("keep_nonzero_singular_values", *config.keep_nonzero_singular_values ? "true" : "false");
+    else if (!config.native_options.count("keep_nonzero_singular_values"))
+        network->RemoveConfiguration("keep_nonzero_singular_values");
+    if (config.tensor_cut_statistics)
+        network->Configure("tensor_cut_statistics", *config.tensor_cut_statistics ? "true" : "false");
+    else if (!config.native_options.count("tensor_cut_statistics"))
+        network->RemoveConfiguration("tensor_cut_statistics");
+    if (config.mps_use_gram_split)
+        network->Configure("mps_use_gram_split", *config.mps_use_gram_split ? "true" : "false");
+    else if (!config.native_options.count("mps_use_gram_split"))
+        network->RemoveConfiguration("mps_use_gram_split");
+    if (config.mps_environment_cache_bytes)
+        network->Configure("mps_environment_cache_bytes", std::to_string(*config.mps_environment_cache_bytes).c_str());
+    else if (!config.native_options.count("mps_environment_cache_bytes"))
+        network->RemoveConfiguration("mps_environment_cache_bytes");
+    if (config.mpo_sparse_sampling)
+        network->Configure("mpo_sparse_sampling", *config.mpo_sparse_sampling ? "true" : "false");
+    else if (!config.native_options.count("mpo_sparse_sampling"))
+        network->RemoveConfiguration("mpo_sparse_sampling");
+    if (config.mps_prefix_sampling)
+        network->Configure("mps_prefix_sampling", *config.mps_prefix_sampling ? "true" : "false");
+    else if (!config.native_options.count("mps_prefix_sampling"))
+        network->RemoveConfiguration("mps_prefix_sampling");
+    if (config.mps_shot_major_sampling)
+        network->Configure("mps_shot_major_sampling", *config.mps_shot_major_sampling ? "true" : "false");
+    else if (!config.native_options.count("mps_shot_major_sampling"))
+        network->RemoveConfiguration("mps_shot_major_sampling");
+    if (config.jacobi_svd_limit)
+        network->Configure("jacobi_svd_limit", std::to_string(*config.jacobi_svd_limit).c_str());
+    else if (!config.native_options.count("jacobi_svd_limit"))
+        network->RemoveConfiguration("jacobi_svd_limit");
     if (!config.native_options.count(Simulators::RoutingConfig::kFusionBranchRelease))
         network->RemoveConfiguration(Simulators::RoutingConfig::kFusionBranchRelease);
     network->SetOptimizeSimulator(!config.fixed_backend);

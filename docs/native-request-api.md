@@ -482,6 +482,21 @@ by default. With explicit sampled channels, the QCSim MPS
 `operator_expectation` reads one trajectory and reports
 `execution_metadata.stochastic_execution` when it draws a branch.
 
+Use the `tensor_statistics` diagnostic on QCSim or GPU MPS and MPO.
+Depending on backend support it returns `squared_norm` (raw MPS contraction),
+`cache_usage_bytes` (QCSim MPS), `sampling_excursion` (MPO) and
+`last_svd_algorithm` (GPU, -1 before a split, 0 to 3 for GESVD, J, P and R,
+4 for Jacobi and 5 for Gram). Explicit GESVD disables automatic Jacobi and
+Gram selection. Leave the solver unset to use plugin defaults.
+
+Set `tensor_cut_statistics` to collect `cuts`, `truncated_cuts` (known rank
+above retained rank), `incomplete_cuts`, `sum_discarded_weight` and
+`max_discarded_weight`. These summarize executed splits since initialization,
+including routing. Partial solvers can omit rank or weight. The sum uses
+available fractions and does not estimate circuit infidelity. Collection
+can disable optimized splits and staging. Python simulator handles expose
+the same report through `tensor_statistics()`.
+
 ## Batched Pauli expectations
 
 `estimate` evaluates all observables together on each prepared state, including
@@ -592,6 +607,14 @@ these gates in source order and rejects `true`.
 | `mpo_kraus_completeness_check` | `matrix_product_operator_kraus_completeness_check` | string | mpo |
 | `mpo_restore_trace_after_truncation` | `matrix_product_operator_restore_trace_after_truncation` | boolean | mpo |
 | `mpo_hermitize_after_truncation` | `matrix_product_operator_hermitize_after_truncation` | boolean | mpo |
+| `keep_nonzero_singular_values` | `keep_nonzero_singular_values` | boolean | native_routing |
+| `tensor_cut_statistics` | `tensor_cut_statistics` | boolean | native_routing |
+| `mps_use_gram_split` | `mps_use_gram_split` | boolean | native_mps |
+| `mps_environment_cache_bytes` | `mps_environment_cache_bytes` | integer | native_mps |
+| `mpo_sparse_sampling` | `mpo_sparse_sampling` | boolean | cpu_mpo |
+| `mps_prefix_sampling` | `mps_prefix_sampling` | boolean | gpu_mps |
+| `mps_shot_major_sampling` | `mps_shot_major_sampling` | boolean | gpu_mps |
+| `jacobi_svd_limit` | `jacobi_svd_limit` | integer | gpu_chain |
 | `mps_svd_solver` | `` | string | gpu_mps |
 | `mpo_svd_solver` | `` | string | gpu_mpo |
 | `tensor_network_svd_solver` | `` | string | gpu_tn |

@@ -35,6 +35,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     void Initialize() override
     {
+        statistics = {};
         normDeviation = 0.;
         normSaved = false; // the chain is replaced, and its save with it
         RefreshRoutingSettings();
@@ -177,6 +178,8 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             if (!applied)
                 throw std::runtime_error(std::string("GPU library cannot apply ") + key + "; an updated GPU plugin may be required");
             configuration.SetConfiguration(key, value);
+            if (mps)
+                ConfigureSplits(mps->Extensions(), true);
             return;
         }
         if (std::string("method") == key)
@@ -199,6 +202,27 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
         }
         if (!configuration.WasApplied(key, value))
             configuration.SetConfiguration(key, value);
+        if (mps)
+        {
+            const auto api = mps->Extensions();
+            const std::string_view setting(key);
+            if (setting == "jacobi_svd_limit" || setting == "mps_use_gram_split")
+                ConfigureSplits(api, true);
+            else if (setting == "keep_nonzero_singular_values")
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetKeepNonzeroSingularValues, RoutingConfig::ParseFlag(value)), key);
+            else if (setting == "tensor_cut_statistics")
+            {
+                const bool enabled = RoutingConfig::ParseFlag(value);
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetCutObserver, &statistics, enabled ? &CutCallback : nullptr), key);
+                statistics.observingCuts = enabled;
+            }
+            else if (setting == "mps_environment_cache_bytes")
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetEnvironmentCacheBytes, std::stoull(value)), key);
+            else if (setting == "mps_prefix_sampling")
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetUsePrefixSampling, RoutingConfig::ParseFlag(value)), key);
+            else if (setting == "mps_shot_major_sampling")
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetShotMajorSampling, RoutingConfig::ParseFlag(value)), key);
+        }
         RefreshRoutingSettings();
         if (std::string("seed") == key)
         {
@@ -431,6 +455,17 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
     // and a generic gate whose matrix moves it is applied so that it is restored (ApplyKeepingNorm).
+    TensorStatistics GetTensorStatistics() const override
+    {
+        auto result = statistics;
+        const auto api = mps->Extensions();
+        if (GpuLibrary::GetInstance()->GetFunction("MPSGetLastSvdAlgo"))
+            result.lastSvdAlgorithm = mps->GetLastSvdAlgo();
+        if (api.Has(&GpuApi::MPSSquaredNorm))
+            result.squaredNorm = api.Call(&GpuApi::MPSSquaredNorm);
+        return result;
+    }
+
     std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
     {
         RequireMarginalQubits(qubits);
@@ -1031,6 +1066,9 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             cloned->RegisterObserver(cloned->gateCounterObserver);
             cloned->curMaxBondDim = curMaxBondDim;
             cloned->mps->SetCallbackContext(static_cast<GpuTensorChainSimulator *>(cloned.get()));
+            cloned->statistics = statistics;
+            if (statistics.observingCuts)
+                RequireGateSuccess(cloned->mps->Extensions().Call(&GpuApi::MPSSetCutObserver, &cloned->statistics, &CutCallback), "clone cut observer");
         }
         cloned->RefreshRoutingSettings();
         CopyRoutingHistoryTo(*cloned);

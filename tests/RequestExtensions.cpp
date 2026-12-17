@@ -539,7 +539,8 @@ void TestChannelDiagnostics(const j::object &capabilities)
               "Standalone validation accepted a channel the fixed backend cannot execute");
 
     auto mps = Instructions("diagnostics", 1, {Gate("x", {0}), damping}, "matrix_product_state");
-    mps["diagnostics"] = j::array{"operator_expectation"};
+    mps["diagnostics"] = j::array{"operator_expectation", "tensor_statistics"};
+    mps["simulator"].as_object()["options"] = j::object{{"tensor_cut_statistics", true}, {"mps_environment_cache_bytes", 0}};
     mps["expectation_operators"] = j::array{j::object{{"qubit", 0}, {"matrix", j::array{1, 0, 0, -1}}}};
     Call(mps, true, true);
     auto population = Instructions("state_probability", 1, {Gate("x", {0}), damping}, "matrix_product_state");
@@ -550,6 +551,8 @@ void TestChannelDiagnostics(const j::object &capabilities)
         mps["execution"].as_object()["seed"] = seed;
         population["execution"].as_object()["seed"] = seed;
         const auto result = Call(mps);
+        Near(Real(result.at("tensor_statistics").at("squared_norm")), 1.);
+        Near(Real(result.at("tensor_statistics").at("cuts")), 0.);
         const auto z = Real(result.at("operator_expectation").at(0));
         Near(z, 1 - 2 * Real(Call(population).at("probability")));
         Near(std::abs(z), 1);

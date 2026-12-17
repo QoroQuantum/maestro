@@ -19,6 +19,27 @@ class GpuTensorChainSimulator : public TensorChainRouting<ImmediateGpuSimulator>
         RecordTwoQubitMatrix(q0, q1, gate, ScalarMatrixAction(gate));
     }
 
+    static void CutCallback(void *context, int32_t, int64_t, int64_t, int64_t rank, int64_t retained, double discarded, double, double) noexcept
+    {
+        static_cast<TensorStatistics *>(context)->RecordCut(rank, retained, discarded);
+    }
+
+    // Recompute automatic split policy from the whole configuration so a
+    // replay in arbitrary order agrees with live solver changes.
+    void ConfigureSplits(GpuExtensionView api, bool mps)
+    {
+        const auto limitEntry = mps ? &GpuApi::MPSSetJacobiSvdLimit : &GpuApi::MPOSetJacobiSvdLimit;
+        const auto &settings = configuration.GetConfigMap();
+        const auto limit = settings.find("jacobi_svd_limit");
+        const auto gram = settings.find("mps_use_gram_split");
+        const bool forceGesvd = configuration.GetConfiguration(mps ? "matrix_product_state_use_gesvd" : "matrix_product_operator_use_gesvd") == "true";
+        if (api.Has(limitEntry) || limit != settings.end())
+            RequireGateSuccess(api.Call(limitEntry, forceGesvd ? 0 : limit == settings.end() ? -1 : std::stoi(limit->second)), "Jacobi SVD limit");
+        if (mps && (api.Has(&GpuApi::MPSSetUseGramSplit) || gram != settings.end()))
+            RequireGateSuccess(api.Call(&GpuApi::MPSSetUseGramSplit, !forceGesvd && gram != settings.end() && RoutingConfig::ParseFlag(gram->second)),
+                               "Gram split policy");
+    }
+
     using MeetingPositionCallback = int64_t (*)(void *, const int64_t *);
 
     virtual MeetingPositionCallback GetMeetingPositionCallback() const

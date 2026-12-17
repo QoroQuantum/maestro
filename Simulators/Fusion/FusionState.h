@@ -482,6 +482,12 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
         return immediate_->DensityMatrixOverlap(other);
     }
 
+    TensorStatistics GetTensorStatistics() const override
+    {
+        Synchronize();
+        return immediate_->GetTensorStatistics();
+    }
+
     size_t GetCurrentMaxBondDimension() const override
     {
         Synchronize();

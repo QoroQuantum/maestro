@@ -1666,7 +1666,9 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
             {
                 const auto name = String(value);
                 Require(DiagnosticNames().count(name), "Unknown diagnostic");
-                if (name == "operator_expectation")
+                if (name == "tensor_statistics")
+                    Supported(nativeMps || nativeMpo, "Tensor statistics require native MPS or MPO");
+                else if (name == "operator_expectation")
                 {
                     Supported(nativeMps, "Operator expectations require CPU or GPU MPS");
                     Require(request.contains("expectation_operators"), "operator_expectation requires expectation_operators");
@@ -2461,7 +2463,29 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
             for (const auto &value : queries ? Array(*queries) : defaults)
             {
                 const auto name = String(value);
-                if (name == "operator_expectation")
+                if (name == "tensor_statistics")
+                {
+                    const auto stats = simulator->GetTensorStatistics();
+                    json::object report;
+                    if (stats.squaredNorm)
+                        report["squared_norm"] = *stats.squaredNorm;
+                    if (stats.samplingExcursion)
+                        report["sampling_excursion"] = *stats.samplingExcursion;
+                    if (stats.cacheUsageBytes)
+                        report["cache_usage_bytes"] = *stats.cacheUsageBytes;
+                    if (stats.lastSvdAlgorithm)
+                        report["last_svd_algorithm"] = *stats.lastSvdAlgorithm;
+                    if (stats.observingCuts)
+                    {
+                        report["cuts"] = stats.cuts;
+                        report["truncated_cuts"] = stats.truncatedCuts;
+                        report["incomplete_cuts"] = stats.incompleteCuts;
+                        report["sum_discarded_weight"] = stats.sumDiscardedWeight;
+                        report["max_discarded_weight"] = stats.maxDiscardedWeight;
+                    }
+                    result[name] = std::move(report);
+                }
+                else if (name == "operator_expectation")
                     result[name] = Complex(simulator->ExpectationValueOperators(expectationQubits, expectationOperators));
                 else if (name == "trace")
                     result[name] = Complex(simulator->DensityMatrixTrace());

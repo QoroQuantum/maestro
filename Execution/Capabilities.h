@@ -38,6 +38,7 @@ inline const std::set<std::string> &DiagnosticNames()
                                              "unnormalized_expectation",
                                              "expectations_complex",
                                              "unnormalized_expectations",
+                                             "tensor_statistics",
                                              "operator_expectation"};
     return names;
 }
@@ -58,6 +59,8 @@ constexpr size_t MaxTargetStatevectorQubits = 20;
 inline bool DiagnosticApplies(const std::string &name, const SimulatorConfig &config)
 {
     const bool native = config.simulator_type == Backend::kQCSim || config.simulator_type == Backend::kGpuSim;
+    if (name == "tensor_statistics")
+        return native && (config.simulation_type == Method::kMatrixProductState || config.simulation_type == Method::kMatrixProductOperator);
     if (name == "operator_expectation")
         return native && config.simulation_type == Method::kMatrixProductState;
     if (name == "trace" || name == "purity" || name == "trace_of_square" || name == "hermiticity_residual" || name == "is_hermitian" || name == "partial_trace")

@@ -13,6 +13,8 @@ namespace Simulators::Private
 template <class Backend> class TensorChainRouting : public Backend
 {
   protected:
+    TensorStatistics statistics;
+
     using Backend::configuration;
     using Backend::nrQubits;
     using Backend::RefreshRoutingCallback;

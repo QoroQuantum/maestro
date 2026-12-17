@@ -59,6 +59,14 @@ peak bond dimension on the circuit and gate encoding you intend to run.
 | `mps_routing_virtual_bonds` | `bool` or `None` | `None` | Opt into bounded virtual-bond routing on QCSim and GPU MPS and MPO; off by default |
 | `mps_routing_truncation_weight` | `float` or `None` | `None` | Non-negative overflow penalty relative to capped runtime cost. Default 1; 0 charges runtime alone. |
 | `mps_sampling` | `str` | `"probabilities"` | MPS shot sampling: `"probabilities"` samples without collapsing the state, `"apply_measure"` measures and restores it per shot |
+| `keep_nonzero_singular_values` | `bool` or `None` | `None` | Keep nonzero singular values when selecting numerical rank on native MPS and MPO. Caps and cutoffs still apply. |
+| `tensor_cut_statistics` | `bool` or `None` | `None` | Collect aggregate split statistics on native MPS and MPO. This can disable optimized splits. |
+| `mps_use_gram_split` | `bool` or `None` | `None` | Allow guarded Gram splits at saturated MPS bonds. GPU requires FP64 and automatic solver selection. |
+| `mps_environment_cache_bytes` | `int` or `None` | `None` | Native MPS environment cache budget in bytes. Zero disables persistent checkpoints. |
+| `mpo_sparse_sampling` | `bool` or `None` | `None` | Allow QCSim to choose sparse MPO sampling. |
+| `mps_prefix_sampling` | `bool` or `None` | `None` | Use shared-prefix sampling on GPU MPS. |
+| `mps_shot_major_sampling` | `bool` or `None` | `None` | Generate GPU MPS sampling draws in shot-major order. |
+| `jacobi_svd_limit` | `int` or `None` | `None` | GPU MPS and MPO Jacobi size limit from -1 to 256. Use -1 for automatic selection or 0 to disable. |
 | `mps_svd_solver`, `mpo_svd_solver`, `tensor_network_svd_solver` | `str` or `None` | `None` | GPU SVD solver: `"gesvd"`, `"gesvdj"`, `"gesvdp"` or `"gesvdr"`; see {ref}`py_mps_gpu_svd` (GPU access only) |
 | `mpo_kraus_completeness_check` | `str` or `None` | `None` | MPO handling of incomplete Kraus sets: `"ignore"`, `"warn"` or `"strict"` |
 | `mpo_restore_trace_after_truncation`, `mpo_hermitize_after_truncation` | `bool` | `False` | Renormalize the MPO (CPU or GPU) after each truncation |

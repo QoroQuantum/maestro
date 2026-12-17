@@ -25,6 +25,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     void Initialize() override
     {
+        statistics = {};
         normDeviation = 0.;
         normSaved = false; // the chain is replaced, and its save with it
         InvalidateBoundedRouting(true);
@@ -123,7 +124,25 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         }
         if (mpsSimulator)
         {
-            if (std::string(key) == "matrix_product_state_max_bond_dimension")
+            const std::string_view setting(key);
+            const bool enabled = std::string_view(value) == "true" || std::string_view(value) == "1";
+            if (setting == "keep_nonzero_singular_values")
+                mpsSimulator.Read().setKeepNonzeroSingularValues(enabled);
+            else if (setting == "tensor_cut_statistics")
+            {
+                statistics.observingCuts = enabled;
+                QC::TensorNetworks::TensorCutObserver observer;
+                if (enabled)
+                    observer = [this](const QC::TensorNetworks::TensorCut &cut) {
+                        statistics.RecordCut(cut.numericalRank, cut.retainedRank, cut.discardedWeight);
+                    };
+                mpsSimulator.Read().setCutObserver(std::move(observer));
+            }
+            else if (setting == "mps_use_gram_split")
+                mpsSimulator.Read().setUseGramSplit(enabled);
+            else if (setting == "mps_environment_cache_bytes")
+                mpsSimulator.Read().SetEnvironmentCacheBytes(std::stoull(value));
+            else if (std::string(key) == "matrix_product_state_max_bond_dimension")
             {
                 const auto limit = configuration.GetConfigurationAsInt(key);
                 mpsSimulator.Read().setLimitBondDimension(limit);
@@ -497,6 +516,14 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
     // and a generic gate whose matrix moves it is applied so that it is restored (ApplyKeepingNorm).
+    TensorStatistics GetTensorStatistics() const override
+    {
+        auto result = statistics;
+        result.squaredNorm = mpsSimulator.get()->SquaredNorm();
+        result.cacheUsageBytes = mpsSimulator.get()->GetEnvironmentCacheUsageBytes();
+        return result;
+    }
+
     std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
     {
         RequireMarginalQubits(qubits);
@@ -1016,6 +1043,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         cloned->growthFactorSwap = growthFactorSwap;
         if (mpsSimulator)
         {
+            cloned->statistics = statistics;
             cloned->mpsSimulator = mpsSimulator.Read().Clone();
             cloned->gateCounterObserver = std::make_shared<GateCounterObserver>(cloned->upcomingGateIndex);
             cloned->RegisterObserver(cloned->gateCounterObserver);

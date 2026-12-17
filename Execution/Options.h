@@ -127,6 +127,14 @@ inline const std::vector<Option> &Options()
         {"mpo_kraus_completeness_check", "matrix_product_operator_kraus_completeness_check", "string", "mpo"},
         {"mpo_restore_trace_after_truncation", "matrix_product_operator_restore_trace_after_truncation", "boolean", "mpo"},
         {"mpo_hermitize_after_truncation", "matrix_product_operator_hermitize_after_truncation", "boolean", "mpo"},
+        {"keep_nonzero_singular_values", "keep_nonzero_singular_values", "boolean", "native_routing"},
+        {"tensor_cut_statistics", "tensor_cut_statistics", "boolean", "native_routing"},
+        {"mps_use_gram_split", "mps_use_gram_split", "boolean", "native_mps"},
+        {"mps_environment_cache_bytes", "mps_environment_cache_bytes", "integer", "native_mps"},
+        {"mpo_sparse_sampling", "mpo_sparse_sampling", "boolean", "cpu_mpo"},
+        {"mps_prefix_sampling", "mps_prefix_sampling", "boolean", "gpu_mps"},
+        {"mps_shot_major_sampling", "mps_shot_major_sampling", "boolean", "gpu_mps"},
+        {"jacobi_svd_limit", "jacobi_svd_limit", "integer", "gpu_chain"},
         {"mps_svd_solver", "", "string", "gpu_mps"},
         {"mpo_svd_solver", "", "string", "gpu_mpo"},
         {"tensor_network_svd_solver", "", "string", "gpu_tn"},
@@ -206,6 +214,10 @@ inline bool Applies(const Option &option, const SimulatorConfig &config)
         return mpo;
     if (family == "cpu_mpo")
         return mpo && backend == Backend::kQCSim;
+    if (family == "native_mps")
+        return mps && (gpu || backend == Backend::kQCSim);
+    if (family == "gpu_chain")
+        return gpu && (mps || mpo);
     if (family == "gpu_mps")
         return gpu && mps;
     if (family == "gpu_mpo")
@@ -275,6 +287,8 @@ inline SimulatorConfig ParseConfig(const json::object &simulator, const char *de
         const std::string type(match->type), name(match->name), native(match->native_name);
         if (type == "boolean")
             Boolean(value);
+        else if (name == "jacobi_svd_limit")
+            Require(value.is_int64() && value.as_int64() >= -1 && value.as_int64() <= 256, "jacobi_svd_limit must be -1 to 256");
         else if (type == "integer")
             UInt(value);
         else if (type == "positive_integer")

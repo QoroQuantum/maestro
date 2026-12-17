@@ -23,6 +23,7 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
 
     void Initialize() override
     {
+        statistics = {};
         RefreshRoutingSettings();
         InvalidateDummyHistory();
         ClearSavedRoutingState();
@@ -237,6 +238,8 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             if (!applied)
                 throw std::runtime_error(std::string("GPU library cannot apply ") + key + "; an updated GPU plugin may be required");
             configuration.SetConfiguration(key, value);
+            if (mpo)
+                ConfigureSplits(mpo->Extensions(), false);
             return;
         }
         if (std::string("method") == key)
@@ -259,6 +262,21 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
         }
         if (!configuration.WasApplied(key, value))
             configuration.SetConfiguration(key, value);
+        if (mpo)
+        {
+            const auto api = mpo->Extensions();
+            const std::string_view setting(key);
+            if (setting == "jacobi_svd_limit" || setting == "mps_use_gram_split")
+                ConfigureSplits(api, false);
+            else if (setting == "keep_nonzero_singular_values")
+                RequireGateSuccess(api.Call(&GpuApi::MPOSetKeepNonzeroSingularValues, RoutingConfig::ParseFlag(value)), key);
+            else if (setting == "tensor_cut_statistics")
+            {
+                const bool enabled = RoutingConfig::ParseFlag(value);
+                RequireGateSuccess(api.Call(&GpuApi::MPOSetCutObserver, &statistics, enabled ? &CutCallback : nullptr), key);
+                statistics.observingCuts = enabled;
+            }
+        }
         RefreshRoutingSettings();
         if (std::string("seed") == key)
         {
@@ -648,6 +666,17 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             mpo->ReCanonicalize();
         else
             throw std::runtime_error("Canonicalization is only available for GPU MPS and MPO");
+    }
+
+    TensorStatistics GetTensorStatistics() const override
+    {
+        auto result = statistics;
+        const auto api = mpo->Extensions();
+        if (GpuLibrary::GetInstance()->GetFunction("MPOGetLastSvdAlgo"))
+            result.lastSvdAlgorithm = mpo->GetLastSvdAlgo();
+        if (api.Has(&GpuApi::MPOGetLastSamplingExcursion))
+            result.samplingExcursion = api.Call(&GpuApi::MPOGetLastSamplingExcursion);
+        return result;
     }
 
     std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
@@ -1161,6 +1190,9 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             cloned->RegisterObserver(cloned->gateCounterObserver);
             cloned->curMaxBondDim = curMaxBondDim;
             cloned->mpo->SetCallbackContext(static_cast<GpuTensorChainSimulator *>(cloned.get()));
+            cloned->statistics = statistics;
+            if (statistics.observingCuts)
+                RequireGateSuccess(cloned->mpo->Extensions().Call(&GpuApi::MPOSetCutObserver, &cloned->statistics, &CutCallback), "clone cut observer");
         }
         cloned->RefreshRoutingSettings();
         CopyRoutingHistoryTo(*cloned);

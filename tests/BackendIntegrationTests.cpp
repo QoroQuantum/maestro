@@ -79,6 +79,50 @@ void Measurements(SimulatorType backend)
         Check(std::abs(wide->MarginalProbabilities({64}).at(1) - 1.) < 1.e-6, "wide local marginal");
     }
 }
+
+void TensorOptions(SimulatorType backend)
+{
+    for (auto method : {Method::kMatrixProductState, Method::kMatrixProductOperator})
+    {
+        const bool mps = method == Method::kMatrixProductState;
+        auto sim = Factory::CreateSimulatorUnique(backend, method);
+        sim->Configure("tensor_cut_statistics", "true");
+        sim->Configure("keep_nonzero_singular_values", "true");
+        if (mps)
+        {
+            sim->Configure("mps_environment_cache_bytes", "0");
+            sim->Configure("mps_use_gram_split", "true");
+        }
+        else if (backend == SimulatorType::kQCSim)
+            sim->Configure("mpo_sparse_sampling", "true");
+        if (backend == SimulatorType::kGpuSim)
+        {
+            sim->Configure("jacobi_svd_limit", "64");
+            sim->Configure(mps ? "matrix_product_state_use_gesvd" : "matrix_product_operator_use_gesvd", "true");
+            if (mps)
+            {
+                sim->Configure("mps_prefix_sampling", "true");
+                sim->Configure("mps_shot_major_sampling", "true");
+            }
+        }
+        sim->AllocateQubits(4);
+        sim->Initialize();
+        sim->ApplyH(0);
+        sim->ApplyCX(0, 1);
+        const auto initial = sim->GetTensorStatistics();
+        Check(initial.observingCuts && initial.cuts > 0, "cut observer missed split");
+        if (mps)
+            Check(std::abs(initial.squaredNorm.value() - 1.) < 1.e-5, "raw MPS norm");
+        if (backend == SimulatorType::kGpuSim)
+            Check(initial.lastSvdAlgorithm == 0, "explicit GESVD ignored");
+        auto clone = sim->Clone();
+        clone->ApplyH(2);
+        clone->ApplyCX(2, 3);
+        Check(clone->GetTensorStatistics().cuts > initial.cuts && sim->GetTensorStatistics().cuts == initial.cuts, "cut callback shared by clones");
+        clone->Configure("tensor_cut_statistics", "false");
+        Check(!clone->GetTensorStatistics().observingCuts, "cut observer still active");
+    }
+}
 } // namespace
 
 int main(int argc, char **)
@@ -92,6 +136,7 @@ int main(int argc, char **)
 #endif
         Filters(backend);
         Measurements(backend);
+        TensorOptions(backend);
     }
     catch (const std::exception &e)
     {

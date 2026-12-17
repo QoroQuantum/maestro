@@ -174,6 +174,30 @@ inline bool SamplesQuantumChannels(SimulatorType type, SimulationType method)
            (method == SimulationType::kStatevector || method == SimulationType::kMatrixProductState || method == SimulationType::kPathIntegral);
 }
 
+struct TensorStatistics
+{
+    std::optional<double> squaredNorm, samplingExcursion;
+    std::optional<size_t> cacheUsageBytes;
+    std::optional<int> lastSvdAlgorithm;
+    bool observingCuts = false;
+    size_t cuts = 0, truncatedCuts = 0, incompleteCuts = 0;
+    double sumDiscardedWeight = 0., maxDiscardedWeight = 0.;
+
+    void RecordCut(int64_t rank, int64_t retained, double discarded) noexcept
+    {
+        ++cuts;
+        if (rank < 0 || !std::isfinite(discarded))
+            ++incompleteCuts;
+        if (rank > retained)
+            ++truncatedCuts;
+        if (std::isfinite(discarded))
+        {
+            sumDiscardedWeight += discarded;
+            maxDiscardedWeight = std::max(maxDiscardedWeight, discarded);
+        }
+    }
+};
+
 class IState;
 
 inline const std::string kMeasurementOrderOption = "measurement_order";
@@ -1484,6 +1508,11 @@ class IState
      * @return The result of the measurements
      */
     virtual std::vector<bool> MeasureNoCollapseMany() = 0;
+
+    virtual TensorStatistics GetTensorStatistics() const
+    {
+        throw std::runtime_error("Tensor statistics require a native MPS or MPO");
+    }
 
     /**
      * @brief Returns the maximum bond dimension reached.
