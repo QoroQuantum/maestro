@@ -109,6 +109,45 @@ def routing(args):
                         args.shots or 256, fused=fused, shuffled=shuffled)
 
 
+def nonlocal_circuit(seed, gates, probability, undo=False):
+    rng = random.Random(seed)
+    circuit = QuantumCircuit()
+    inverse = []
+    for _ in range(gates):
+        if rng.random() < probability:
+            a, b = rng.sample(range(30), 2)
+            circuit.cx(a, b)
+            inverse.append((circuit.cx, a, b))
+        else:
+            rotate = rng.choice([circuit.rx, circuit.ry, circuit.rz])
+            q, angle = rng.randrange(30), rng.random() * 6.28
+            rotate(q, angle)
+            inverse.append((rotate, q, -angle))
+    if undo:
+        for gate, first, second in reversed(inverse):
+            gate(first, second)
+    circuit.measure_all()
+    return circuit
+
+
+def nonlocal_mps(args):
+    # Keep readout cheap and vary the interaction graph at a fixed physical cap.
+    for seed in (42, 33, 123, 7):
+        for gates, probability in ((200, .33), (400, .25)):
+            circuit = nonlocal_circuit(seed, gates, probability)
+            options = dict(gate_fusion=False) if gates == 200 else {}
+            measure(args, "nonlocal_mps", 30, config(MPS, max_bond_dimension=64, **options),
+                    circuit, args.shots or 1, circuit_seed=seed, gates=gates,
+                    cx_probability=probability, fused=options.get("gate_fusion"))
+
+
+def routing_accuracy(args):
+    cfg = config(MPS, gate_fusion=False, optimize_circuit=False, max_bond_dimension=64, precision="double")
+    for seed in (42, 33, 123, 7):
+        circuit = nonlocal_circuit(seed, 200, .33, undo=True)
+        measure(args, "routing_accuracy", 30, cfg, circuit, args.shots or 1024, circuit_seed=seed, expected_p_zero=1.)
+
+
 def accuracy(args):
     # With damping gamma after each H, P(1) = (1-gamma) * (1-sqrt(1-gamma)) / 2.
     circuit = QuantumCircuit()
@@ -123,25 +162,38 @@ def accuracy(args):
                 model, 1 if method == DM else shots, expected_p_zero=1 - .25 * (1 - .5 ** .5))
 
 
+def measured_chain(width, mid, final):
+    circuit = QuantumCircuit()
+    for q in range(width):
+        circuit.ry(q, 1.3 + .06 * q)
+    for q in range(width - 1):
+        circuit.cx(q, q + 1)
+    circuit.measure([(q, q) for q in range(mid)])
+    circuit.ry(0, .48)
+    circuit.cx(0, width - 1)
+    circuit.measure([(q, mid + q) for q in range(final)])
+    return circuit
+
+
 def collapse(args):
     for method in (SV, MPS, DM, MPO):
         for order in ("auto", "written"):
             for final in (1, 2, 5, 6):
-                circuit = QuantumCircuit()
-                for q in range(6):
-                    circuit.ry(q, 1.3 + .06 * q)
-                for q in range(5):
-                    circuit.cx(q, q + 1)
-                circuit.measure([(0, 0)])
-                circuit.ry(0, .48)
-                circuit.cx(0, 5)
-                circuit.measure([(q, 1 + q) for q in range(final)])
-                measure(args, "collapse", 6, config(method, measurement_order=order), circuit,
+                measure(args, "collapse", 6, config(method, measurement_order=order), measured_chain(6, 1, final),
                         args.shots or 300, final=final, order=order)
 
 
+def partial(args):
+    for method, width in ((MPS, 8), (MPO, 6), (MPO, 12)):
+        for mid, final in ((1, 2), (1, 3), (1, 5), (3, width)):
+            circuit = measured_chain(width, mid, final)
+            for order in ("auto", "written"):
+                measure(args, "partial", width, config(method, measurement_order=order), circuit,
+                        args.shots or 100, mid=mid, final=final, order=order)
+
+
 if __name__ == "__main__":
-    cases = {fn.__name__: fn for fn in (dense, noise, trajectories, routing, accuracy, collapse)}
+    cases = {fn.__name__: fn for fn in (dense, noise, trajectories, routing, nonlocal_mps, routing_accuracy, accuracy, collapse, partial)}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", action="append", choices=cases)
     parser.add_argument("--repeat", type=int, default=3)

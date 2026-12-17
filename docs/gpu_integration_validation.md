@@ -12,6 +12,9 @@ case, verifies the backend and shot total and emits each timing in milliseconds.
 ```sh
 python tests/gpu_integration_performance.py --case dense --case collapse --case routing --repeat 3
 python tests/gpu_integration_performance.py --case noise --case trajectories --case accuracy --repeat 3
+python tests/gpu_integration_performance.py --case nonlocal_mps --repeat 3
+python tests/gpu_integration_performance.py --case routing_accuracy --repeat 1
+python tests/gpu_integration_performance.py --case partial --repeat 3 --shots 40
 ```
 
 ## Plugin deployment
@@ -104,3 +107,64 @@ Count CUDA runtime calls within that range. From the pre-fix integration
 (`6e0f61a`) to this branch, Python `cudaMalloc` calls fell from 512 to 17
 on statevector and from 3069 to 109 on MPS. Both went from 96 stream
 creations to three. The new counts matched the native JSON execution path.
+
+### Terminal readout and routing
+
+The following comparisons used the same plugin (`be0f95e`) for all three
+Release builds on the RTX 5090. The columns give medians in milliseconds
+over three runs after warmup. These are reproducible workloads with their
+own seeds. Timings depend on the interaction graph and hardware.
+
+For 30-qubit MPS with bond cap 64, one shot isolates most of the cost of
+gate evolution. The 200-gate circuit uses 33% CX probability with fusion off.
+The 400-gate circuit uses 25% CX probability with default fusion.
+
+| Gates | Seed | main (`6e36a20`) | Before (`f555538`) | Updated |
+| ---: | ---: | ---: | ---: | ---: |
+| 200 | 42 | 161 | 233 | 123 |
+| 200 | 33 | 115 | 85 | 84 |
+| 200 | 123 | 489 | 378 | 427 |
+| 200 | 7 | 468 | 400 | 424 |
+| 400 | 42 | 861 | 854 | 783 |
+| 400 | 33 | 1249 | 1120 | 1175 |
+| 400 | 123 | 1706 | 1652 | 1710 |
+| 400 | 7 | 1387 | 1502 | 1347 |
+
+Using the physical cap for terminal-only GPU readout helps seed 42 but
+costs 13% on seed 123 at 200 gates relative to the preceding integration.
+Changing routes can also change truncation error at a finite bond cap.
+Use `mps_routing_virtual_bonds` to compare explicit policies on a given
+circuit. An explicit setting also affects initial placement.
+
+The routing accuracy check appends the inverse of the 200-gate circuit,
+uses double precision, disables circuit optimization and keeps the cap
+at 64. The exact circuit returns all zeros. The observed all-zero fractions
+in 1024 shots illustrate how truncation depends on the route.
+
+| Seed | main | Before | Updated |
+| ---: | ---: | ---: | ---: |
+| 42 | 0.976 | 0.995 | 0.976 |
+| 33 | 1.000 | 0.980 | 1.000 |
+| 123 | 0.925 | 0.965 | 0.925 |
+| 7 | 0.813 | 0.730 | 0.813 |
+
+The partial-readout benchmark measures one site, applies a rotation and a
+non-local CX, then measures a group. Results below use automatic order
+and 40 shots. Checked single-site projections avoid an extra pass over a
+partial subset on short MPO chains. Full-register readout and larger
+chains keep bulk measurement. Automatic order can change seeded bitstrings.
+
+| Method | Final sites | main | Before | Updated |
+| --- | ---: | ---: | ---: | ---: |
+| MPO | 2 of 6 | 62.8 | 83.6 | 63.0 |
+| MPO | 3 of 6 | 65.9 | 80.3 | 65.7 |
+| MPO | 5 of 6 | 68.4 | 74.2 | 67.8 |
+| MPS | 5 of 8 | 215.5 | 163.2 | 165.3 |
+
+For Python setup, pin the process to one CPU. Reuse a typed, seeded QCSim
+configuration for a measured two-qubit Bell pair. Time 16-shot execution
+and a `ZZ` estimate separately, testing both fixed and automatic selection
+for statevector and MPS. After 20 warmups, take five groups of 350 calls
+per build and repeat in reverse build order. The median setup savings
+across individual cases ranged from 0.2 to 2.2 µs per call compared with
+`f555538`. The updated medians were within 3 µs of `main`.
