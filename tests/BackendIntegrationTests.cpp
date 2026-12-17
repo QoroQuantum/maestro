@@ -1,4 +1,5 @@
 #include "Simulators/Core/Factory.h"
+#include "maestrolib/Interface.h"
 
 #include <cmath>
 #include <iostream>
@@ -127,6 +128,14 @@ void TensorOptions(SimulatorType backend)
         sim->ApplyCX(0, 1);
         const auto initial = sim->GetTensorStatistics();
         Check(initial.observingCuts && initial.cuts > 0, "cut observer missed split");
+        MaestroTensorStatistics report{};
+        Check(MaestroGetTensorStatistics(sim.get(), &report) && report.observingCuts && report.cuts == initial.cuts &&
+                  report.truncatedCuts == initial.truncatedCuts && report.incompleteCuts == initial.incompleteCuts &&
+                  report.hasSquaredNorm == initial.squaredNorm.has_value() && report.hasCacheUsageBytes == initial.cacheUsageBytes.has_value() &&
+                  report.hasSamplingExcursion == initial.samplingExcursion.has_value() && report.hasLastSvdAlgorithm == initial.lastSvdAlgorithm.has_value() &&
+                  report.hasPeakBond && report.peakBond == sim->GetCurrentMaxBondDimension(),
+              "C tensor statistics disagree with C++");
+        Check(!ConfigureSimulator(sim.get(), "gpu_tile_qubits", "0"), "C accepted a dense setting on a chain");
         if (mps)
             Check(std::abs(initial.squaredNorm.value() - 1.) < 1.e-5, "raw MPS norm");
         if (backend == SimulatorType::kGpuSim)
@@ -290,6 +299,9 @@ void TensorBatches(SimulatorType backend)
         Check(std::abs(sim->Probability(63) - .125) < 1.e-5, "adjacent tensor pair batch");
         Check(sim->GetTensorStatistics().batchedGates >= 3, "tensor batch was bypassed");
         Check(sim->GetCurrentMaxBondDimension() == 0, "disabled peak tracking must report unavailable");
+        MaestroTensorStatistics report{};
+        Check(MaestroGetTensorStatistics(sim.get(), &report) && !report.hasPeakBond && !report.observingCuts && report.batchedGates >= 3,
+              "C reported unavailable peak or cuts as measured values");
         sim->ApplyX(2);
         sim->ApplyCX(4, 5);
         sim->ApplySwap(0, 5);

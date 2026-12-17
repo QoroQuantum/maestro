@@ -486,7 +486,26 @@ by default. With explicit sampled channels, the QCSim MPS
 `operator_expectation` reads one trajectory and reports
 `execution_metadata.stochastic_execution` when it draws a branch.
 
+### Tensor settings and statistics across APIs
+
+Python and C++ `SimulatorConfig`, native `simulator.options`, the legacy
+`SimpleExecute` and `SimpleEstimate` JSON configuration, and the low-level
+`ConfigureSimulator` string setter accept the same tensor and tile option
+names. Use JSON booleans and integers in requests and the corresponding
+text in string setters. A value of zero or false is explicit. With automatic
+selection every candidate must support each specified tuning option.
+Leave a setting unset to restore its default on a reused execution handle.
+
 Use the `tensor_statistics` diagnostic on QCSim or GPU MPS and MPO.
+After incremental operations, read the same values with
+`simulator.tensor_statistics()` in Python, `GetTensorStatistics()` in C++
+or `MaestroGetTensorStatistics(sim, &stats)` in C. The C function takes a
+`MaestroTensorStatistics` output and returns 1 for success. Check its
+`has*` flags and `observingCuts` before using optional fields. Python and
+JSON omit unavailable fields. The historical peak appears as `peak_bond`
+when available, corresponding to C++ `GetCurrentMaxBondDimension()` and
+the C fields `hasPeakBond` and `peakBond`.
+
 Depending on backend support it returns `squared_norm` (raw MPS contraction),
 `cache_usage_bytes` (QCSim MPS), `sampling_excursion` (MPO) and
 `last_svd_algorithm` (GPU, -1 before a split, 0 to 3 for GESVD, J, P and R,

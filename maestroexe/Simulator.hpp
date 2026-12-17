@@ -282,6 +282,26 @@ class Simulator : protected MaestroLibrary
         return simulatorPtr ? MaestroLibrary::GetGateFusionStatistics(simulatorPtr, statistics) : 0;
     }
 
+    int GetTensorStatistics(MaestroTensorStatistics *statistics)
+    {
+        return MaestroLibrary::GetTensorStatistics(simulatorPtr, statistics);
+    }
+
+    int SupportsQuantumChannels()
+    {
+        return MaestroLibrary::SupportsQuantumChannels(simulatorPtr);
+    }
+
+    int SamplesQuantumChannels()
+    {
+        return MaestroLibrary::SamplesQuantumChannels(simulatorPtr);
+    }
+
+    int ApplyKrausChannel(const unsigned long *qubits, size_t count, const double *interleaved, size_t operators)
+    {
+        return MaestroLibrary::ApplyKrausChannel(simulatorPtr, qubits, count, interleaved, operators);
+    }
+
     int ApplyGenericOneQubitGate(unsigned long q0, const double *matrix)
     {
         return simulatorPtr ? MaestroLibrary::ApplyGenericOneQubitGate(simulatorPtr, q0, matrix) : 0;

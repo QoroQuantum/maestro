@@ -114,6 +114,10 @@ class MaestroLibrary : public Utils::Library
                     fGetGateFusionMaxQubits = reinterpret_cast<decltype(fGetGateFusionMaxQubits)>(GetFunction("GetGateFusionMaxQubits"));
                     fIsGateFusionEnabled = reinterpret_cast<decltype(fIsGateFusionEnabled)>(GetFunction("IsGateFusionEnabled"));
                     fGetGateFusionStatistics = reinterpret_cast<decltype(fGetGateFusionStatistics)>(GetFunction("GetGateFusionStatistics"));
+                    fMaestroGetTensorStatistics = reinterpret_cast<decltype(fMaestroGetTensorStatistics)>(GetFunction("MaestroGetTensorStatistics"));
+                    fSupportsQuantumChannels = reinterpret_cast<decltype(fSupportsQuantumChannels)>(GetFunction("MaestroSupportsQuantumChannels"));
+                    fSamplesQuantumChannels = reinterpret_cast<decltype(fSamplesQuantumChannels)>(GetFunction("MaestroSamplesQuantumChannels"));
+                    fApplyKrausChannel = reinterpret_cast<decltype(fApplyKrausChannel)>(GetFunction("MaestroApplyKrausChannel"));
                     fApplyGenericOneQubitGate = reinterpret_cast<decltype(fApplyGenericOneQubitGate)>(GetFunction("ApplyGenericOneQubitGate"));
                     fApplyGenericTwoQubitGate = reinterpret_cast<decltype(fApplyGenericTwoQubitGate)>(GetFunction("ApplyGenericTwoQubitGate"));
                     fApplyGenericThreeQubitGate = reinterpret_cast<decltype(fApplyGenericThreeQubitGate)>(GetFunction("ApplyGenericThreeQubitGate"));
@@ -506,6 +510,26 @@ class MaestroLibrary : public Utils::Library
     int GetGateFusionStatistics(void *sim, MaestroGateFusionStatistics *statistics)
     {
         return maestro && sim && fGetGateFusionStatistics ? fGetGateFusionStatistics(sim, statistics) : 0;
+    }
+
+    int SupportsQuantumChannels(void *sim)
+    {
+        return maestro && sim && fSupportsQuantumChannels ? fSupportsQuantumChannels(sim) : 0;
+    }
+
+    int SamplesQuantumChannels(void *sim)
+    {
+        return maestro && sim && fSamplesQuantumChannels ? fSamplesQuantumChannels(sim) : 0;
+    }
+
+    int ApplyKrausChannel(void *sim, const unsigned long *qubits, size_t count, const double *interleaved, size_t operators)
+    {
+        return maestro && sim && fApplyKrausChannel ? fApplyKrausChannel(sim, qubits, count, interleaved, operators) : 0;
+    }
+
+    int GetTensorStatistics(void *sim, MaestroTensorStatistics *statistics)
+    {
+        return maestro && sim && fMaestroGetTensorStatistics ? fMaestroGetTensorStatistics(sim, statistics) : 0;
     }
 
     int ApplyGenericOneQubitGate(void *sim, unsigned long q0, const double *matrix)
@@ -1026,6 +1050,10 @@ class MaestroLibrary : public Utils::Library
     unsigned (*fGetGateFusionMaxQubits)(void *) = nullptr;
     int (*fIsGateFusionEnabled)(void *) = nullptr;
     int (*fGetGateFusionStatistics)(void *, MaestroGateFusionStatistics *) = nullptr;
+    int (*fMaestroGetTensorStatistics)(void *, MaestroTensorStatistics *) = nullptr;
+    int (*fSupportsQuantumChannels)(void *) = nullptr;
+    int (*fSamplesQuantumChannels)(void *) = nullptr;
+    int (*fApplyKrausChannel)(void *, const unsigned long *, size_t, const double *, size_t) = nullptr;
     int (*fApplyGenericOneQubitGate)(void *, unsigned long, const double *) = nullptr;
     int (*fApplyGenericTwoQubitGate)(void *, unsigned long, unsigned long, const double *) = nullptr;
     int (*fApplyGenericThreeQubitGate)(void *, unsigned long, unsigned long, unsigned long, const double *) = nullptr;

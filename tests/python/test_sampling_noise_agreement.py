@@ -1422,6 +1422,45 @@ def _native_request(request):
     return result
 
 
+@pytest.mark.parametrize("method,name,options", [
+    (S.Statevector, "statevector", {"gpu_tile_qubits": 0}),
+    (S.MatrixProductState, "matrix_product_state", {"mps_environment_cache_bytes": 0}),
+])
+def test_gpu_damping_replays_across_python_and_native_requests(method, name, options):
+    if not maestro.is_gpu_available():
+        pytest.skip("GPU plugin/device unavailable")
+    owner = maestro.Maestro()
+    handle = owner.create_simulator(B.Gpu, method)
+    try:
+        if not owner.get_simulator(handle).SamplesQuantumChannels():
+            pytest.skip("GPU plugin lacks Kraus trajectories")
+    finally:
+        owner.destroy_simulator(handle)
+
+    circuit = QuantumCircuit()
+    circuit.h(0)
+    circuit.h(0)
+    circuit.measure_all()
+    model = maestro.NoiseModel()
+    model.set_t1(0, .5)
+    config = maestro.SimulatorConfig(simulator_type=B.Gpu, simulation_type=method, fixed_backend=True,
+                                     precision="double", seed=182, **options)
+    bound = circuit.noisy_execute(model, config=config, shots=128, noise_realizations=8, noise_seed=9)
+    native = _native_request({
+        "schema_version": 2, "operation": "execute",
+        "simulator": {"backend": "gpu", "method": name, "options": {"precision": "double", **options}},
+        "execution": {"shots": 128, "seed": 182},
+        "circuit": {"format": "instructions", "num_qubits": 1, "num_clbits": 1, "source": [
+            {"name": "h", "qubits": [0]}, {"name": "h", "qubits": [0]},
+            {"name": "measure", "qubits": [0], "clbits": [0]}]},
+        "noise": {"seed": 9, "realizations": 8, "channels": [{"kind": "t1", "targets": [0], "gamma": .5}]},
+    })
+    assert native["ok"], native
+    assert native["noise"]["realizations"] == bound["noise_realizations"] == 128
+    assert native["noise"]["requested_realizations"] == bound["noise_realizations_requested"] == 8
+    assert native["counts"] == bound["counts"]
+
+
 @pytest.mark.parametrize("method,name", [(S.PathIntegral, "path_integral"), (S.Statevector, "statevector"),
                                          (S.MatrixProductState, "matrix_product_state"), (S.DensityMatrix, "density_matrix")])
 @pytest.mark.parametrize("seed, noise_seed", [(None, 0), (0, None), (0, 19), ((1 << 46) + 7, 0)])

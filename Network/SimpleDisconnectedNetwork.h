@@ -1464,6 +1464,14 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
             configuration.SetConfiguration(key, value);
             return;
         }
+        if (const auto *option = Simulators::FindTuningOption(key))
+        {
+            option->Validate(value);
+            if (simulator && option->Applies(simulator->GetType(), simulator->GetSimulationType()))
+                simulator->Configure(key, value);
+            configuration.SetConfiguration(key, value);
+            return;
+        }
         configuration.SetConfiguration(key, value);
 
         if (simulator)

@@ -23,6 +23,11 @@ static Eigen::Matrix<std::complex<double>, Dimension, Dimension> PythonGateMatri
 
 void bind_simulator(nb::module_ &m)
 {
+    const auto configure = [](Simulators::ISimulator &sim, const char *key, const char *value) {
+        if (const auto *option = Simulators::FindTuningOption(key); option && !option->Applies(sim.GetType(), sim.GetSimulationType()))
+            throw std::invalid_argument(std::string("Option is unsupported by selected backend/method: ") + key);
+        sim.Configure(key, value);
+    };
     nb::class_<Simulators::GateFusionStatistics>(m, "GateFusionStatistics")
         .def_ro("submittedGates", &Simulators::GateFusionStatistics::submittedGates)
         .def_ro("backendGates", &Simulators::GateFusionStatistics::backendGates)
@@ -72,8 +77,8 @@ void bind_simulator(nb::module_ &m)
         .def("Initialize", &Simulators::ISimulator::Initialize)
         .def("ResetSimulator", &Simulators::ISimulator::Reset)
         .def("Reset", &Simulators::ISimulator::Reset)
-        .def("ConfigureSimulator", &Simulators::ISimulator::Configure, "key"_a, "value"_a)
-        .def("Configure", &Simulators::ISimulator::Configure, "key"_a, "value"_a)
+        .def("ConfigureSimulator", configure, "key"_a, "value"_a)
+        .def("Configure", configure, "key"_a, "value"_a)
         .def("GetConfiguration", &Simulators::ISimulator::GetConfiguration, "key"_a)
         .def("AllocateQubits", &Simulators::ISimulator::AllocateQubits, "num_qubits"_a)
         .def("GetNumberOfQubits", &Simulators::ISimulator::GetNumberOfQubits)
@@ -202,6 +207,8 @@ void bind_simulator(nb::module_ &m)
             const auto stats = sim.GetTensorStatistics();
             nb::dict result;
             result["batched_gates"] = stats.batchedGates;
+            if (const auto peak = sim.GetCurrentMaxBondDimension())
+                result["peak_bond"] = peak;
             if (stats.squaredNorm)
                 result["squared_norm"] = *stats.squaredNorm;
             if (stats.samplingExcursion)

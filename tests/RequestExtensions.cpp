@@ -543,6 +543,16 @@ void TestChannelDiagnostics(const j::object &capabilities)
     mps["simulator"].as_object()["options"] = j::object{{"tensor_cut_statistics", true}, {"mps_environment_cache_bytes", 0}};
     mps["expectation_operators"] = j::array{j::object{{"qubit", 0}, {"matrix", j::array{1, 0, 0, -1}}}};
     Call(mps, true, true);
+    auto bell = Instructions("diagnostics", 2, {Gate("h", {0}), Gate("cx", {0, 1})}, "matrix_product_state");
+    bell["diagnostics"] = j::array{"tensor_statistics"};
+    auto &settings = bell["simulator"].as_object()["options"].emplace_object();
+    settings["tensor_cut_statistics"] = true;
+    const auto stats = Call(bell).at("tensor_statistics").as_object();
+    Check(Real(stats.at("peak_bond")) >= 2 && Real(stats.at("cuts")) > 0, "MPS peak or cut statistics missing");
+    settings["tensor_track_peak_bond"] = false;
+    settings["tensor_cut_statistics"] = false;
+    const auto untracked = Call(bell).at("tensor_statistics").as_object();
+    Check(!untracked.contains("peak_bond") && !untracked.contains("cuts"), "Disabled tensor diagnostics should be omitted");
     auto population = Instructions("state_probability", 1, {Gate("x", {0}), damping}, "matrix_product_state");
     population["target_state"] = "1";
     bool sawGround = false, sawExcited = false;

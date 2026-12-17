@@ -24,6 +24,18 @@ print(config.simulation_type, config.max_bond_dimension, config.seed)
 ```
 
 The constructor takes every option by keyword only.
+
+Set the backend and method before assigning tensor or tile tuning options.
+Each explicit tuning value, including `False` and `0`, must apply to the
+selected method or to every explicit automatic candidate. Clear an option
+with `None` before changing to an incompatible method. A rejected setter
+leaves the configuration unchanged.
+
+For an incremental QCSim or GPU MPS or MPO simulator, call
+`simulator.tensor_statistics()` to read `batched_gates`, available method
+diagnostics and the historical `peak_bond`. Disabling peak tracking omits
+that field. Enable `tensor_cut_statistics` to include cut counts and
+discarded weights.
 {ref}`py_key_options` lists the handful most people set.
 
 On Anderson impurity chain sweeps, `mps_fusion_branch_release=True` allows

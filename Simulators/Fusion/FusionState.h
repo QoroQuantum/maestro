@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/TuningOptions.h"
 #include "BackendOperationBatch.h"
 #include "CompletedPairs.h"
 #include "FusionGate.h"
@@ -47,6 +48,12 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     void Configure(const char *key, const char *value) override
     {
         const std::string name(key), setting(value);
+        if (const auto *option = FindTuningOption(name))
+        {
+            if (!option->Applies(GetType(), GetSimulationType()))
+                throw std::invalid_argument("Option is unsupported by selected backend/method: " + name);
+            option->Validate(setting);
+        }
         const auto oldWidth = GetGateFusionMaxQubits();
         const bool oldEnabled = IsGateFusionEnabled();
         const bool oldLookahead = IsRoutingLookaheadEnabled();

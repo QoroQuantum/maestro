@@ -6,6 +6,7 @@
 #pragma once
 #include "../Network/Configuration.h"
 #include "../Simulators/Core/RandomSeed.h"
+#include "../Simulators/Core/TuningOptions.h"
 #include "../Utils/SystemMemory.h"
 #include "../Utils/Threads/RealizationWorkers.h"
 #include "../maestrolib/Interface.h"
@@ -21,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -290,6 +292,38 @@ struct SimulatorConfig
         return std::find(optimization_candidates.begin(), optimization_candidates.end(), std::pair{type, method}) != optimization_candidates.end();
     }
 
+    template <class Visitor> void VisitTuningOptions(Visitor visit) const
+    {
+        visit("keep_nonzero_singular_values", keep_nonzero_singular_values);
+        visit("tensor_pair_routing", tensor_pair_routing);
+        visit("tensor_track_peak_bond", tensor_track_peak_bond);
+        visit("mps_stage_independent_gates", mps_stage_independent_gates);
+        visit("tensor_cut_statistics", tensor_cut_statistics);
+        visit("mps_use_gram_split", mps_use_gram_split);
+        visit("mps_environment_cache_bytes", mps_environment_cache_bytes);
+        visit("mpo_sparse_sampling", mpo_sparse_sampling);
+        visit("mps_prefix_sampling", mps_prefix_sampling);
+        visit("mps_shot_major_sampling", mps_shot_major_sampling);
+        visit("gpu_tile_qubits", gpu_tile_qubits);
+        visit("jacobi_svd_limit", jacobi_svd_limit);
+    }
+
+    const char *UnsupportedTuningOption() const
+    {
+        const char *unsupported = nullptr;
+        VisitTuningOptions([&](const char *key, const auto &setting) {
+            if (unsupported || (!setting && !native_options.count(key)))
+                return;
+            const auto *option = Simulators::FindTuningOption(key);
+            if (!option || (fixed_backend || optimization_candidates.empty()
+                                ? !option->Applies(simulator_type, simulation_type)
+                                : !std::all_of(optimization_candidates.begin(), optimization_candidates.end(),
+                                               [&](const auto &candidate) { return option->Applies(candidate.first, candidate.second); })))
+                unsupported = key;
+        });
+        return unsupported;
+    }
+
     // Throws std::invalid_argument for an unsupported combination or value.
     void Validate() const
     {
@@ -342,6 +376,11 @@ struct SimulatorConfig
         RequireOneOf(mps_sampling, MpsSamplingModes(), "mps_sampling");
         RequireOneOf(mps_routing_strategy, MpsRoutingStrategies(), "mps_routing_strategy");
         RequireOneOf(mpo_kraus_completeness_check, KrausCompletenessChecks(), "mpo_kraus_completeness_check");
+        if (const auto *name = UnsupportedTuningOption())
+            throw std::invalid_argument(std::string("Option is unsupported by selected backend/method: ") + name);
+        for (const auto &[name, value] : native_options)
+            if (const auto *option = Simulators::FindTuningOption(name))
+                option->Validate(value);
         if (gpu_tile_qubits && *gpu_tile_qubits < -1)
             throw std::invalid_argument("gpu_tile_qubits must be at least -1");
         if (jacobi_svd_limit && (*jacobi_svd_limit < -1 || *jacobi_svd_limit > 256))
@@ -923,54 +962,20 @@ inline std::shared_ptr<Network::INetwork<double>> ConfigureNetwork(unsigned long
         return nullptr;
 
     network->Configure("gate_fusion", !config.gate_fusion ? "auto" : *config.gate_fusion ? "true" : "false");
-    if (config.keep_nonzero_singular_values)
-        network->Configure("keep_nonzero_singular_values", *config.keep_nonzero_singular_values ? "true" : "false");
-    else if (!config.native_options.count("keep_nonzero_singular_values"))
-        network->RemoveConfiguration("keep_nonzero_singular_values");
-    if (config.tensor_cut_statistics)
-        network->Configure("tensor_cut_statistics", *config.tensor_cut_statistics ? "true" : "false");
-    else if (!config.native_options.count("tensor_cut_statistics"))
-        network->RemoveConfiguration("tensor_cut_statistics");
-    if (config.mps_use_gram_split)
-        network->Configure("mps_use_gram_split", *config.mps_use_gram_split ? "true" : "false");
-    else if (!config.native_options.count("mps_use_gram_split"))
-        network->RemoveConfiguration("mps_use_gram_split");
-    if (config.mps_environment_cache_bytes)
-        network->Configure("mps_environment_cache_bytes", std::to_string(*config.mps_environment_cache_bytes).c_str());
-    else if (!config.native_options.count("mps_environment_cache_bytes"))
-        network->RemoveConfiguration("mps_environment_cache_bytes");
-    if (config.mpo_sparse_sampling)
-        network->Configure("mpo_sparse_sampling", *config.mpo_sparse_sampling ? "true" : "false");
-    else if (!config.native_options.count("mpo_sparse_sampling"))
-        network->RemoveConfiguration("mpo_sparse_sampling");
-    if (config.mps_prefix_sampling)
-        network->Configure("mps_prefix_sampling", *config.mps_prefix_sampling ? "true" : "false");
-    else if (!config.native_options.count("mps_prefix_sampling"))
-        network->RemoveConfiguration("mps_prefix_sampling");
-    if (config.mps_shot_major_sampling)
-        network->Configure("mps_shot_major_sampling", *config.mps_shot_major_sampling ? "true" : "false");
-    else if (!config.native_options.count("mps_shot_major_sampling"))
-        network->RemoveConfiguration("mps_shot_major_sampling");
-    if (config.jacobi_svd_limit)
-        network->Configure("jacobi_svd_limit", std::to_string(*config.jacobi_svd_limit).c_str());
-    else if (!config.native_options.count("jacobi_svd_limit"))
-        network->RemoveConfiguration("jacobi_svd_limit");
-    if (config.gpu_tile_qubits)
-        network->Configure("gpu_tile_qubits", std::to_string(*config.gpu_tile_qubits).c_str());
-    else if (!config.native_options.count("gpu_tile_qubits"))
-        network->RemoveConfiguration("gpu_tile_qubits");
-    if (config.tensor_pair_routing)
-        network->Configure("tensor_pair_routing", config.tensor_pair_routing->c_str());
-    else if (!config.native_options.count("tensor_pair_routing"))
-        network->RemoveConfiguration("tensor_pair_routing");
-    if (config.tensor_track_peak_bond)
-        network->Configure("tensor_track_peak_bond", *config.tensor_track_peak_bond ? "true" : "false");
-    else if (!config.native_options.count("tensor_track_peak_bond"))
-        network->RemoveConfiguration("tensor_track_peak_bond");
-    if (config.mps_stage_independent_gates)
-        network->Configure("mps_stage_independent_gates", *config.mps_stage_independent_gates ? "true" : "false");
-    else if (!config.native_options.count("mps_stage_independent_gates"))
-        network->RemoveConfiguration("mps_stage_independent_gates");
+    config.VisitTuningOptions([&](const char *key, const auto &value) {
+        using Value = typename std::decay_t<decltype(value)>::value_type;
+        if (!value)
+        {
+            if (!config.native_options.count(key))
+                network->RemoveConfiguration(key);
+        }
+        else if constexpr (std::is_same_v<Value, bool>)
+            network->Configure(key, *value ? "true" : "false");
+        else if constexpr (std::is_same_v<Value, std::string>)
+            network->Configure(key, value->c_str());
+        else
+            network->Configure(key, std::to_string(*value).c_str());
+    });
     if (!config.native_options.count(Simulators::RoutingConfig::kFusionBranchRelease))
         network->RemoveConfiguration(Simulators::RoutingConfig::kFusionBranchRelease);
     network->SetOptimizeSimulator(!config.fixed_backend);

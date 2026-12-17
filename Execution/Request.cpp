@@ -2468,6 +2468,8 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
                     const auto stats = simulator->GetTensorStatistics();
                     json::object report;
                     report["batched_gates"] = stats.batchedGates;
+                    if (const auto peak = simulator->GetCurrentMaxBondDimension())
+                        report["peak_bond"] = peak;
                     if (stats.squaredNorm)
                         report["squared_norm"] = *stats.squaredNorm;
                     if (stats.samplingExcursion)

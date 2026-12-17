@@ -89,18 +89,12 @@ struct Option
     const char *native_name;
     const char *type;
     const char *family;
-    // Typed options that reject incompatible backends also in Python.
-    bool (*specified)(const SimulatorConfig &) = nullptr;
+    const Simulators::TuningOption *tuning = nullptr;
 };
 
-template <auto Member> inline bool Specified(const SimulatorConfig &config)
+inline std::vector<Option> BuildOptions()
 {
-    return (config.*Member).has_value();
-}
-
-inline const std::vector<Option> &Options()
-{
-    static const std::vector<Option> options{
+    std::vector<Option> options{
         {"max_bond_dimension", "matrix_product_state_max_bond_dimension", "positive_integer", "tensor"},
         {"singular_value_threshold", "matrix_product_state_truncation_threshold", "nonnegative", "tensor"},
         {"truncation_mode", "matrix_product_state_truncation_mode", "string", "tensor"},
@@ -134,18 +128,6 @@ inline const std::vector<Option> &Options()
         {"mpo_kraus_completeness_check", "matrix_product_operator_kraus_completeness_check", "string", "mpo"},
         {"mpo_restore_trace_after_truncation", "matrix_product_operator_restore_trace_after_truncation", "boolean", "mpo"},
         {"mpo_hermitize_after_truncation", "matrix_product_operator_hermitize_after_truncation", "boolean", "mpo"},
-        {"keep_nonzero_singular_values", "keep_nonzero_singular_values", "boolean", "native_routing", Specified<&SimulatorConfig::keep_nonzero_singular_values>},
-        {"tensor_pair_routing", "tensor_pair_routing", "string", "native_routing", Specified<&SimulatorConfig::tensor_pair_routing>},
-        {"tensor_track_peak_bond", "tensor_track_peak_bond", "boolean", "native_routing", Specified<&SimulatorConfig::tensor_track_peak_bond>},
-        {"mps_stage_independent_gates", "mps_stage_independent_gates", "boolean", "cpu_mps", Specified<&SimulatorConfig::mps_stage_independent_gates>},
-        {"tensor_cut_statistics", "tensor_cut_statistics", "boolean", "native_routing", Specified<&SimulatorConfig::tensor_cut_statistics>},
-        {"mps_use_gram_split", "mps_use_gram_split", "boolean", "native_mps", Specified<&SimulatorConfig::mps_use_gram_split>},
-        {"mps_environment_cache_bytes", "mps_environment_cache_bytes", "integer", "native_mps", Specified<&SimulatorConfig::mps_environment_cache_bytes>},
-        {"mpo_sparse_sampling", "mpo_sparse_sampling", "boolean", "cpu_mpo", Specified<&SimulatorConfig::mpo_sparse_sampling>},
-        {"mps_prefix_sampling", "mps_prefix_sampling", "boolean", "gpu_mps", Specified<&SimulatorConfig::mps_prefix_sampling>},
-        {"mps_shot_major_sampling", "mps_shot_major_sampling", "boolean", "gpu_mps", Specified<&SimulatorConfig::mps_shot_major_sampling>},
-        {"gpu_tile_qubits", "gpu_tile_qubits", "integer", "gpu_dense", Specified<&SimulatorConfig::gpu_tile_qubits>},
-        {"jacobi_svd_limit", "jacobi_svd_limit", "integer", "gpu_chain", Specified<&SimulatorConfig::jacobi_svd_limit>},
         {"mps_svd_solver", "", "string", "gpu_mps"},
         {"mpo_svd_solver", "", "string", "gpu_mpo"},
         {"tensor_network_svd_solver", "", "string", "gpu_tn"},
@@ -166,11 +148,21 @@ inline const std::vector<Option> &Options()
         {"extended_stabilizer_norm_estimation_samples", "extended_stabilizer_norm_estimation_samples", "positive_integer", "aer_extended_stabilizer"},
         {"extended_stabilizer_norm_estimation_repetitions", "extended_stabilizer_norm_estimation_repetitions", "positive_integer", "aer_extended_stabilizer"},
     };
+    for (const auto &entry : Simulators::kTuningOptions)
+        options.push_back({entry.name, entry.name, entry.type, entry.family, &entry});
+    return options;
+}
+
+inline const std::vector<Option> &Options()
+{
+    static const auto options = BuildOptions();
     return options;
 }
 
 inline bool Applies(const Option &option, const SimulatorConfig &config)
 {
+    if (option.tuning)
+        return option.tuning->Applies(config.simulator_type, config.simulation_type);
     const std::string family(option.family);
     const auto backend = config.simulator_type;
     const auto method = config.simulation_type;
@@ -223,16 +215,6 @@ inline bool Applies(const Option &option, const SimulatorConfig &config)
         return mps || mpo;
     if (family == "mpo")
         return mpo;
-    if (family == "cpu_mps")
-        return mps && backend == Backend::kQCSim;
-    if (family == "cpu_mpo")
-        return mpo && backend == Backend::kQCSim;
-    if (family == "native_mps")
-        return mps && (gpu || backend == Backend::kQCSim);
-    if (family == "gpu_dense")
-        return gpu && (method == Method::kStatevector || method == Method::kDensityMatrix);
-    if (family == "gpu_chain")
-        return gpu && (mps || mpo);
     if (family == "gpu_mps")
         return gpu && mps;
     if (family == "gpu_mpo")
@@ -254,32 +236,6 @@ inline bool Applies(const Option &option, const SimulatorConfig &config)
         return method == Method::kExtendedStabilizer && backend == Backend::kQiskitAer;
 #endif
     return false;
-}
-
-// Both APIs validate explicit settings, including false and zero. Check all
-// requested candidates before the optimizer can silently discard an option.
-inline const char *UnsupportedTuningOption(const SimulatorConfig &config)
-{
-    for (const auto &option : Options())
-    {
-        if (!option.specified || (!option.specified(config) && !config.native_options.count(option.native_name)))
-            continue;
-        if (!HasCandidateList(config))
-        {
-            if (!Applies(option, config))
-                return option.name;
-            continue;
-        }
-        for (const auto &[backend, method] : config.optimization_candidates)
-        {
-            SimulatorConfig candidate;
-            candidate.simulator_type = backend;
-            candidate.simulation_type = method;
-            if (!Applies(option, candidate))
-                return option.name;
-        }
-    }
-    return nullptr;
 }
 
 inline SimulatorConfig ParseConfig(const json::object &simulator, const char *defaultMethod = "statevector")
@@ -324,7 +280,7 @@ inline SimulatorConfig ParseConfig(const json::object &simulator, const char *de
             continue;
         }
         // Validate typed tuning options against the effective candidate list below.
-        Supported(match->specified || Applies(*match, config), "Option is unsupported by selected backend/method: " + key);
+        Supported(match->tuning || Applies(*match, config), "Option is unsupported by selected backend/method: " + key);
         const auto &value = entry.value();
         const std::string type(match->type), name(match->name), native(match->native_name);
         if (type == "boolean")
@@ -517,7 +473,7 @@ inline SimulatorConfig ParseConfig(const json::object &simulator, const char *de
             config.optimization_candidates.emplace_back(parsed.simulator_type, parsed.simulation_type);
         }
     }
-    if (const auto *name = UnsupportedTuningOption(config))
+    if (const auto *name = config.UnsupportedTuningOption())
         Supported(false, std::string("Option is unsupported by selected backend/method: ") + name);
     if (config.MpsFusionBranchRelease())
         Supported(config.SupportsFusionBranchRelease(), "mps_fusion_branch_release requires QCSim or GPU MPS/MPO for every selected backend");

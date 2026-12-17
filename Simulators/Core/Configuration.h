@@ -20,6 +20,7 @@
 #include <unordered_map>
 
 #include "../Interfaces/State.h"
+#include "TuningOptions.h"
 #include "../TensorNetworks/RoutingConfig.h"
 #include <array>
 #include <charconv>
@@ -291,33 +292,8 @@ class Configuration
             SetConfiguration("matrix_product_state_truncation_threshold", value);
             return;
         }
-        if (key == "tensor_pair_routing")
-            RoutingConfig::PairMode(value);
-        else if (key == "mps_stage_independent_gates" || key == "tensor_track_peak_bond" || key == "keep_nonzero_singular_values" || key == "tensor_cut_statistics" || key == "mps_use_gram_split" ||
-            key == "mpo_sparse_sampling" || key == "mps_prefix_sampling" || key == "mps_shot_major_sampling")
-        {
-            if (value != "true" && value != "false" && value != "1" && value != "0")
-                throw std::invalid_argument(key + " requires a boolean");
-        }
-        else if (key == "gpu_tile_qubits")
-        {
-            size_t end = 0;
-            if (std::stoi(value, &end) < -1 || end != value.size())
-                throw std::invalid_argument("Invalid GPU tile threshold");
-        }
-        else if (key == "jacobi_svd_limit")
-        {
-            size_t end = 0;
-            const int limit = std::stoi(value, &end);
-            if (end != value.size() || limit < -1 || limit > 256)
-                throw std::invalid_argument("jacobi_svd_limit must be -1 to 256");
-        }
-        else if (key == "mps_environment_cache_bytes")
-        {
-            if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos)
-                throw std::invalid_argument("Invalid MPS environment cache size");
-            (void)std::stoull(value);
-        }
+        if (const auto *option = FindTuningOption(key))
+            option->Validate(value);
         else if (key == RoutingConfig::kStrategy)
             RoutingConfig::ParseStrategy(value);
         else if (key == kMeasurementOrderOption)
@@ -485,6 +461,11 @@ class Configuration
         {
             if (key == "gate_fusion" && simulator->GetType() != SimulatorType::kQCSim && simulator->GetType() != SimulatorType::kCompositeQCSim &&
                 !IsGpuSimulator(simulator->GetType()))
+                continue;
+
+            // A network may still own a different simulator while switching
+            // to a validated candidate. Only replay settings it can apply.
+            if (const auto *option = FindTuningOption(key); option && !option->Applies(simulator->GetType(), simulator->GetSimulationType()))
                 continue;
 
             // Networks retain GPU placement when an optimizer selects a CPU backend.

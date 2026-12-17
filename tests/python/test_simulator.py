@@ -157,6 +157,30 @@ def test_measurement_order_and_reset(simulator):
     assert simulator.Probability(0) == pytest.approx(1)
 
 
+def test_tensor_configuration_and_statistics(simulator):
+    with pytest.raises(ValueError, match="tensor_cut_statistics"):
+        simulator.Configure("tensor_cut_statistics", "false")
+    owner = maestro.Maestro()
+    handle = owner.create_simulator(maestro.SimulatorType.QCSim, maestro.SimulationType.MatrixProductState)
+    try:
+        sim = owner.get_simulator(handle)
+        sim.ConfigureSimulator("tensor_cut_statistics", "true")
+        sim.AllocateQubits(2)
+        sim.Initialize()
+        sim.ApplyH(0)
+        sim.ApplyCX(0, 1)
+        stats = sim.tensor_statistics()
+        assert stats["peak_bond"] >= 2
+        assert stats["cuts"] > 0
+        assert stats["squared_norm"] == pytest.approx(1)
+        sim.Configure("tensor_track_peak_bond", "false")
+        sim.Configure("tensor_cut_statistics", "false")
+        stats = sim.tensor_statistics()
+        assert "peak_bond" not in stats and "cuts" not in stats
+    finally:
+        owner.destroy_simulator(handle)
+
+
 def test_clear_and_reallocate(simulator):
     assert simulator.GetNumberOfQubits() == 3
     simulator.ClearSimulator()
