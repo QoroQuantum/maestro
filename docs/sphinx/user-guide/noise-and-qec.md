@@ -275,8 +275,12 @@ for method in ["Statevector", "MatrixProductState", "PathIntegral"]:
     print(method, result["noise_evaluation"], result["noise_realizations"], sorted(result["counts"].items()))
 ```
 
+GPU statevectors and MPS also sample Kraus trajectories with a current
+plugin. The simulator seed controls branch selection independently of readout.
+Check `SamplesQuantumChannels()` on the simulator when using older plugins.
+
 Other pure-state methods (`Stabilizer`, `ExtendedStabilizer`, `TensorNetwork`,
-GPU, QuEST) only draw state-independent channels, approximate `set_t1` by a
+QuEST) only draw state-independent channels, approximate `set_t1` by a
 reset with probability `gamma` and `T2 > T1` by `T2 = T1`, and raise
 `ValueError` for generalized amplitude damping, correlated phase flips and
 general Kraus channels.

@@ -352,8 +352,8 @@ When the evolution can draw a branch, `execution_metadata` reports
 `false`, `0`, and `"deterministic"`, respectively.
 The evolution takes explicit channel instructions and rejects a top-level noise model.
 
-`noisy_prob` accepts circuit channels and a noise model. QCSim and Aer statevector
-and MPS, their composite statevectors, and QCSim path integral average basis probabilities
+`noisy_prob` accepts circuit channels and a noise model. QCSim, Aer and current GPU statevector
+and MPS, QCSim and Aer composite statevectors, and QCSim path integral average basis probabilities
 over independent trajectories (100 by default). Density matrices, MPOs, and the QCSim
 Pauli propagator apply ensemble channels directly. Coherent disorder still needs
 independent realizations. `noise.evaluation` selects automatic, exact, or trajectory

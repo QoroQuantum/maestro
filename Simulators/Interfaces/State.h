@@ -163,6 +163,11 @@ inline bool SamplesQuantumChannels(SimulatorType type, SimulationType method)
     if (type == SimulatorType::kQiskitAer)
         return method == SimulationType::kStatevector || method == SimulationType::kMatrixProductState;
 #endif
+#ifdef __linux__
+    // Parser-level support. A concrete GPU simulator also checks its plugin.
+    if (type == SimulatorType::kGpuSim)
+        return method == SimulationType::kStatevector || method == SimulationType::kMatrixProductState;
+#endif
     // A composite is made of statevectors of its backend, and samples where they do.
     if (type == SimulatorType::kCompositeQCSim)
         return method == SimulationType::kStatevector;

@@ -34,6 +34,8 @@ inline bool PreservesSavedStateWhileSampling(const Simulators::ISimulator &simul
         return false;
     if (simulator.SupportsQuantumChannels())
         return true;
+    if (simulator.GetType() == Simulators::SimulatorType::kGpuSim && simulator.SamplesQuantumChannels())
+        return method == Method::kStatevector || method == Method::kMatrixProductState;
     if (!qcsim)
         return false;
     // Path-integral batches read the stored amplitudes. Extended stabilizer

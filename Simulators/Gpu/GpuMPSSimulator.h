@@ -466,6 +466,33 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
         return result;
     }
 
+    bool SamplesQuantumChannels() const override
+    {
+        return mps ? mps->Extensions().Has(&GpuApi::MPSApplyKrausTrajectory)
+                     : GpuLibrary::GetInstance()->Optional().MPSApplyKrausTrajectory != nullptr;
+    }
+
+    void ApplyQuantumChannel(const Types::qubits_vector &targets, const QuantumChannel &channel) override
+    {
+        if (!mps)
+            throw std::runtime_error("GPU channels require an initialized simulator");
+        InvalidateDummyHistory();
+        DontNotify();
+        try
+        {
+            ApplyTrajectory(mps->Extensions(), &GpuApi::MPSApplyKrausTrajectory, targets, channel);
+        }
+        catch (...)
+        {
+            InvalidateDummyHistory();
+            Notify();
+            throw;
+        }
+        InvalidateDummyHistory();
+        Notify();
+        NotifyObservers(targets);
+    }
+
     std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
     {
         RequireMarginalQubits(qubits);

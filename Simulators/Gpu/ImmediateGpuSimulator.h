@@ -78,6 +78,85 @@ class ImmediateGpuSimulator : public ISimulator
         return data;
     }
 
+    // Draw once per source factor on the dedicated channel stream. Keeping
+    // the original Kraus sets also preserves the unraveling of composed noise.
+    void ApplyTrajectory(GpuExtensionView api, decltype(GpuApi::MPSApplyKrausTrajectory) GpuApi::*entry,
+                         const Types::qubits_vector &targets, const QuantumChannel &channel)
+    {
+        const auto sites = ChannelSites(targets, channel.GetNumberOfQubits());
+        if (!api.Has(entry))
+            throw std::runtime_error("Sampled GPU channels require an updated GPU plugin");
+        for (const auto &factor : channel.GetFactors())
+        {
+            int local[2] = {sites[factor.qubits[0]], 0};
+            int width = static_cast<int>(factor.qubits.size());
+            if (width == 2)
+                local[1] = sites[factor.qubits[1]];
+            double draw = ChannelUniform();
+            if (factor.IsStateIndependent())
+            {
+                size_t selected = 0;
+                double cumulative = 0.;
+                for (size_t i = 0; i < factor.probabilities.size(); ++i)
+                    if (factor.probabilities[i] > 0.)
+                    {
+                        selected = i;
+                        cumulative += factor.probabilities[i];
+                        if (draw < cumulative)
+                            break;
+                    }
+                if (factor.kind == QuantumChannel::FactorKind::kPauli)
+                {
+                    for (int i = 0; i < width; ++i)
+                        switch ((selected >> (2 * i)) & 3)
+                        {
+                        case 1: ApplyX(local[i]); break;
+                        case 2: ApplyY(local[i]); break;
+                        case 3: ApplyZ(local[i]); break;
+                        }
+                }
+                else
+                {
+                    const auto &unitary = factor.operators[selected];
+                    if (QuantumChannel::IsMultipleOfIdentity(unitary) && unitary(0, 0) == 1.)
+                        continue;
+                    if (width == 1)
+                        ApplyGenericOneQubitGate(local[0], unitary);
+                    else
+                        ApplyGenericTwoQubitGate(local[0], local[1], unitary);
+                }
+                continue;
+            }
+
+            QuantumChannel::KrausOperators reduced;
+            const auto *operators = &factor.operators;
+            QuantumChannel::ThermalMixture mixture;
+            size_t position;
+            if (width == 2 && QuantumChannel::LocalOperators(*operators, position, reduced))
+            {
+                local[0] = local[position];
+                width = 1;
+                operators = &reduced;
+            }
+            else if (factor.kind == QuantumChannel::FactorKind::kThermal && QuantumChannel::MixtureOf(factor.thermal, mixture))
+            {
+                if (draw < mixture.identity)
+                    continue;
+                if (draw < mixture.identity + mixture.phaseFlip || mixture.reset == 0.)
+                {
+                    ApplyZ(local[0]);
+                    continue;
+                }
+                draw = std::min((draw - mixture.identity - mixture.phaseFlip) / mixture.reset, std::nextafter(1., 0.));
+                reduced = QuantumChannel::ResetOperators(factor.thermal.excitedStatePopulation);
+                operators = &reduced;
+            }
+            const auto data = PackKraus(*operators);
+            int selected = -1;
+            RequireGateSuccess(api.Call(entry, width, local, operators->size(), data.data(), draw, &selected), "Kraus trajectory");
+        }
+    }
+
     void RequireGateSuccess(bool applied, const char *gate) const
     {
         if (!applied)

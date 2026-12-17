@@ -161,6 +161,41 @@ void MixedChannels(SimulatorType backend)
             Check(rejected, "duplicate superoperator target accepted");
         }
 }
+
+void Trajectories(SimulatorType backend)
+{
+    for (auto method : {Method::kStatevector, Method::kMatrixProductState})
+    {
+        Check(SamplesQuantumChannels(backend, method), "missing sampled channel classification");
+        auto sim = Create(backend, method, 3);
+        Check(sim->SamplesQuantumChannels() && !sim->SupportsQuantumChannels(), "incorrect runtime channel capability");
+        sim->ApplyX(2);
+        sim->SaveState();
+        bool ground = false, excited = false;
+        for (size_t seed = 0; seed < 16; ++seed)
+        {
+            double previous = 0.;
+            for (int attempt = 0; attempt < 2; ++attempt)
+            {
+                sim->RestoreState();
+                sim->SetSeed(seed);
+                sim->ApplyQuantumChannel({2}, Damping(.5));
+                const double p = sim->Probability(4);
+                Check(p < 1.e-6 || std::abs(p - 1.) < 1.e-6, "trajectory produced an ensemble");
+                if (attempt)
+                    Check(std::abs(previous - p) < 1.e-6, "trajectory seed did not replay");
+                previous = p;
+                ground |= p < .5;
+                excited |= p > .5;
+            }
+        }
+        Check(ground && excited, "trajectory did not sample both damping branches");
+        sim->RestoreState();
+        sim->ApplyQuantumChannel({2}, QuantumChannel::AmplitudeDamping(1.));
+        sim->ApplyQuantumChannel({0}, QuantumChannel::Pauli(1., 0., 0.));
+        Check(std::abs(sim->Probability(1) - 1.) < 1.e-5, "thermal reset or Pauli sampling");
+    }
+}
 } // namespace
 
 int main(int argc, char **)
@@ -176,6 +211,7 @@ int main(int argc, char **)
         Measurements(backend);
         TensorOptions(backend);
         MixedChannels(backend);
+        Trajectories(backend);
     }
     catch (const std::exception &e)
     {

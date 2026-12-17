@@ -221,6 +221,30 @@ class GpuStatevectorSimulator : public ImmediateGpuSimulator
         NotifyObservers(qubits);
     }
 
+    bool SamplesQuantumChannels() const override
+    {
+        return state ? state->Extensions().Has(&GpuApi::StateVectorApplyKrausTrajectory)
+                     : GpuLibrary::GetInstance()->Optional().StateVectorApplyKrausTrajectory != nullptr;
+    }
+
+    void ApplyQuantumChannel(const Types::qubits_vector &targets, const QuantumChannel &channel) override
+    {
+        if (!state)
+            throw std::runtime_error("GPU channels require an initialized simulator");
+        DontNotify();
+        try
+        {
+            ApplyTrajectory(state->Extensions(), &GpuApi::StateVectorApplyKrausTrajectory, targets, channel);
+        }
+        catch (...)
+        {
+            Notify();
+            throw;
+        }
+        Notify();
+        NotifyObservers(targets);
+    }
+
     std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
     {
         RequireMarginalQubits(qubits);
