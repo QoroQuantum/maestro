@@ -47,7 +47,7 @@ class ImmediateGpuSimulator : public ISimulator
 
     // Submit each logical qubit once. Repeated positions refer to the
     // same outcome, and written order requests keep their sequential draws.
-    template <class Index, class Measure> std::vector<bool> Collapse(const Types::qubits_vector &qubits, Measure measure) const
+    template <class Index, class Measure> std::vector<bool> Collapse(const Types::qubits_vector &qubits, Measure measure, bool sequentialSubset = false) const
     {
         auto checked = [&](Types::qubit_t q) {
             if (q >= nrQubits || q > std::numeric_limits<int>::max())
@@ -69,7 +69,7 @@ class ImmediateGpuSimulator : public ISimulator
                 sites.push_back(checked(q));
         }
         std::vector<int> bits(sites.size());
-        if (sites.size() > 1 && UsesWrittenMeasurementOrder(GetConfigMap()))
+        if (sites.size() > 1 && ((sequentialSubset && sites.size() < nrQubits) || UsesWrittenMeasurementOrder(GetConfigMap())))
         {
             std::vector<Index> site(1);
             std::vector<int> bit(1);

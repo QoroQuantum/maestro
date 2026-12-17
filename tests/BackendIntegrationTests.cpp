@@ -78,6 +78,12 @@ void Measurements(SimulatorType backend)
             Check(sim->MeasureMany(sites) == expected && sim->Measure(sites) == 13, "bulk measurement order");
             sim->ApplyReset(sites);
             Check(sim->Measure(sites) == 0, "bulk reset");
+            sim->ApplyH(4);
+            sim->ApplyCX(4, 3);
+            const auto partial = sim->MeasureMany(sites);
+            Check(partial.size() == sites.size() && partial[0] == partial[3] && !partial[1] && !partial[2] && sim->Measure({3}) == size_t(partial[0]),
+                  "partial readout lost the conditional state of an unmeasured site");
+            sim->ApplyReset({3, 4});
             sim->Configure("measurement_order", "written");
             sim->ApplyH(4);
             sim->ApplyCX(4, 1);

@@ -437,9 +437,11 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
 
     std::vector<bool> CollapseSites(const Types::qubits_vector &qubits)
     {
-        return Collapse<int>(qubits, [&](auto &sites, auto &bits) {
-            return mpo->MeasureQubits(sites, bits);
-        });
+        // On short chains the checked single-site call stages the projection
+        // during the trace. Bulk subset sampling needs a separate GPU pass.
+        // Keep the cheaper full-register replacement and larger-chain sweeps.
+        constexpr size_t sequentialSubsetLimit = 6;
+        return Collapse<int>(qubits, [&](auto &sites, auto &bits) { return mpo->MeasureQubits(sites, bits); }, nrQubits <= sequentialSubsetLimit);
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
