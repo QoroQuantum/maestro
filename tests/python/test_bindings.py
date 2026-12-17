@@ -6607,6 +6607,7 @@ NON_DEFAULT_CONFIG_FIELDS = {
     "mps_prefix_sampling": True,
     "mps_shot_major_sampling": True,
     "jacobi_svd_limit": 64,
+    "gpu_tile_qubits": 6,
 }
 
 

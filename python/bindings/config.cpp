@@ -107,6 +107,7 @@ const char *const kConfigFields[] = {
     "mps_prefix_sampling",
     "mps_shot_major_sampling",
     "jacobi_svd_limit",
+    "gpu_tile_qubits",
 };
 
 void bind_config(nb::module_ &m)
@@ -171,7 +172,8 @@ void bind_config(nb::module_ &m)
            std::optional<bool> mpo_sparse_sampling,
            std::optional<bool> mps_prefix_sampling,
            std::optional<bool> mps_shot_major_sampling,
-           std::optional<int> jacobi_svd_limit) {
+           std::optional<int> jacobi_svd_limit,
+           std::optional<int> gpu_tile_qubits) {
             SimulatorConfig config;
             config.simulator_type = simulator_type;
             config.simulation_type = simulation_type;
@@ -218,6 +220,7 @@ void bind_config(nb::module_ &m)
             config.mps_prefix_sampling = mps_prefix_sampling;
             config.mps_shot_major_sampling = mps_shot_major_sampling;
             config.jacobi_svd_limit = jacobi_svd_limit;
+            config.gpu_tile_qubits = gpu_tile_qubits;
             config.SetMpsFusionBranchRelease(mps_fusion_branch_release);
             config.enable_causal_cone_reduction = enable_causal_cone_reduction;
             config.enable_observable_clustering = enable_observable_clustering;
@@ -270,7 +273,8 @@ void bind_config(nb::module_ &m)
         "mpo_sparse_sampling"_a.noconvert() = nb::none(),
         "mps_prefix_sampling"_a.noconvert() = nb::none(),
         "mps_shot_major_sampling"_a.noconvert() = nb::none(),
-        "jacobi_svd_limit"_a.noconvert() = nb::none());
+        "jacobi_svd_limit"_a.noconvert() = nb::none(),
+        "gpu_tile_qubits"_a.noconvert() = nb::none());
 
     config_class.def_prop_rw(
         "mps_fusion_branch_release", &SimulatorConfig::MpsFusionBranchRelease,
@@ -405,6 +409,7 @@ void bind_config(nb::module_ &m)
     BindConfigField<false>(config_class, "mps_prefix_sampling", &SimulatorConfig::mps_prefix_sampling, "Use shared-prefix sampling on GPU MPS.");
     BindConfigField<false>(config_class, "mps_shot_major_sampling", &SimulatorConfig::mps_shot_major_sampling, "Generate GPU MPS sampling draws in shot-major order.");
     BindConfigField<false>(config_class, "jacobi_svd_limit", &SimulatorConfig::jacobi_svd_limit, "GPU MPS and MPO Jacobi size limit from -1 to 256. Use -1 for automatic selection or 0 to disable.");
+    BindConfigField<false>(config_class, "gpu_tile_qubits", &SimulatorConfig::gpu_tile_qubits, "GPU statevector and density matrix tile threshold. Use -1 for automatic selection or 0 to disable.");
     BindConfigField(config_class, "mps_svd_solver", &SimulatorConfig::mps_svd_solver,
                     "GPU SVD solver for MPS truncation: 'gesvd', 'gesvdj' (Jacobi), "
                     "'gesvdp' (polar) or 'gesvdr' (randomised). None keeps the GPU "

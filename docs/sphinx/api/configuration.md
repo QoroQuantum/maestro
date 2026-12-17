@@ -67,6 +67,7 @@ peak bond dimension on the circuit and gate encoding you intend to run.
 | `mps_prefix_sampling` | `bool` or `None` | `None` | Use shared-prefix sampling on GPU MPS. |
 | `mps_shot_major_sampling` | `bool` or `None` | `None` | Generate GPU MPS sampling draws in shot-major order. |
 | `jacobi_svd_limit` | `int` or `None` | `None` | GPU MPS and MPO Jacobi size limit from -1 to 256. Use -1 for automatic selection or 0 to disable. |
+| `gpu_tile_qubits` | `int` or `None` | `None` | GPU statevector and density matrix tile threshold. Use -1 for automatic selection or 0 to disable. |
 | `mps_svd_solver`, `mpo_svd_solver`, `tensor_network_svd_solver` | `str` or `None` | `None` | GPU SVD solver: `"gesvd"`, `"gesvdj"`, `"gesvdp"` or `"gesvdr"`; see {ref}`py_mps_gpu_svd` (GPU access only) |
 | `mpo_kraus_completeness_check` | `str` or `None` | `None` | MPO handling of incomplete Kraus sets: `"ignore"`, `"warn"` or `"strict"` |
 | `mpo_restore_trace_after_truncation`, `mpo_hermitize_after_truncation` | `bool` | `False` | Renormalize the MPO (CPU or GPU) after each truncation |

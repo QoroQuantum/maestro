@@ -297,6 +297,12 @@ class Configuration
             if (value != "true" && value != "false" && value != "1" && value != "0")
                 throw std::invalid_argument(key + " requires a boolean");
         }
+        else if (key == "gpu_tile_qubits")
+        {
+            size_t end = 0;
+            if (std::stoi(value, &end) < -1 || end != value.size())
+                throw std::invalid_argument("Invalid GPU tile threshold");
+        }
         else if (key == "jacobi_svd_limit")
         {
             size_t end = 0;

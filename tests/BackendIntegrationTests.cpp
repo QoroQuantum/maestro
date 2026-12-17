@@ -196,6 +196,46 @@ void Trajectories(SimulatorType backend)
         Check(std::abs(sim->Probability(1) - 1.) < 1.e-5, "thermal reset or Pauli sampling");
     }
 }
+
+void DenseBatches(SimulatorType backend)
+{
+    if (backend != SimulatorType::kGpuSim)
+        return;
+    for (auto method : {Method::kStatevector, Method::kDensityMatrix})
+    {
+        auto reference = Create(backend, method, 5);
+        auto fused = Create(backend, method, 5, true);
+        fused->Configure("gpu_tile_qubits", "1");
+        fused->Configure("gate_fusion", "true");
+        for (auto *sim : {reference.get(), fused.get()})
+        {
+            for (int i = 0; i < 80; ++i)
+            {
+                sim->ApplyH(i % 5);
+                sim->ApplyRy((i + 1) % 5, .127);
+                sim->ApplyCX((i + 4) % 5, (i + 1) % 5);
+                sim->ApplyS((i + 3) % 5);
+                if (method == Method::kDensityMatrix && i % 11 == 0)
+                    sim->ApplyQuantumChannel({2}, Damping(.05));
+            }
+            sim->SaveState();
+            sim->ApplyX(0);
+            sim->RestoreState();
+        }
+        for (size_t i = 0; i < 32; ++i)
+            Check(std::abs(reference->Probability(i) - fused->Probability(i)) < 1.e-4, "dense batch or restore mismatch");
+        if (method == Method::kStatevector)
+        {
+            const auto rho = fused->LocalDensityMatrix({4, 1});
+            Check(std::abs(rho.trace() - 1.) < 1.e-4, "local density trace");
+            fused->ApplyQuantumChannel({4}, Damping(1.));
+            fused->ApplyQuantumChannel({1}, Damping(1.));
+            Check(std::abs(fused->MarginalProbabilities({4, 1})[0] - 1.) < 1.e-4, "fused trajectory normalization");
+            const double norm = fused->ApplyLocalMapNorm({2}, .5 * Eigen::Matrix2cd::Identity());
+            Check(std::abs(norm - .25) < 1.e-4 && std::abs(fused->TotalProbability() - .25) < 1.e-4, "local map norm");
+        }
+    }
+}
 } // namespace
 
 int main(int argc, char **)
@@ -212,6 +252,7 @@ int main(int argc, char **)
         TensorOptions(backend);
         MixedChannels(backend);
         Trajectories(backend);
+        DenseBatches(backend);
     }
     catch (const std::exception &e)
     {

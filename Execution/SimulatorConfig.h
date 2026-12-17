@@ -156,6 +156,7 @@ struct SimulatorConfig
     std::optional<bool> mps_prefix_sampling;
     std::optional<bool> mps_shot_major_sampling;
     std::optional<int> jacobi_svd_limit;
+    std::optional<int> gpu_tile_qubits;
     // GPU SVD solver per backend: "gesvd", "gesvdj", "gesvdp" or "gesvdr"; unset
     // keeps the GPU library's default.
     std::optional<std::string> mps_svd_solver = std::nullopt;
@@ -332,6 +333,8 @@ struct SimulatorConfig
         RequireOneOf(mps_sampling, MpsSamplingModes(), "mps_sampling");
         RequireOneOf(mps_routing_strategy, MpsRoutingStrategies(), "mps_routing_strategy");
         RequireOneOf(mpo_kraus_completeness_check, KrausCompletenessChecks(), "mpo_kraus_completeness_check");
+        if (gpu_tile_qubits && *gpu_tile_qubits < -1)
+            throw std::invalid_argument("gpu_tile_qubits must be at least -1");
         if (jacobi_svd_limit && (*jacobi_svd_limit < -1 || *jacobi_svd_limit > 256))
             throw std::invalid_argument("jacobi_svd_limit must be -1 to 256");
         RequireOneOf(mps_svd_solver, SvdSolvers(), "mps_svd_solver");
@@ -942,6 +945,10 @@ inline std::shared_ptr<Network::INetwork<double>> ConfigureNetwork(unsigned long
         network->Configure("jacobi_svd_limit", std::to_string(*config.jacobi_svd_limit).c_str());
     else if (!config.native_options.count("jacobi_svd_limit"))
         network->RemoveConfiguration("jacobi_svd_limit");
+    if (config.gpu_tile_qubits)
+        network->Configure("gpu_tile_qubits", std::to_string(*config.gpu_tile_qubits).c_str());
+    else if (!config.native_options.count("gpu_tile_qubits"))
+        network->RemoveConfiguration("gpu_tile_qubits");
     if (!config.native_options.count(Simulators::RoutingConfig::kFusionBranchRelease))
         network->RemoveConfiguration(Simulators::RoutingConfig::kFusionBranchRelease);
     network->SetOptimizeSimulator(!config.fixed_backend);

@@ -134,6 +134,7 @@ inline const std::vector<Option> &Options()
         {"mpo_sparse_sampling", "mpo_sparse_sampling", "boolean", "cpu_mpo"},
         {"mps_prefix_sampling", "mps_prefix_sampling", "boolean", "gpu_mps"},
         {"mps_shot_major_sampling", "mps_shot_major_sampling", "boolean", "gpu_mps"},
+        {"gpu_tile_qubits", "gpu_tile_qubits", "integer", "gpu_dense"},
         {"jacobi_svd_limit", "jacobi_svd_limit", "integer", "gpu_chain"},
         {"mps_svd_solver", "", "string", "gpu_mps"},
         {"mpo_svd_solver", "", "string", "gpu_mpo"},
@@ -216,6 +217,8 @@ inline bool Applies(const Option &option, const SimulatorConfig &config)
         return mpo && backend == Backend::kQCSim;
     if (family == "native_mps")
         return mps && (gpu || backend == Backend::kQCSim);
+    if (family == "gpu_dense")
+        return gpu && (method == Method::kStatevector || method == Method::kDensityMatrix);
     if (family == "gpu_chain")
         return gpu && (mps || mpo);
     if (family == "gpu_mps")
@@ -287,6 +290,8 @@ inline SimulatorConfig ParseConfig(const json::object &simulator, const char *de
         const std::string type(match->type), name(match->name), native(match->native_name);
         if (type == "boolean")
             Boolean(value);
+        else if (name == "gpu_tile_qubits")
+            Require(value.is_int64() && value.as_int64() >= -1 && value.as_int64() <= INT_MAX, "gpu_tile_qubits must be at least -1");
         else if (name == "jacobi_svd_limit")
             Require(value.is_int64() && value.as_int64() >= -1 && value.as_int64() <= 256, "jacobi_svd_limit must be -1 to 256");
         else if (type == "integer")

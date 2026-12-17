@@ -1,17 +1,24 @@
 #pragma once
 #if defined(INCLUDED_BY_FACTORY) && defined(__linux__)
 #include "../Core/Factory.h"
-#include "ImmediateGpuSimulator.h"
+#include "GpuDenseSimulator.h"
 
 namespace Simulators::Private
 {
 // density_matrix backend. Owns exactly one native Gpu implementation.
-class GpuDensityMatrixSimulator : public ImmediateGpuSimulator
+class GpuDensityMatrixSimulator : public GpuDenseSimulator
 {
   public:
     GpuDensityMatrixSimulator()
     {
         configuration.SetConfiguration("method", "density_matrix");
+    }
+
+    GpuExtensionView DenseApi() const override
+    {
+        if (!densityMatrix)
+            throw std::runtime_error("GPU dense simulator is uninitialized");
+        return densityMatrix->Extensions();
     }
 
     const char *MethodName() const override
@@ -127,6 +134,13 @@ class GpuDensityMatrixSimulator : public ImmediateGpuSimulator
     {
         if (!key || !value)
             return;
+        if (std::string_view(key) == "gpu_tile_qubits")
+        {
+            configuration.SetConfiguration(key, value);
+            if (densityMatrix)
+                RequireGateSuccess(DenseApi().Call(&GpuApi::DMSetTileQubits, std::stoi(value)), "tile size");
+            return;
+        }
         if (std::string("gpu_device") == key)
         {
             const int device = Configuration::ParseGpuDevice(value);
@@ -267,6 +281,16 @@ class GpuDensityMatrixSimulator : public ImmediateGpuSimulator
             throw std::invalid_argument("Invalid local superoperator");
         if (!SupportsSuperoperators())
             throw std::runtime_error("GPU superoperators require an initialized backend and an updated plugin");
+        // FP32 tiles do not widen very small products as the scalar path
+        // does. Leave those maps to the native single-operation kernel.
+        if (collecting && (densityMatrix->IsDoublePrecision() ||
+                           (matrix.cwiseAbs().maxCoeff() <= 2. && (matrix.array().abs() == 0. || matrix.array().abs() > 1.e-18).all())))
+        {
+            operations.push_back({targets, matrix, true});
+            NotifyObservers(targets);
+            return;
+        }
+        FlushBatch();
         RequireGateSuccess(densityMatrix->Extensions().Call(&GpuApi::DMApplySuperoperator, sites.size(), sites.data(),
                                                        reinterpret_cast<const double *>(matrix.data())), "superoperator");
         NotifyObservers(targets);

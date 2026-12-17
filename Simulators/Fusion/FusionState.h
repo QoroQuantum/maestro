@@ -193,7 +193,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     // operators selected are then applied as one matrix.
     bool ResolvesChannelBlocks() const
     {
-        return immediate_->SamplesQuantumChannels() && immediate_->SupportsLocalDensityMatrix();
+        return immediate_->SamplesQuantumChannels() && immediate_->SupportsLocalDensityMatrix() &&
+               (immediate_->GetType() != SimulatorType::kGpuSim || immediate_->GetConfiguration("reproducible_trajectory") != "true");
     }
 
     bool SupportsLocalDensityMatrix() const override
@@ -1769,6 +1770,13 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
 
     void ApplyBlockMatrix(const Types::qubits_vector &targets, const Local &product)
     {
+        // The resolved Kraus product need not be unitary. GPU generic gate
+        // kernels are unitary paths and must not receive a selected filter.
+        if (immediate_->GetType() == SimulatorType::kGpuSim && immediate_->SupportsLocalMapNorm())
+        {
+            immediate_->ApplyLocalMapNorm(targets, product);
+            return;
+        }
         if (targets.size() == 1)
             immediate_->ApplyGenericOneQubitGate(targets[0], Eigen::Matrix2cd(product));
         else if (targets.size() == 2)
@@ -2042,6 +2050,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
                 immediate_->SetGatesCounter(routingPlan_->planned[planIndex_].routingIndex);
         }
         BackendOperationBatch::Submit(batch_, [&] {
+            if (batch_ && batch_->QueueGate(block.IsSingle() ? &block.original : nullptr, block.targets, block.matrix))
+                return;
             if (block.IsSingle())
                 block.original.Apply(*immediate_);
             else if (block.targets.size() == 1)

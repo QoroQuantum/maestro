@@ -615,6 +615,7 @@ these gates in source order and rejects `true`.
 | `mps_prefix_sampling` | `mps_prefix_sampling` | boolean | gpu_mps |
 | `mps_shot_major_sampling` | `mps_shot_major_sampling` | boolean | gpu_mps |
 | `jacobi_svd_limit` | `jacobi_svd_limit` | integer | gpu_chain |
+| `gpu_tile_qubits` | `gpu_tile_qubits` | integer | gpu_dense |
 | `mps_svd_solver` | `` | string | gpu_mps |
 | `mpo_svd_solver` | `` | string | gpu_mpo |
 | `tensor_network_svd_solver` | `` | string | gpu_tn |
