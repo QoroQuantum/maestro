@@ -38,7 +38,7 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
                 // Keep Maestro's local bond-cost policy when lookahead supplies no meeting position.
                 mpoSimulator->SetUseBondCostRouting(true);
                 const double threshold = std::stod(GetConfiguration("matrix_product_state_truncation_threshold"));
-                mpoSimulator->setLimitEntanglement(threshold);
+                SetCutoff(*mpoSimulator, threshold);
                 cutoffEnabled = threshold > 0.;
                 bondLimitEnabled = false;
                 ForgetTruncationHistory();
@@ -181,7 +181,7 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
                 const double threshold = configuration.GetConfigurationAsDouble(key);
                 if (threshold >= 0.)
                 {
-                    mpoSimulator->setLimitEntanglement(threshold);
+                    SetCutoff(*mpoSimulator, threshold);
                     cutoffEnabled = threshold > 0.;
                 }
             }

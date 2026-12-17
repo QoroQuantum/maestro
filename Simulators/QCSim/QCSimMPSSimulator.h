@@ -39,7 +39,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
                 mpsSimulator = std::make_unique<QC::TensorNetworks::MPSSimulator>(nrQubits, Utils::RandomStream::FreshNativeSeed());
                 // Keep Maestro's local bond-cost policy when lookahead supplies no meeting position.
                 mpsSimulator.Read().SetUseBondCostRouting(true);
-                mpsSimulator.Read().setLimitEntanglement(std::stod(GetConfiguration("matrix_product_state_truncation_threshold")));
+                SetCutoff(mpsSimulator.Read(), std::stod(GetConfiguration("matrix_product_state_truncation_threshold")));
                 if (!useOptimalMeetingPosition)
                     mpsSimulator.Read().SetUseOptimalMeetingPosition(false);
                 InstallBondSummary(*mpsSimulator, bondDimensionCallback);
@@ -134,7 +134,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             {
                 const double threshold = configuration.GetConfigurationAsDouble(key);
                 if (threshold >= 0.)
-                    mpsSimulator.Read().setLimitEntanglement(threshold);
+                    SetCutoff(mpsSimulator.Read(), threshold);
             }
             else if (std::string(key) == "matrix_product_state_truncation_mode")
             {

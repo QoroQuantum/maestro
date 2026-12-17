@@ -145,6 +145,16 @@ class QCSimTensorChainSimulator : public TensorChainRouting<QCSimGateSimulator>
         return true;
     }
 
+    // A configured zero still sets QCSim's threshold flag, disabling its fixed-cap
+    // solver and the MPO direct path for correlated channels.
+    template <class Chain> static void SetCutoff(Chain &chain, double threshold)
+    {
+        if (threshold == 0.)
+            chain.dontLimitEntanglement();
+        else
+            chain.setLimitEntanglement(threshold);
+    }
+
     static constexpr const char *kDefaultTruncationThreshold = "1e-15";
     mutable std::unordered_map<std::string, std::string> effectiveConfig;
 
