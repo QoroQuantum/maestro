@@ -289,6 +289,7 @@ void TensorBatches(SimulatorType backend)
         }
         Check(std::abs(sim->Probability(63) - .125) < 1.e-5, "adjacent tensor pair batch");
         Check(sim->GetTensorStatistics().batchedGates >= 3, "tensor batch was bypassed");
+        Check(sim->GetCurrentMaxBondDimension() == 0, "disabled peak tracking must report unavailable");
         sim->ApplyX(2);
         sim->ApplyCX(4, 5);
         sim->ApplySwap(0, 5);

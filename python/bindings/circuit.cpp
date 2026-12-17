@@ -582,8 +582,8 @@ void bind_circuit(nb::module_ &m)
         .def("noisy_execute", &NoisyExecute, "noise_model"_a, "config"_a = SimulatorConfig{}, "shots"_a = 1024, "noise_realizations"_a = nb::none(),
              "noise_seed"_a = nb::none(), "return_samples"_a = false,
              "Execute with exact Pauli/T1 channels for density-matrix/MPO "
-             "methods, exact Pauli channels on the QCSim Pauli propagator "
-             "(which samples T1), or sampled trajectories for pure-state methods.\n\n"
+             "methods, exact Pauli channels on eligible QCSim and GPU Pauli propagators, "
+             "or sampled trajectories for pure-state methods.\n\n"
              "Example: qc.noisy_execute(nm, shots=1000)" MAESTRO_NOISY_EXECUTE_DOC)
         .def("noisy_estimate", &NoisyEstimate, "observables"_a, "noise_model"_a, "config"_a = SimulatorConfig{},
              "Single-layer analytical noisy estimation (zero simulation "

@@ -67,7 +67,7 @@ peak bond dimension on the circuit and gate encoding you intend to run.
 | `mps_prefix_sampling` | `bool` or `None` | `None` | Use shared-prefix sampling on GPU MPS. |
 | `mps_shot_major_sampling` | `bool` or `None` | `None` | Generate GPU MPS sampling draws in shot-major order. |
 | `jacobi_svd_limit` | `int` or `None` | `None` | GPU MPS and MPO Jacobi size limit from -1 to 256. Use -1 for automatic selection or 0 to disable. |
-| `gpu_tile_qubits` | `int` or `None` | `None` | GPU statevector and density matrix tile threshold. Use -1 for automatic selection or 0 to disable. |
+| `gpu_tile_qubits` | `int` or `None` | `None` | GPU statevector and density matrix tile threshold. None disables tiling for double-precision statevector and uses plugin defaults elsewhere. Use -1 for the plugin default, 0 to disable, or a positive minimum register width. |
 | `tensor_pair_routing` | `str` or `None` | `None` | Native pair routing policy. Choose minimum_bond, bond_cost or cap_aware. Maestro meeting callbacks retain priority. |
 | `tensor_track_peak_bond` | `bool` or `None` | `None` | Track the historical peak bond on native MPS and MPO. Disabling tracking omits the peak report and allows callback-free execution. |
 | `mps_stage_independent_gates` | `bool` or `None` | `None` | Stage independent adjacent pairs on QCSim MPS when gate fusion is enabled and peak tracking is disabled. |

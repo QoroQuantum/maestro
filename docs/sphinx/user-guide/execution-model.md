@@ -74,6 +74,12 @@ These rules apply to QCSim, Qiskit Aer and current GPU
   together determine channel branches. Noise layers drawn per realization
   (coherent signs, OU and 1/f disturbances) keep the realization schedule: each
   realization holds the channels, and its shots draw branches from both seeds.
+- A current GPU plugin can reuse one prepared circuit for independent
+  statevector and MPS trajectories. The shared setup preserves the separate
+  branch draws. Requesting fewer realizations does not select the older
+  reset approximation for T1. Repeat a seeded run with the same build,
+  plugin, configuration and measurement order to replay it. A different
+  draw order can change individual bitstrings across builds.
 - **State-independent vs state-dependent draws:** Pauli/depolarizing channels,
   unitary mixtures, and thermal relaxation with T2 ≤ T1 are drawn without
   reading the state. Thermal relaxation with T2 > T1, amplitude damping,

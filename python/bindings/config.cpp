@@ -429,7 +429,7 @@ void bind_config(nb::module_ &m)
     BindConfigField<false>(config_class, "mps_prefix_sampling", &SimulatorConfig::mps_prefix_sampling, "Use shared-prefix sampling on GPU MPS.");
     BindConfigField<false>(config_class, "mps_shot_major_sampling", &SimulatorConfig::mps_shot_major_sampling, "Generate GPU MPS sampling draws in shot-major order.");
     BindConfigField<false>(config_class, "jacobi_svd_limit", &SimulatorConfig::jacobi_svd_limit, "GPU MPS and MPO Jacobi size limit from -1 to 256. Use -1 for automatic selection or 0 to disable.");
-    BindConfigField<false>(config_class, "gpu_tile_qubits", &SimulatorConfig::gpu_tile_qubits, "GPU statevector and density matrix tile threshold. Use -1 for automatic selection or 0 to disable.");
+    BindConfigField<false>(config_class, "gpu_tile_qubits", &SimulatorConfig::gpu_tile_qubits, "GPU statevector and density matrix tile threshold. None disables tiling for double-precision statevector and uses plugin defaults elsewhere. Use -1 for the plugin default, 0 to disable, or a positive minimum register width.");
     BindConfigField<false>(config_class, "tensor_pair_routing", &SimulatorConfig::tensor_pair_routing, "Native pair routing policy. Choose minimum_bond, bond_cost or cap_aware. Maestro meeting callbacks retain priority.");
     BindConfigField<false>(config_class, "tensor_track_peak_bond", &SimulatorConfig::tensor_track_peak_bond, "Track the historical peak bond on native MPS and MPO. Disabling tracking omits the peak report and allows callback-free execution.");
     BindConfigField<false>(config_class, "mps_stage_independent_gates", &SimulatorConfig::mps_stage_independent_gates, "Stage independent adjacent pairs on QCSim MPS when gate fusion is enabled and peak tracking is disabled.");

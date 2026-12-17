@@ -51,8 +51,16 @@ for more physical detail:
 N is the effective `noise_realizations`. Its default, `None`, selects one
 realization for deterministic density-matrix/MPO evolution, and for Pauli-type
 noise on the QCSim or current GPU Pauli propagator (see {ref}`py_noise_cptp`). Sampled noise
-uses 64 realizations for execution and 100 for estimation/fidelity. An explicit
-positive count is honored (execution caps it at `shots`). Noisy estimates also
+normally uses 64 realizations for execution and 100 for estimation/fidelity.
+A positive count sets the number of shared realizations up to `shots`.
+When all the noise can be drawn as the circuit runs and a channel needs the
+quantum state, every shot has its own trajectory. For example, with T1 damping
+on a current GPU statevector or MPS plugin, 2,000 shots and
+`noise_realizations=64` give `noise_realizations_requested=64` and
+`noise_realizations=2000`. Depolarizing noise alone can still share 64 draws.
+See {ref}`py_exec_channel_backends` for exceptions and seed handling.
+
+Noisy estimates also
 compute an ideal baseline. {doc}`/examples/noise-modes` compares the analytical
 and Monte Carlo modes on one circuit.
 

@@ -493,9 +493,17 @@ Depending on backend support it returns `squared_norm` (raw MPS contraction),
 4 for Jacobi and 5 for Gram). Explicit GESVD disables automatic Jacobi and
 Gram selection. Leave the solver unset to use plugin defaults.
 
+For GPU statevector and density matrix, `gpu_tile_qubits` controls the minimum
+register width for tiled execution. Omitting it disables tiles on double-precision
+statevectors and keeps the plugin default elsewhere. Set `-1` to select the
+plugin default explicitly or `0` to disable tiles. Gate batching remains enabled
+when eligible. An explicit setting requires a plugin with the matching setter.
+
 The `batched_gates` counter reports gates submitted in ordered tensor batches.
 To allow batching, enable gate fusion and set `tensor_track_peak_bond` to false.
-This disables the historical peak report. For QCSim MPS also enable
+This omits the historical peak report. The low-level
+`GetCurrentMaxBondDimension()` returns zero to mean unavailable while tracking
+is off. For QCSim MPS also enable
 `mps_stage_independent_gates`. Routing windows, cut observers, reproducible
 trajectories and external immediate-backend observers keep scalar execution.
 Nonadjacent gates and swaps finish the current batch before they run.
@@ -1446,6 +1454,12 @@ lists its modes and configurations, including the exact mixed-state ones.
 `noisy_prob` identifies its supported backend, modes, evaluations and readout approximation.
 `automatic_selection` states the rules for `candidates`, and `sampling_strategies`
 the `sampling_strategy` values results may report.
+
+Discovery does not load the GPU library. For GPU methods listed under
+`noise.gpu_plugin_requirements`, channel support depends on the named
+plugin `symbols`. Check the listed C `probe` on a simulator handle or use
+`SamplesQuantumChannels()` or `SupportsQuantumChannels()` in Python or C++.
+Request validation checks the installed plugin before selecting those paths.
 
 `diagnostics` lists names and `supported_configurations` backend/method pairs.
 Each option also lists `supported_configurations`, and where applicable `enum`,
