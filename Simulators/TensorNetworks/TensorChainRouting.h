@@ -156,8 +156,18 @@ template <class Backend> class TensorChainRouting : public Backend, public IPair
 
     void SetUpcomingGates(const std::vector<std::shared_ptr<Circuits::IOperation<double>>> &gates) override
     {
-        upcomingHasDisentangle = RoutingConfig::ContainsDisentanglingOperations(gates);
         midCircuitProjection.reset();
+        // GPU placement uses the physical cap by default. A terminal readout
+        // cannot lower the cost of a later gate, so keep that same cost model
+        // during evolution. QCSim also uses projection-only checkpoint windows
+        // to carry virtual bond estimates into a later suffix.
+        if (this->GetType() == SimulatorType::kGpuSim)
+        {
+            midCircuitProjection = RoutingConfig::ContainsMidCircuitDisentangling(gates, liveUntouched, liveSiteRank);
+            upcomingHasDisentangle = *midCircuitProjection;
+        }
+        else
+            upcomingHasDisentangle = RoutingConfig::ContainsDisentanglingOperations(gates);
         RefreshRoutingSettings(true);
         // A qubit no entangling operation has acted on is a product state, so crossing it costs no bond: the idle
         // sites of a sparse register, and ancillas before their first gate. Taken into account for circuits that
@@ -166,7 +176,8 @@ template <class Backend> class TensorChainRouting : public Backend, public IPair
         // lookahead reads the ranks: with routing off the circuit is not even scanned.
         if (TracksDisentangling() && upcomingHasDisentangle && useOptimalMeetingPosition && (lookaheadDepth != 0 || IsRoutingLookaheadEnabled()))
         {
-            midCircuitProjection = RoutingConfig::ContainsMidCircuitDisentangling(gates, liveUntouched, liveSiteRank);
+            if (!midCircuitProjection)
+                midCircuitProjection = RoutingConfig::ContainsMidCircuitDisentangling(gates, liveUntouched, liveSiteRank);
             if (*midCircuitProjection)
                 StartUntouchedAsProducts();
         }

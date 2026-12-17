@@ -1587,24 +1587,30 @@ committing the label exchange and restores unit trace. On the GPU, MPS
 renormalization resets the estimates to native bond dimensions. The GPU
 MPO backend rejects `2 × SWAP` under its default Kraus completeness check.
 
-`mps_routing_virtual_bonds` defaults to `false`. Setting it to `true` enables
+`mps_routing_virtual_bonds` defaults to automatic selection. Setting it to `true` enables
 bounded estimates above the physical bond cap for initial layout and lookahead
 routing. It does not change the simulator's physical bond limit. Online history
 requires optimized swapping, positive lookahead, and room above the physical cap.
 The virtual limit is at most four times that cap and never exceeds the exact
 central-cut rank. This allows two additional rank doublings without tying the
 heuristic's strength to register size.
-On the QCSim chains, a circuit that holds measurements or resets uses these
-estimates without the option, and its routing model lowers the bond estimates
-at the measured and reset qubits. `mps_routing_virtual_bonds=false` or
-`mps_routing_legacy_cap=true` turns this off. When the circuit measures or
+On QCSim chains, a circuit with measurements or resets uses these estimates
+automatically. The routing model lowers bond estimates at the measured and
+reset qubits. When the circuit measures or
 resets before its end, qubits that no entangling operation has acted on yet
 (idle sites of a sparse register, ancillas before their first gate) are routed
 as the product states they are, and a searched MPS layout replaces index order
-only at a predicted gain of 2 or more. GPU routing does not model measurements
-and resets. A GPU chain applies a controlled gate without routing when its
-control is an isolated computational-basis state; the estimates recorded so
-far carry over such a gate unchanged.
+only at a predicted gain of 2 or more.
+
+On GPU chains, automatic initial placement uses the physical cap. Lookahead
+enables virtual bonds when a measurement or a reset of a potentially entangled
+site precedes another multi-site operation. Terminal readout alone leaves
+the physical cost model in place. A GPU chain can apply a controlled gate
+without routing when its control is an isolated computational-basis state.
+The estimates carry over that gate unchanged.
+
+On both backends, `mps_routing_virtual_bonds=false` or
+`mps_routing_legacy_cap=true` disables automatic virtual bonds.
 
 For an estimated dimension `d` and physical cap `c`, the routing score is
 `min(d,c)^3 * (1 + weight * max(0,d/c - 1))`. The first term models capped

@@ -68,7 +68,7 @@ peak bond dimension on the circuit and gate encoding you intend to run.
 | `disable_optimized_swapping` | `bool` | `False` | Turn off swap-cost and initial qubit-map optimization |
 | `lookahead_depth` | `int` | `-1` | Swap optimization lookahead depth; `-1` uses the default |
 | `mps_routing_strategy` | `str` or `None` | `None` | CPU MPS/MPO routing: `"legacy"` (default) or opt-in `"combined"`. An explicit lookahead overrides it. |
-| `mps_routing_virtual_bonds` | `bool` or `None` | `None` | Opt into bounded virtual-bond routing on QCSim and GPU MPS and MPO; off by default |
+| `mps_routing_virtual_bonds` | `bool` or `None` | `None` | Override automatic virtual-bond routing for QCSim and GPU MPS and MPO. GPU lookahead uses the physical cap for circuits with only terminal readout. |
 | `mps_routing_truncation_weight` | `float` or `None` | `None` | Non-negative overflow penalty relative to capped runtime cost. Default 1; 0 charges runtime alone. |
 | `mps_sampling` | `str` | `"probabilities"` | MPS shot sampling: `"probabilities"` samples without collapsing the state, `"apply_measure"` measures and restores it per shot |
 | `keep_nonzero_singular_values` | `bool` or `None` | `None` | Keep nonzero singular values when selecting numerical rank on native MPS and MPO. Caps and cutoffs still apply. |

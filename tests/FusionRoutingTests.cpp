@@ -916,6 +916,11 @@ template <class Backend> struct HistoryProbe : RecordingImmediate<Backend>
         return this->physicalBondCap;
     }
 
+    bool UsesVirtualBonds() const
+    {
+        return this->virtualBondsEnabled;
+    }
+
     void InvalidateHistory()
     {
         this->InvalidateDummyHistory();
@@ -1542,6 +1547,18 @@ template <class Backend> static void CachedGpuRoutingSettings()
     for (const auto &[key, value] : sim.GetConfigMap())
         replay.Configure(key.c_str(), value.c_str());
     Check(replay.RoutingCap() == 4, "GPU cap changed during configuration replay");
+
+    const auto cx = CF::CreateGate(Kind::kCXGateType, 0, 3);
+    const auto read = CF::CreateMeasurement({{0, 0}, {3, 1}});
+    sim.SetUpcomingGates({cx, read});
+    Check(!sim.UsesVirtualBonds(), "terminal GPU readout changed the routing cost model");
+    sim.SetUpcomingGates({cx, read, cx});
+    Check(sim.UsesVirtualBonds(), "mid-circuit GPU measurement lost automatic virtual routing");
+    sim.Configure("mps_routing_virtual_bonds", "false");
+    Check(!sim.UsesVirtualBonds(), "mid-circuit measurement overrode an explicit physical cap");
+    sim.Configure("mps_routing_virtual_bonds", "true");
+    sim.SetUpcomingGates({cx, read});
+    Check(sim.UsesVirtualBonds(), "terminal measurement overrode explicit virtual routing");
 }
 #endif
 
