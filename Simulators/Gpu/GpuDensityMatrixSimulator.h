@@ -254,35 +254,34 @@ class GpuDensityMatrixSimulator : public ImmediateGpuSimulator
         return true;
     }
 
+    bool SupportsSuperoperators() const override
+    {
+        return densityMatrix && densityMatrix->Extensions().Has(&GpuApi::DMApplySuperoperator);
+    }
+
+    void ApplySuperoperator(const Types::qubits_vector &targets, const Eigen::MatrixXcd &matrix) override
+    {
+        const auto sites = ChannelSites(targets, targets.size());
+        const Eigen::Index dimension = 1 << (2 * sites.size());
+        if (matrix.rows() != dimension || matrix.cols() != dimension || !matrix.allFinite())
+            throw std::invalid_argument("Invalid local superoperator");
+        if (!SupportsSuperoperators())
+            throw std::runtime_error("GPU superoperators require an initialized backend and an updated plugin");
+        RequireGateSuccess(densityMatrix->Extensions().Call(&GpuApi::DMApplySuperoperator, sites.size(), sites.data(),
+                                                       reinterpret_cast<const double *>(matrix.data())), "superoperator");
+        NotifyObservers(targets);
+    }
+
     void ApplyQuantumChannel(const Types::qubits_vector &targets, const QuantumChannel &channel) override
     {
         if (!densityMatrix)
-            throw std::runtime_error("GPU quantum channels require an initialized density matrix or "
-                                     "matrix product operator");
-        if (targets.size() != channel.GetNumberOfQubits() || targets.empty() || targets.size() > 2)
-            throw std::invalid_argument("GPU density matrices and matrix product operators support one- "
-                                        "and two-qubit local channels");
-        std::vector<int> gpuTargets;
-        gpuTargets.reserve(targets.size());
-        for (auto target : targets)
-        {
-            if (target >= nrQubits || std::find(gpuTargets.begin(), gpuTargets.end(), target) != gpuTargets.end())
-                throw std::invalid_argument("Invalid GPU quantum-channel target");
-            gpuTargets.push_back(static_cast<int>(target));
-        }
+            throw std::runtime_error("GPU quantum channels require an initialized backend");
+        const auto sites = ChannelSites(targets, channel.GetNumberOfQubits());
+        if (SupportsSuperoperators())
+            return ApplySuperoperator(targets, channel.Superoperator());
         const auto &kraus = channel.GetKrausOperators();
-        std::vector<double> interleaved;
-        interleaved.reserve(kraus.size() * kraus.front().size() * 2);
-        for (const auto &op : kraus)
-            for (Eigen::Index i = 0; i < op.size(); ++i)
-            {
-                interleaved.push_back(op.data()[i].real());
-                interleaved.push_back(op.data()[i].imag());
-            }
-        const bool applied = densityMatrix->ApplyKraus(gpuTargets, kraus.size(), interleaved.data());
-        if (!applied)
-            throw std::runtime_error("GPU density-matrix/matrix-product-operator channel application "
-                                     "failed");
+        const auto data = PackKraus(kraus);
+        RequireGateSuccess(densityMatrix->ApplyKraus(sites, kraus.size(), data.data()), "quantum channel");
         NotifyObservers(targets);
     }
 
@@ -499,16 +498,24 @@ class GpuDensityMatrixSimulator : public ImmediateGpuSimulator
         return result;
     }
 
+    template <class Matrix> void ApplyUnitary(const Types::qubits_vector &targets, const Matrix &gate)
+    {
+        if (!densityMatrix || !densityMatrix->Extensions().Has(&GpuApi::DMApplyUnitary) || !(NormDeviation(gate) <= kNormDeviationTolerance))
+            return ApplyQuantumChannel(targets, QuantumChannel({gate}));
+        const auto sites = ChannelSites(targets, targets.size());
+        RequireGateSuccess(densityMatrix->Extensions().Call(&GpuApi::DMApplyUnitary, sites.size(), sites.data(),
+                                                           reinterpret_cast<const double *>(gate.data())), "unitary");
+        NotifyObservers(targets);
+    }
+
     void ApplyGenericOneQubitGate(Types::qubit_t qubit, const Eigen::Matrix2cd &gate) override
     {
-        ApplyQuantumChannel({qubit}, QuantumChannel({gate}));
-        return;
+        ApplyUnitary({qubit}, gate);
     }
 
     void ApplyGenericTwoQubitGate(Types::qubit_t qubit0, Types::qubit_t qubit1, const Eigen::Matrix4cd &gate) override
     {
-        ApplyQuantumChannel({qubit0, qubit1}, QuantumChannel({gate}));
-        return;
+        ApplyUnitary({qubit0, qubit1}, gate);
     }
 
     void ApplyP(Types::qubit_t qubit, double lambda) override

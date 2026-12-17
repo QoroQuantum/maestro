@@ -455,38 +455,35 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
         return true;
     }
 
+    bool SupportsSuperoperators() const override
+    {
+        return mpo && mpo->Extensions().Has(&GpuApi::MPOApplySuperoperator);
+    }
+
+    void ApplySuperoperator(const Types::qubits_vector &targets, const Eigen::MatrixXcd &matrix) override
+    {
+        const auto sites = ChannelSites(targets, targets.size());
+        const Eigen::Index dimension = 1 << (2 * sites.size());
+        if (matrix.rows() != dimension || matrix.cols() != dimension || !matrix.allFinite())
+            throw std::invalid_argument("Invalid local superoperator");
+        if (!SupportsSuperoperators())
+            throw std::runtime_error("GPU superoperators require an initialized backend and an updated plugin");
+        InvalidateDummyHistory();
+        RequireGateSuccess(mpo->Extensions().Call(&GpuApi::MPOApplySuperoperator, sites.size(), sites.data(),
+                                                       reinterpret_cast<const double *>(matrix.data())), "superoperator");
+        InvalidateDummyHistory();
+        NotifyObservers(targets);
+    }
+
     void ApplyQuantumChannel(const Types::qubits_vector &targets, const QuantumChannel &channel) override
     {
         if (!mpo)
-            throw std::runtime_error("GPU quantum channels require an initialized density matrix or "
-                                     "matrix product operator");
-        if (targets.size() != channel.GetNumberOfQubits() || targets.empty() || targets.size() > 2)
-            throw std::invalid_argument("GPU density matrices and matrix product operators support one- "
-                                        "and two-qubit local channels");
-        std::vector<int> gpuTargets;
-        gpuTargets.reserve(targets.size());
-        for (auto target : targets)
-        {
-            if (target >= nrQubits || std::find(gpuTargets.begin(), gpuTargets.end(), target) != gpuTargets.end())
-                throw std::invalid_argument("Invalid GPU quantum-channel target");
-            gpuTargets.push_back(static_cast<int>(target));
-        }
+            throw std::runtime_error("GPU quantum channels require an initialized backend");
+        const auto sites = ChannelSites(targets, channel.GetNumberOfQubits());
         const auto &kraus = channel.GetKrausOperators();
-        std::vector<double> interleaved;
-        interleaved.reserve(kraus.size() * kraus.front().size() * 2);
-        for (const auto &op : kraus)
-            for (Eigen::Index i = 0; i < op.size(); ++i)
-            {
-                interleaved.push_back(op.data()[i].real());
-                interleaved.push_back(op.data()[i].imag());
-            }
-        // Native channel/operator application can invoke routing before it
-        // finishes; discard old estimates both before and after that call.
+        const auto data = PackKraus(kraus);
         InvalidateDummyHistory();
-        const bool applied = mpo->ApplyKraus(gpuTargets, kraus.size(), interleaved.data());
-        if (!applied)
-            throw std::runtime_error("GPU density-matrix/matrix-product-operator channel application "
-                                     "failed");
+        RequireGateSuccess(mpo->ApplyKraus(sites, kraus.size(), data.data()), "quantum channel");
         InvalidateDummyHistory();
         NotifyObservers(targets);
     }

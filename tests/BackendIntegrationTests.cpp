@@ -123,6 +123,44 @@ void TensorOptions(SimulatorType backend)
         Check(!clone->GetTensorStatistics().observingCuts, "cut observer still active");
     }
 }
+
+QuantumChannel Damping(double p)
+{
+    Eigen::Matrix2cd stay = Eigen::Matrix2cd::Identity(), jump = Eigen::Matrix2cd::Zero();
+    stay(1, 1) = std::sqrt(1. - p);
+    jump(0, 1) = std::sqrt(p);
+    return QuantumChannel({stay, jump});
+}
+
+void MixedChannels(SimulatorType backend)
+{
+    for (auto method : {Method::kDensityMatrix, Method::kMatrixProductOperator})
+        for (bool fused : {false, true})
+        {
+            auto sim = Create(backend, method, 3, fused);
+            if (fused)
+                sim->Configure("gate_fusion", "true");
+            Check(sim->SupportsSuperoperators(), "superoperators unavailable");
+            sim->ApplyX(2);
+            sim->ApplyQuantumChannel({2}, Damping(.25));
+            sim->ApplyQuantumChannel({2}, Damping(.5));
+            Eigen::Matrix4cd flip = Eigen::Matrix4cd::Identity();
+            flip.col(1).swap(flip.col(3));
+            sim->ApplySuperoperator({2, 0}, QuantumChannel({flip}).Superoperator());
+            Check(std::abs(sim->Probability(5) - .375) < 1.e-5 && std::abs(sim->Probability(0) - .625) < 1.e-5,
+                  "mixed channel order or fusion");
+            bool rejected = false;
+            try
+            {
+                sim->ApplySuperoperator({0, 0}, Eigen::MatrixXcd::Identity(16, 16));
+            }
+            catch (const std::exception &)
+            {
+                rejected = true;
+            }
+            Check(rejected, "duplicate superoperator target accepted");
+        }
+}
 } // namespace
 
 int main(int argc, char **)
@@ -137,6 +175,7 @@ int main(int argc, char **)
         Filters(backend);
         Measurements(backend);
         TensorOptions(backend);
+        MixedChannels(backend);
     }
     catch (const std::exception &e)
     {

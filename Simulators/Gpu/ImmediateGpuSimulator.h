@@ -57,6 +57,27 @@ class ImmediateGpuSimulator : public ISimulator
         return result;
     }
 
+    std::vector<int> ChannelSites(const Types::qubits_vector &targets, size_t width) const
+    {
+        if (targets.size() != width || width == 0 || width > 2 || (width == 2 && targets[0] == targets[1]))
+            throw std::invalid_argument("GPU channels require one or two distinct targets matching the channel width");
+        for (auto q : targets)
+            if (q >= nrQubits || q > std::numeric_limits<int>::max())
+                throw std::invalid_argument("Invalid GPU quantum-channel target");
+        return {targets.begin(), targets.end()};
+    }
+
+    static std::vector<double> PackKraus(const QuantumChannel::KrausOperators &kraus)
+    {
+        std::vector<double> data;
+        for (const auto &matrix : kraus)
+        {
+            const auto *first = reinterpret_cast<const double *>(matrix.data());
+            data.insert(data.end(), first, first + 2 * matrix.size());
+        }
+        return data;
+    }
+
     void RequireGateSuccess(bool applied, const char *gate) const
     {
         if (!applied)
