@@ -520,7 +520,7 @@ NoisyEstimate EstimateNoisy(const RecordCircuitPtr &circuit, const std::vector<s
     }
     // Even an explicit request for several copies of one deterministic
     // result needs only one physical evolution. Report its requested schedule.
-    const size_t noise_realizations = deterministic_tail ? 1 : out.realizations;
+    const size_t noise_realizations = deterministic_tail || CanReusePauliEvolution(config, out.policy) ? 1 : out.realizations;
     const auto start = std::chrono::steady_clock::now();
     const auto deterministic_prefix = terminal ? EstimateDeterministicTerminalPrefix(*terminal, config) : std::nullopt;
     // Whether the executions draw channel branches, shared circuit or not: the noise seed then joins their seeds.
@@ -823,7 +823,7 @@ NoisyFidelityResult NoisyFidelity(const RecordCircuitPtr &circuit, const noise::
     const auto config = ResolveCandidateBackend(requested_config, qubits, probed);
     spare.handle = probed;
     const auto policy = ResolveNoiseRealizations(requested_realizations, noise_model, config, NoiseLayer::kCombined, 100, circuit, true);
-    const size_t noise_realizations = policy.realizations;
+    const size_t noise_realizations = CanReusePauliEvolution(config, policy) ? 1 : policy.realizations;
     auto rng = MakeNoiseRng(config, noise_seed);
     const bool exact = policy.exact_channels;
     // A backend that samples channels from its state draws their branches as
@@ -867,7 +867,7 @@ NoisyFidelityResult NoisyFidelity(const RecordCircuitPtr &circuit, const noise::
     NoisyFidelityResult out;
     out.policy = policy;
     out.time_taken = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    out.realizations = noise_realizations;
+    out.realizations = policy.realizations;
     out.realization_workers = workers;
     double sum = 0, squares = 0;
     for (const double fidelity : fidelities)

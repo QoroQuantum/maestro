@@ -304,6 +304,95 @@ def _propagates_exactly(backend, method):
         owner.destroy_simulator(handle)
 
 
+def test_exact_gpu_pauli_reuses_evolution_for_explicit_realizations():
+    _skip_missing(B.Gpu)
+    if not _propagates_exactly(B.Gpu, S.PauliPropagator):
+        pytest.skip("GPU plugin lacks adjoint channels")
+    config = _config(S.PauliPropagator, B.Gpu, seed=182, precision="double")
+    circuit = QuantumCircuit()
+    circuit.x(0)
+    circuit.measure_all()
+    model = maestro.NoiseModel()
+    model.set_depolarizing(0, .3)
+
+    # Uneven logical batches, with one measurement stream for the ensemble.
+    shots = 257
+    def run(count, rows=False):
+        return circuit.noisy_execute(model, config=config, shots=shots, noise_realizations=count,
+                                     noise_seed=9, return_samples=rows)
+
+    for rows in (False, True):
+        once, repeated = run(None, rows), run(64, rows)
+        assert repeated["noise_evaluation"] == "exact_channels"
+        assert repeated["noise_realizations"] == repeated["noise_realizations_requested"] == 64
+        assert repeated["noise_realizations_policy"] == "explicit"
+        if rows:
+            assert repeated["samples"].shape == (shots, 1)
+            np.testing.assert_array_equal(repeated["samples"], once["samples"])
+        else:
+            assert repeated["counts"] == once["counts"]
+            assert sum(repeated["counts"].values()) == shots
+            assert 0 < repeated["counts"]["0"] < shots
+
+    request = {
+        "schema_version": 2, "operation": "execute",
+        "simulator": {"backend": "gpu", "method": "pauli_propagator", "options": {"precision": "double"}},
+        "execution": {"shots": shots, "seed": 182},
+        "circuit": {"format": "instructions", "num_qubits": 1, "num_clbits": 1, "source": [
+            {"name": "x", "qubits": [0]}, {"name": "measure", "qubits": [0], "clbits": [0]}]},
+        "noise": {"seed": 9, "mode": "pauli", "realizations": 64,
+                  "channels": [{"kind": "depolarizing", "targets": [0], "probability": .3}]},
+    }
+    native = _native_request(request)
+    assert native["ok"], native
+    assert native["noise"]["realizations"] == native["noise"]["requested_realizations"] == 64
+    assert native["counts"] == run(None)["counts"]
+
+    fidelity = circuit.noisy_fidelity(model, noise_realizations=64, config=config, noise_seed=9)
+    assert fidelity["noise_realizations"] == 64
+    assert fidelity["fidelity"] == pytest.approx(.8)
+    assert fidelity["std_error"] == 0.
+    native = _native_request(dict(request, operation="noisy_fidelity", execution={"seed": 182}))
+    assert native["ok"], native
+    assert native["noise"]["realizations"] == 64
+    assert native["fidelity"] == pytest.approx(fidelity["fidelity"])
+    assert native["standard_error"] == 0.
+
+    estimate = circuit.noisy_estimate_montecarlo(["Z"], model, 64, config, noise_seed=9)
+    assert estimate["noise_realizations"] == 64
+    assert estimate["expectation_values"] == pytest.approx([-.6])
+    assert estimate["realization_standard_errors"] == [0.]
+    request.update(operation="estimate", observables=["Z"], execution={"seed": 182})
+    native = _native_request(request)
+    assert native["ok"], native
+    assert native["noise"]["realizations"] == 64
+    assert native["expectation_values"] == pytest.approx(estimate["expectation_values"])
+    assert native["realization_standard_errors"] == [0.]
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_gpu_pauli_keeps_distinct_stochastic_realizations(dynamic):
+    _skip_missing(B.Gpu)
+    if not _propagates_exactly(B.Gpu, S.PauliPropagator):
+        pytest.skip("GPU plugin lacks adjoint channels")
+    config = _config(S.PauliPropagator, B.Gpu, seed=182, precision="double")
+    circuit = QuantumCircuit()
+    model = maestro.NoiseModel()
+    model.set_depolarizing(0, .1)
+    if dynamic:
+        circuit.h(0)
+        circuit.measure([(0, 0)])
+    else:
+        model.set_coherent_rotation(0, 0., .4, 0.)
+    circuit.x(0)
+    result = circuit.full_noise_estimate(["Z" if dynamic else "X"], model, 16, config, noise_seed=9)
+    assert result["noise_evaluation"] == "exact_channels"
+    assert result["stochastic_execution"] == dynamic
+    assert result["stochastic_noise"] != dynamic
+    assert result["noise_realizations"] == 16
+    assert result["realization_standard_errors"][0] > 0.
+
+
 def test_gpu_pauli_checkpoint_reuses_saved_ensemble():
     _skip_missing(B.Gpu)
     if not _propagates_exactly(B.Gpu, S.PauliPropagator):
@@ -322,6 +411,19 @@ def test_gpu_pauli_checkpoint_reuses_saved_ensemble():
     result = checkpoint.execute_suffix(read, shots=256)
     assert result["sampling_strategy"] == "terminal_v1"
     assert len(result["counts"]) == 2 and result["counts"]["00"] == pytest.approx(128, abs=48)
+
+    # Reuse applies to a deterministic noisy suffix and leaves the saved prefix intact.
+    model = maestro.NoiseModel()
+    model.set_depolarizing(0, .3)
+    suffix = QuantumCircuit()
+    suffix.x(0)
+    suffix.measure([(0, 0), (1, 1)])
+    args = dict(shots=257, noise_model=model, noise_seed=37)
+    once = checkpoint.execute_suffix(suffix, **args)
+    grouped = checkpoint.execute_suffix(suffix, noise_realizations=8, **args)
+    assert grouped["noise_realizations"] == 8
+    assert grouped["counts"] == once["counts"]
+    assert checkpoint.execute_suffix(damped, shots=64)["counts"] == {"00": 64}
 
 
 def _execute(circuit, model, entry, backend, method, shots, seed, exact, **options):

@@ -1763,6 +1763,31 @@ BOOST_AUTO_TEST_CASE(NoiseAddAveragesTerminalChannelsWithoutChangingSubsequentDr
     BOOST_CHECK_EQUAL(rows[1], rows[2]);
 }
 
+BOOST_AUTO_TEST_CASE(OnlyDeterministicGpuPauliRealizationsCanShareEvolution)
+{
+    MaestroExecution::SimulatorConfig config;
+    config.simulator_type = Simulators::SimulatorType::kGpuSim;
+    config.simulation_type = Simulators::SimulationType::kPauliPropagator;
+    MaestroExecution::NoiseRealizationPolicy policy;
+    policy.realizations = 64;
+    policy.exact_channels = true;
+    BOOST_CHECK(CanReusePauliEvolution(config, policy));
+    policy.stochastic_noise = true;
+    BOOST_CHECK(!CanReusePauliEvolution(config, policy));
+    policy.stochastic_noise = false;
+    policy.stochastic_execution = true;
+    BOOST_CHECK(!CanReusePauliEvolution(config, policy));
+    policy.stochastic_execution = false;
+    policy.exact_channels = false;
+    BOOST_CHECK(!CanReusePauliEvolution(config, policy));
+    policy.exact_channels = true;
+    config.optimization_candidates.emplace_back(config.simulator_type, config.simulation_type);
+    BOOST_CHECK(!CanReusePauliEvolution(config, policy));
+    config.optimization_candidates.clear();
+    config.simulation_type = Simulators::SimulationType::kMatrixProductState;
+    BOOST_CHECK(!CanReusePauliEvolution(config, policy));
+}
+
 BOOST_AUTO_TEST_CASE(AutomaticNoisePolicyRetainsStochasticLayersAndRecognizesDeterministicOperations)
 {
     MaestroExecution::SimulatorConfig config;
@@ -2180,6 +2205,33 @@ BOOST_AUTO_TEST_CASE(PauliPropagatorExactChannelPolicyFollowsTheCircuit)
     BOOST_CHECK(!InjectsExactChannels(propagator, elsewhere, NoisyCircuits{circuit.get(), gated.get()}));
     BOOST_CHECK(!InjectsExactChannels(propagator, elsewhere, NoisyCircuits{gated.get(), pauli.get()}));
     BOOST_CHECK(InjectsExactChannels(propagator, elsewhere, NoisyCircuits{gated.get(), nested.get()}));
+}
+
+BOOST_AUTO_TEST_CASE(GpuPauliNoiseAddPreservesLogicalStreams)
+{
+    using Backend = Simulators::SimulatorType;
+    using Method = Simulators::SimulationType;
+    if (!Simulators::SimulatorsFactory::IsGpuLibraryAvailable() || !Simulators::EvolvesExactQuantumChannels(Backend::kGpuSim, Method::kPauliPropagator))
+        return;
+
+    auto network = std::make_shared<Network::SimpleDisconnectedNetwork<>>(Types::qubits_vector{1}, std::vector<size_t>{1});
+    network->SetOptimizeSimulator(false);
+    network->CreateSimulator(Backend::kGpuSim, Method::kPauliPropagator);
+    network->Configure("seed", "9");
+    auto circuit = HadamardCircuit();
+    circuit->AddOperation(std::make_shared<Circuits::MeasurementOperation<>>(std::vector<std::pair<Types::qubit_t, size_t>>{{0, 0}}));
+    noise::NoiseModel model;
+    model.set_depolarizing(0, .1);
+    noise::NoiseAdd grouped, separate;
+    grouped.seed(31);
+    separate.seed(31);
+    const auto sample = [&](noise::NoiseAdd &add, int count) { return add.noisy_execute(circuit, network, 0, model, 257, count); };
+    BOOST_CHECK(sample(grouped, 8) == sample(separate, 1));
+    BOOST_CHECK_EQUAL(grouped.last_realization_policy().realizations, 8u);
+    grouped.noisy_estimate_montecarlo(circuit, network, 0, {"Z"}, model, 3);
+    for (int i = 1; i < 11; ++i)
+        sample(separate, 1);
+    BOOST_CHECK(sample(grouped, 1) == sample(separate, 1));
 }
 
 BOOST_AUTO_TEST_CASE(NoiseAddInfersExactChannelsOnThePauliPropagator)

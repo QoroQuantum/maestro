@@ -407,6 +407,14 @@ void TestBatchEstimateRequests(const j::object &capabilities)
     Check(result.at("backend") == "cpu_batched" && Real(result.at("batched_jobs")) < Real(result.at("batched_terms")), "Batch estimate did not reuse cones");
     Check(result.at("seed") == 3, "Missing batch estimate seed");
 
+    auto tuned = batch;
+    tuned["simulator"] = j::object{{"backend", "qcsim"},
+                                   {"method", "matrix_product_state"},
+                                   {"options", j::object{{"tensor_track_peak_bond", false}, {"mps_environment_cache_bytes", 0}}}};
+    const auto tensor = Call(tuned);
+    Check(tensor.at("backend") == "cpu_batched" && tensor.at("expectation_values") == result.at("expectation_values"),
+          "Tensor tuning changed the dense cone results");
+
     auto sweep = batch;
     sweep.erase("circuits");
     sweep["circuit"] = j::object{{"num_qubits", 1}, {"source", "OPENQASM 3.0; input float theta; qubit q; ry(theta) q;"}};

@@ -294,18 +294,15 @@ struct SimulatorConfig
 
     template <class Visitor> void VisitTuningOptions(Visitor visit) const
     {
-        visit("keep_nonzero_singular_values", keep_nonzero_singular_values);
-        visit("tensor_pair_routing", tensor_pair_routing);
-        visit("tensor_track_peak_bond", tensor_track_peak_bond);
-        visit("mps_stage_independent_gates", mps_stage_independent_gates);
-        visit("tensor_cut_statistics", tensor_cut_statistics);
-        visit("mps_use_gram_split", mps_use_gram_split);
-        visit("mps_environment_cache_bytes", mps_environment_cache_bytes);
-        visit("mpo_sparse_sampling", mpo_sparse_sampling);
-        visit("mps_prefix_sampling", mps_prefix_sampling);
-        visit("mps_shot_major_sampling", mps_shot_major_sampling);
-        visit("gpu_tile_qubits", gpu_tile_qubits);
-        visit("jacobi_svd_limit", jacobi_svd_limit);
+        ForEachTuningOption(*this, visit);
+    }
+
+    void ClearTuningOptions()
+    {
+        ForEachTuningOption(*this, [&](const char *key, auto &setting) {
+            setting.reset();
+            native_options.erase(key);
+        });
     }
 
     const char *UnsupportedTuningOption() const
@@ -410,6 +407,22 @@ struct SimulatorConfig
     }
 
   private:
+    template <class Config, class Visitor> static void ForEachTuningOption(Config &config, Visitor visit)
+    {
+        visit("keep_nonzero_singular_values", config.keep_nonzero_singular_values);
+        visit("tensor_pair_routing", config.tensor_pair_routing);
+        visit("tensor_track_peak_bond", config.tensor_track_peak_bond);
+        visit("mps_stage_independent_gates", config.mps_stage_independent_gates);
+        visit("tensor_cut_statistics", config.tensor_cut_statistics);
+        visit("mps_use_gram_split", config.mps_use_gram_split);
+        visit("mps_environment_cache_bytes", config.mps_environment_cache_bytes);
+        visit("mpo_sparse_sampling", config.mpo_sparse_sampling);
+        visit("mps_prefix_sampling", config.mps_prefix_sampling);
+        visit("mps_shot_major_sampling", config.mps_shot_major_sampling);
+        visit("gpu_tile_qubits", config.gpu_tile_qubits);
+        visit("jacobi_svd_limit", config.jacobi_svd_limit);
+    }
+
     // The settings of the two extended stabilizers, as typed fields and as
     // native keys: the range of each value, by the functions the simulators
     // use, and which backend a setting belongs to.

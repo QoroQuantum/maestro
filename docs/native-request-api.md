@@ -961,11 +961,18 @@ exact-channel evolution. Sampled noise or residual coherent/OU/1/f disturbances
 use 64 for execution and 100 for estimation/fidelity. Explicit positive counts
 are honored. `noise.requested_realizations`, `realizations_policy`,
 `stochastic_noise`, and `stochastic_execution` distinguish the request from the
-work performed; finite disturbance sampling is reported even with exact channels.
-Execute divides
-its total shots between realizations; estimator standard errors describe variation
-between realizations, not hardware shot error. Multi-shot reuse stays within each
-injected realization. Injected Pauli/coherent errors remain fixed for that
+work performed. Finite disturbance sampling is reported even with exact channels.
+
+For deterministic exact channels on the GPU Pauli propagator, `noise.realizations`
+reports the logical schedule. Maestro evaluates identical realizations together.
+All shots still draw their own measurement and readout outcomes. For these runs
+an explicit count now uses the same sampling stream as one realization, so seeded
+results can differ from earlier versions. Sampled disturbances and recorded
+mid-circuit branches retain separate batches.
+
+Execute divides its total shots between realizations. Estimator standard errors
+describe variation between realizations. Multi-shot reuse stays within each
+distinct injected realization. Injected Pauli/coherent errors remain fixed for that
 realization. Measurement outcomes and readout flips remain per-shot operations;
 DM/MPO resets are deterministic channels and run once when no recorded
 measurement branch intervenes. Exact channels evolve the density matrix/MPO before

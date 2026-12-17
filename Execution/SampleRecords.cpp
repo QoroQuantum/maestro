@@ -559,8 +559,8 @@ ShotRecords ExecuteNoisy(const RecordCircuitPtr &circuit, const noise::NoiseMode
     }
     if (runtime_circuit)
         policy.realizations = shots;
-    const size_t batches = std::min(shots, policy.realizations);
-    policy.realizations = batches;
+    policy.realizations = std::min(shots, policy.realizations);
+    const size_t batches = CanReusePauliEvolution(config, policy) ? 1 : policy.realizations;
     const size_t base_batch = shots / batches;
     const size_t leftover = shots % batches;
 
@@ -862,7 +862,7 @@ ShotRecords ExecuteNoisy(const RecordCircuitPtr &circuit, const noise::NoiseMode
         std::tie(records.simulator, records.method) = *ran;
     if (reference)
         std::tie(records.simulator, records.method) = std::pair{Simulators::SimulatorType::kQCSim, Simulators::SimulationType::kStabilizer};
-    records.realizations = batches;
+    records.realizations = policy.realizations;
     // Frames draw every shot themselves: the workers sized above for the realizations never ran.
     records.realization_workers = reference || extended ? 0 : workers;
     if (return_samples)

@@ -14,6 +14,27 @@ python tests/gpu_integration_performance.py --case dense --case collapse --case 
 python tests/gpu_integration_performance.py --case noise --case trajectories --case accuracy --repeat 3
 ```
 
+## Plugin deployment
+
+Build and deploy the GPU plugin with the checked scalar measurement changes
+through `be0f95e` before updating Maestro. For a local checkout with an existing
+Release build, run the following command from the Maestro repository.
+
+```sh
+cmake --build ../maestro-gpu-simulators/build --target maestro_gpu_simulators --parallel 4
+```
+
+Restart processes that have already loaded the plugin. On Linux, check the
+path of `libmaestro_gpu_simulators.so` in `/proc/<pid>/maps` after the first
+GPU call. Older plugins still run written-order measurements correctly, but
+can pay the cost of a bulk measurement for every single site. Compare
+`--case collapse` with the same build and both plugins to isolate that cost.
+
+The noise benchmark includes GPU Pauli depolarizing noise with both automatic
+and 64 explicit realizations. Compare those rows with equal shot counts.
+Both should use exact channels on a current plugin. They share the same
+deterministic evolution cost even though they report different schedules.
+
 ## Local comparison
 
 Medians of three runs on one RTX 5090, with GCC 13, Release
@@ -42,6 +63,30 @@ On the 26-qubit FP64 case, explicitly selecting the plugin threshold
 (`gpu_tile_qubits=-1`) took 151.3 ms and explicitly disabling tiling took
 108.7 ms. The latter uses the same path as the new default. Retest both
 overrides with representative circuits before changing defaults on other GPUs.
+
+### Follow-up checks
+
+With the same Release settings and GPU, the six-qubit, 256-shot Pauli
+depolarizing case took 2,273 ms with 64 explicit realizations on Maestro
+`1221b9b`. After sharing deterministic evolution it took 167 ms, compared
+with 172 ms in automatic mode. These are medians of two and four timings,
+respectively, using the same GPU plugin revision. The explicit request
+still reports 64 realizations.
+
+For the MPS comparison, alternate the two builds in both orders with the
+same plugin (`be0f95e`). With fusion off, 256 shots and shuffled pairs, the
+median times over ten runs differed by at most 1.5% for widths 6, 8, 10 and
+12 (depths 5, 5, 7 and 5). With automatic measurement order, measuring the
+last group of five or six sites in the six-qubit collapse benchmark took
+344 and 254 ms for 100 shots, against 402 and 419 ms on `main`. These
+measurements do not establish a general crossover for short chains.
+
+For legacy C calls, reuse a two-qubit QCSim statevector handle and issue
+`SimpleExecute` with 16 shots on a measured Bell pair or `SimpleEstimate`
+with `ZZ` on the unmeasured pair. Include `FreeResult` in the timing. After
+25 warmups, take the median of seven groups of 500 calls. In three launches
+per build, the median per-call times on `main` were 82 and 72 µs. The
+corresponding times after skipping absent settings were 87 and 76 µs.
 
 ### Damping and setup costs
 

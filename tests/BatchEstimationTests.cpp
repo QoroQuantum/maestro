@@ -242,7 +242,14 @@ void TestRandomCircuits()
     // MPS configuration runs the same cones.
     auto mps = config;
     mps.simulation_type = Simulators::SimulationType::kMatrixProductState;
-    RequireClose(MaestroExecution::EstimateCircuitBatch(circuits, terms, mps, {"cones"}).values, batch.values, 1e-8, "MPS configuration differs");
+    mps.mps_use_gram_split = false;
+    mps.native_options["tensor_pair_routing"] = "bond_cost";
+    mps.SetMpsFusionBranchRelease(true);
+    const auto cones = MaestroExecution::EstimateCircuitBatch(circuits, terms, mps, {"cones"});
+    Require(cones.batched_jobs > 0, "Forced MPS cone workers were skipped");
+    RequireClose(cones.values, batch.values, 1e-8, "MPS configuration differs");
+    Require(mps.mps_use_gram_split == false && mps.native_options.at("tensor_pair_routing") == "bond_cost" && mps.MpsFusionBranchRelease(),
+            "Cone execution cleared the caller's MPS options");
 }
 
 void TestQaoa()

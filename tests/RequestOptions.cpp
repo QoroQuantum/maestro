@@ -930,8 +930,13 @@ void TestFusionPublicInterfaces()
               "Legacy tensor settings were ignored");
         Check(!tune(R"({"tensor_cut_statistics":"true"})") && !tune(R"({"mps_environment_cache_bytes":-1})") && !tune(R"({"gpu_tile_qubits":0})"),
               "Legacy tuning accepted an invalid type, range or backend");
-        char *untuned = tune("{}");
-        Check(untuned && network->GetSimulator()->GetConfiguration("tensor_cut_statistics").empty(), "Legacy tuning leaked across calls");
+        network->GetSimulator()->Configure("tensor_track_peak_bond", "false");
+        char *untuned = tune(R"({"tensor_pair_routing":null})");
+        Check(untuned && network->GetSimulator()->GetConfiguration("tensor_cut_statistics").empty() &&
+                  network->GetSimulator()->GetConfiguration("tensor_pair_routing").empty() &&
+                  network->GetSimulator()->GetConfiguration("mps_environment_cache_bytes").empty() &&
+                  network->GetSimulator()->GetConfiguration("tensor_track_peak_bond").empty(),
+              "Legacy tuning leaked across calls");
         FreeResult(untuned);
         network->AddOptimizationSimulator(Simulators::SimulatorType::kQCSim, Simulators::SimulationType::kStabilizer);
         Check(!tune(settings), "Legacy tuning accepted an incompatible candidate");

@@ -53,6 +53,12 @@ realization for deterministic density-matrix/MPO evolution, and for Pauli-type
 noise on the QCSim or current GPU Pauli propagator (see {ref}`py_noise_cptp`). Sampled noise
 normally uses 64 realizations for execution and 100 for estimation/fidelity.
 A positive count sets the number of shared realizations up to `shots`.
+On the GPU Pauli propagator, identical deterministic exact-channel realizations
+share one evaluation. The result still reports the scheduled count. All shots
+sample the ensemble using the same stream as a single realization, so seeded
+counts and rows can differ from previous versions. Sampled disturbances and
+mid-circuit branching keep their separate batches.
+
 When all the noise can be drawn as the circuit runs and a channel needs the
 quantum state, every shot has its own trajectory. For example, with T1 damping
 on a current GPU statevector or MPS plugin, 2,000 shots and

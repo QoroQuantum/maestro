@@ -87,6 +87,7 @@ def noise(args):
     model.set_all_depolarizing(6, .015)
     for method in (SV, MPS, PP):
         measure(args, "depolarizing", 6, config(method), layers(6, 2), args.shots or 256, model)
+    measure(args, "depolarizing", 6, config(PP), layers(6, 2), args.shots or 256, model, 64)
 
 
 def trajectories(args):
@@ -125,7 +126,7 @@ def accuracy(args):
 def collapse(args):
     for method in (SV, MPS, DM, MPO):
         for order in ("auto", "written"):
-            for final in (1, 2, 6):
+            for final in (1, 2, 5, 6):
                 circuit = QuantumCircuit()
                 for q in range(6):
                     circuit.ry(q, 1.3 + .06 * q)

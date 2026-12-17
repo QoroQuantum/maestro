@@ -21,6 +21,7 @@
 
 #include "Json.h"
 
+#include <array>
 #include <memory>
 #include <mutex>
 
@@ -336,11 +337,16 @@ static bool ConfigureLegacyTuning(Network::INetwork<> &network, const boost::jso
         const auto simulator = network.GetSimulator();
         const auto &candidates = network.GetSimulatorsSet();
         std::vector<std::pair<const char *, std::string>> settings;
+        std::array<const char *, std::size(Simulators::kTuningOptions)> unset;
+        size_t count = 0;
         for (const auto &option : Simulators::kTuningOptions)
         {
             const auto *value = config.is_object() ? config.as_object().if_contains(option.name) : nullptr;
             if (!value || value->is_null())
+            {
+                unset[count++] = option.name;
                 continue;
+            }
             if (network.GetOptimizeSimulator() && !candidates.empty())
             {
                 if (!std::all_of(candidates.begin(), candidates.end(),
@@ -357,9 +363,8 @@ static bool ConfigureLegacyTuning(Network::INetwork<> &network, const boost::jso
             option.Validate(text);
             settings.emplace_back(option.name, std::move(text));
         }
-        for (const auto &option : Simulators::kTuningOptions)
-            if (!config.is_object() || !config.as_object().contains(option.name) || config.at(option.name).is_null())
-                network.RemoveConfiguration(option.name);
+        for (size_t i = 0; i < count; ++i)
+            network.RemoveConfiguration(unset[i]);
         if (!settings.empty())
         {
             configured = true;

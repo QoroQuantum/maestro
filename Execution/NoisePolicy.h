@@ -465,6 +465,15 @@ struct NoiseRealizationPolicy
     Circuits::ChainOrder chain_order = Circuits::ChainOrder::kNone;
 };
 
+// A deterministic GPU Pauli propagation gives every logical realization the
+// same ensemble. Evaluate it once, drawing all requested shots from it.
+// Sampled noise, dynamic circuits and backend selection keep their own runs.
+inline bool CanReusePauliEvolution(const SimulatorConfig &config, const NoiseRealizationPolicy &policy)
+{
+    return policy.exact_channels && !policy.stochastic_noise && !policy.stochastic_execution && !HasCandidateList(config) &&
+           config.simulator_type == Simulators::SimulatorType::kGpuSim && config.simulation_type == Simulators::SimulationType::kPauliPropagator;
+}
+
 // Explicit counts keep their meaning. Auto uses one prepared mixed state only
 // when injection is deterministic; estimates must also average circuit branches.
 // Counts already sample those branches in their ordinary per-shot execution.

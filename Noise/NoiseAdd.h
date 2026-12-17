@@ -374,8 +374,9 @@ class NoiseAdd
         return candidates.front();
     }
 
-    MaestroExecution::NoiseRealizationPolicy ResolvePolicy(const CircuitPtr &circuit, const NetworkPtr &network, const NoiseModel &model,
-                                                           std::optional<int> requested, Layer layer, bool estimation)
+    // Record the logical schedule and return the number of physical batches.
+    int ResolveBatches(const CircuitPtr &circuit, const NetworkPtr &network, const NoiseModel &model, std::optional<int> requested, Layer layer,
+                       std::optional<int> shots = std::nullopt)
     {
         if (requested && *requested <= 0)
             throw std::invalid_argument("noise_realizations must be positive");
@@ -384,9 +385,12 @@ class NoiseAdd
             config.native_options = simulator->GetExplicitConfigMap();
         // Only a simple network runs the channel instructions a realization
         // may keep for a backend that samples them (IsSimpleNetwork).
-        return MaestroExecution::ResolveNoiseRealizations(requested ? std::optional<size_t>(static_cast<size_t>(*requested)) : std::nullopt, model, config,
-                                                          EstimationLayer(layer), estimation ? 100 : 64, circuit, estimation, exact_channels_override, true,
-                                                          IsSimpleNetwork(*network));
+        const bool simple = IsSimpleNetwork(*network);
+        last_policy = MaestroExecution::ResolveNoiseRealizations(requested, model, config, EstimationLayer(layer), shots ? 64 : 100, circuit, !shots,
+                                                                 exact_channels_override, true, simple);
+        if (shots)
+            last_policy.realizations = std::min(static_cast<size_t>(*shots), last_policy.realizations);
+        return simple && MaestroExecution::CanReusePauliEvolution(config, last_policy) ? 1 : static_cast<int>(last_policy.realizations);
     }
 
     struct ExecutionContext
@@ -546,7 +550,7 @@ class NoiseAdd
         // A sparse path-integral register has no size bound for RealizationWorkers.
         if (backend->second != Method::kStatevector && backend->second != Method::kDensityMatrix && backend->second != Method::kMatrixProductOperator)
             return false;
-        // As the realizations are built (ResolvePolicy): channels stay for the
+        // As the realizations are built (ResolveBatches): channels stay for the
         // backend to draw only on a simple network.
         const bool runtime_channels = IsSimpleNetwork(*network) && Simulators::SamplesQuantumChannels(backend->first, backend->second);
         return !circuit->HasOpsAfterMeasurementsWith(MaestroExecution::InjectedChannelDraws(runtime_channels),
@@ -875,12 +879,10 @@ class NoiseAdd
             throw std::invalid_argument("noise_realizations must be positive");
         if (!network || !circuit || shots == 0)
             return {};
-        last_policy = ResolvePolicy(circuit, network, nm, requested_realizations, layer, false);
+        const int batches = ResolveBatches(circuit, network, nm, requested_realizations, layer, shots);
         const ScopedChannels channels(exact_channels, last_policy.exact_channels);
         if (layer != Layer::Coherent)
             WarnThermalApproximation(nm, *circuit, last_policy.runtime_channels);
-        const int batches = static_cast<int>(std::min(static_cast<size_t>(shots), last_policy.realizations));
-        last_policy.realizations = static_cast<size_t>(batches);
         if (auto counts = FrameCounts(circuit, network, host, nm, shots, batches, layer))
             return std::move(*counts);
         auto execution = PrepareExecution(network);
@@ -949,6 +951,9 @@ class NoiseAdd
             for (const auto &entry : counts)
                 combined[entry.first] += entry.second;
         }
+        // Preserve the starting stream of the next call on this NoiseAdd.
+        if (last_policy.realizations > static_cast<size_t>(batches) && ExecutionSeed(execution, draws))
+            next_simulator_stream += last_policy.realizations - batches;
         // A network that did not simulate (no simulator) returned no counts.
         if (!combined.empty())
             last_record = Describe(*execution.network);
@@ -963,8 +968,7 @@ class NoiseAdd
             throw std::invalid_argument("noise_realizations must be positive");
         if (!network || !circuit || paulis.empty())
             return {};
-        last_policy = ResolvePolicy(circuit, network, nm, requested_realizations, layer, true);
-        const int realizations = static_cast<int>(last_policy.realizations);
+        const int realizations = ResolveBatches(circuit, network, nm, requested_realizations, layer);
         const ScopedChannels channels(exact_channels, last_policy.exact_channels);
         if (layer != Layer::Coherent)
             WarnThermalApproximation(nm, *circuit, last_policy.runtime_channels);
@@ -1087,6 +1091,8 @@ class NoiseAdd
             for (size_t i = 0; i < values.size(); ++i)
                 values[i] += sample[i];
         }
+        if (last_policy.realizations > static_cast<size_t>(realizations) && ExecutionSeed(execution, draws))
+            next_simulator_stream += last_policy.realizations - realizations;
         means();
         // Planning may resolve every observable without running the network.
         if (ran)

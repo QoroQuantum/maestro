@@ -1974,7 +1974,7 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
         const auto exact_prefix = terminal ? EstimateDeterministicTerminalPrefix(*terminal, config) : std::nullopt;
         const bool deterministic_tail = terminal && !stochastic_prefix;
         const size_t scheduled = noise.enabled && noise.mode != "analytical" ? noise.realizations : stochastic_prefix ? kMeasurementTrajectories : 1;
-        const size_t realizations = deterministic_tail ? 1 : scheduled;
+        const size_t realizations = deterministic_tail || CanReusePauliEvolution(config, noise.policy) ? 1 : scheduled;
         size_t largest = 0, clusters = 0, total_qubits = 0, total_clusters = 0;
         double reduction_time = 0;
         bool reduced = false;
@@ -2153,7 +2153,7 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
                             {"basis_order", "qubit_0_least_significant"}};
         if (noise.enabled)
         {
-            auto info = NoiseMetadata(noise, deterministic_tail ? noise.requested_realizations.value_or(1) : realizations);
+            auto info = NoiseMetadata(noise, deterministic_tail ? noise.requested_realizations.value_or(1) : scheduled);
             if (deterministic_tail)
             {
                 info["evaluation"] = "terminal_channels";
@@ -2180,7 +2180,7 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
         // Noise the backend draws as the circuit runs: one circuit for every shot (SharedRuntimeCircuit).
         CircuitPtr first_realization;
         const CircuitPtr runtime_circuit = SharedRuntimeCircuit(plan, noise, rng, first_realization);
-        const size_t batches = runtime_circuit ? 1 : realizations;
+        const size_t batches = runtime_circuit || CanReusePauliEvolution(config, noise.policy) ? 1 : realizations;
         RuntimeDraws reduction_draws = DrawsChannels(plan, noise, runtime_circuit, first_realization);
         size_t largest = 0, components = 0;
         for (size_t r = 0; r < batches; ++r)
@@ -2190,7 +2190,7 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
             auto local_config = config;
             local_config.seed = runtime_circuit ? RuntimeNoiseSeed(*config.seed, noise.seed)
                                                 : Simulators::IState::DeriveSeed(ExecutionSeed(*config.seed, noise, reduction_draws), r);
-            last = SampleCircuit(noisy, local_config, runtime_circuit ? shots : shots / realizations + (r < shots % realizations));
+            last = SampleCircuit(noisy, local_config, shots / batches + (r < shots % batches));
             largest = std::max(largest, last.largest_component);
             components = std::max(components, last.components);
             for (const auto &[outcome, count] : last.counts)
@@ -2249,6 +2249,13 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
     size_t realizations = noise.enabled && noise.mode != "analytical" ? noise.realizations : stochastic_estimation ? kMeasurementTrajectories : 1;
     if (operation == "execute" || operation == "checkpoint_batch")
         realizations = std::min(realizations, shots);
+    // Keep the logical schedule in metadata when repeated exact evaluations
+    // share one evolution. Checkpoint suffixes are checked separately below.
+    const size_t scheduled = realizations;
+    const bool reuse_pauli = CanReusePauliEvolution(config, noise.policy);
+    const bool shared_evolution = reuse_pauli && (operation == "execute" || operation == "noisy_fidelity");
+    if (shared_evolution)
+        realizations = 1;
     size_t realization_workers = 1;
     std::optional<ShotRecords> terminal_counts;
     if (operation == "execute")
@@ -2685,10 +2692,11 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
                 simulator->SetSeed(Simulators::IState::DeriveSeed(suffix_seed, outputs.size()));
             // The lookahead follows the suffix's two-qubit gates, which its noise realizations share: resolved once.
             context.network->PrepareCheckpointRouting(simulator, suffix.circuit, false);
-            for (size_t r = 0; r < samples; ++r)
+            const size_t batches = reuse_pauli && !stochastic_suffix ? 1 : samples;
+            for (size_t r = 0; r < batches; ++r)
             {
                 const auto noisy = runtime_suffix ? runtime_suffix : r == 0 ? first_sample : Inject(suffixPlan, noise, rng);
-                const size_t repetitions = shots / samples + (r < shots % samples ? 1 : 0);
+                const size_t repetitions = shots / batches + (r < shots % batches ? 1 : 0);
                 simulator->RestoreState();
                 simulator->SetGatesCounter(0);
                 simulator->SetUpcomingGatesThroughFlush(noisy->GetOperations());
@@ -2856,7 +2864,7 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
     result["count_order"] = "classical_bit_0_first";
     result["basis_order"] = "qubit_0_least_significant";
     if (noise.enabled)
-        result["noise"] = NoiseMetadata(noise, realizations);
+        result["noise"] = NoiseMetadata(noise, shared_evolution ? scheduled : realizations);
     Require(json::serialize(result).size() <= MaxResultBytes, "Result exceeds native result limit");
     return result;
 }

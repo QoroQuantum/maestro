@@ -1497,6 +1497,16 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
                 return;
         }
 
+        // Reused handles reset every omitted tuning option. The network can
+        // hold options for other candidates, but only an applicable option
+        // can also have been set directly on this simulator.
+        if (const auto *option = Simulators::FindTuningOption(key))
+        {
+            if (!configuration.GetConfigMap().count(key) &&
+                (!simulator || !option->Applies(simulator->GetType(), simulator->GetSimulationType()) || !simulator->GetExplicitConfigMap().count(key)))
+                return;
+        }
+
         // Settings made directly on the simulator survive the re-creation: it
         // gets them from the network's configuration.
         configuration = EffectiveConfiguration();
