@@ -274,15 +274,14 @@ def test_matrix_product_state_stays_normalized_after_a_non_unitary_matrix(backen
     finally:
         owner.destroy_simulator(handle)
 
-    # A register too wide to list keeps its total, and Aer its marginals of a qubit.
+    # Both chains can read one site even when the full distribution is too large.
     handle, sim = make(40 if backend_name == "QCSim" else 70)
     try:
         sim.ApplyX(5)
         sim.ApplyGenericOneQubitGate(0, [[1, 0], [0, 0]])
         assert sim.Probability(32) == pytest.approx(1.0)
         assert sim.MarginalProbabilities([]) == pytest.approx([1.0])
-        if backend_name == "QiskitAer":
-            assert sim.MarginalProbabilities([5]) == pytest.approx([0.0, 1.0])
+        assert sim.MarginalProbabilities([5]) == pytest.approx([0.0, 1.0])
     finally:
         owner.destroy_simulator(handle)
 
@@ -298,8 +297,10 @@ def test_marginal_too_wide_to_list_raises_value_error():
     try:
         sim.AllocateQubits(40)
         sim.InitializeSimulator()
+        assert sim.MarginalProbabilities([0]) == pytest.approx([1.0, 0.0])
+        assert sim.tensor_statistics()["squared_norm"] == pytest.approx(1.0)
         with pytest.raises(ValueError):
-            sim.MarginalProbabilities([0])
+            sim.MarginalProbabilities(list(range(40)))
         assert sim.MarginalProbabilities([]) == pytest.approx([1.0])
     finally:
         owner.destroy_simulator(handle)

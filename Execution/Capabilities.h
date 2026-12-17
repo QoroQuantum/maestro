@@ -237,7 +237,7 @@ inline json::object NativeCapabilities(const std::set<std::string> &operations)
                                          {"generalized_amplitude_damping", "gamma excited_population"},
                                          {"thermal_relaxation", "duration t1 t2 excited_population"}}},
         {"channel_evaluation",
-         "Mixed-state methods and the QCSim pauli_propagator apply kraus, pauli_channel and channel instructions exactly; "
+         "Mixed-state methods and channel-capable Pauli propagators apply kraus, pauli_channel and channel instructions exactly; "
          "statevector, matrix_product_state and QCSim path_integral sample them from their state, one branch each time the circuit runs; the "
          "other pure-state methods draw them per noise realization, need a trajectory noise block (whose channels may then "
          "be omitted) and take only factors whose branches need no state"}};
@@ -252,15 +252,23 @@ inline json::object NativeCapabilities(const std::set<std::string> &operations)
     const json::object mixedStateQueries{{"operations", json::array{"density_matrix_overlap", "fidelity_with_statevector"}},
                                          {"supported_configurations", Configurations([](const auto &config) { return MixedStateQueryApplies(config); })},
                                          {"max_target_statevector_qubits", MaxTargetStatevectorQubits}};
-    // Exact noise needs exact channels, not a density matrix to read back:
-    // the QCSim Pauli propagator is included.
-    const auto exactConfigurations = Configurations([](const auto &config) { return ExactNoiseApplies(config); });
+    // Discovery describes supported requests without loading a plugin. Planning
+    // checks the installed plugin before assuming deterministic resets or Kraus draws.
+    const auto exact = [](const auto &config) {
+        return (config.simulator_type == Backend::kGpuSim && config.simulation_type == Method::kPauliPropagator) || ExactNoiseApplies(config);
+    };
+    const auto sampled = [](const auto &config) {
+        return (config.simulator_type == Backend::kGpuSim &&
+                (config.simulation_type == Method::kStatevector || config.simulation_type == Method::kMatrixProductState)) ||
+               SamplesQuantumChannels(config);
+    };
+    const auto exactConfigurations = Configurations(exact);
     // The noise block: how realization counts resolve and what is reported.
     const json::object noise{
         {"modes", json::array{"combined", "pauli", "coherent", "analytical"}},
         {"evaluations", json::array{"auto", "exact", "trajectories"}},
         {"exact_configurations", exactConfigurations},
-        {"sampled_channel_configurations", Configurations([](const auto &config) { return SamplesQuantumChannels(config); })},
+        {"sampled_channel_configurations", Configurations(sampled)},
         {"realizations",
          json::object{
              {"accepts", json::array{"positive_integer", "null", "auto"}},
@@ -306,7 +314,7 @@ inline json::object NativeCapabilities(const std::set<std::string> &operations)
              json::object{
                  {"execution_modes", json::array{"auto", "cones", "whole"}}, {"max_rows", 256}, {"parameter_sets", true}, {"per_circuit_observables", true}}},
             {"noisy_fidelity", noisyFidelity},
-            {"noisy_prob", json::object{{"supported_configurations", Configurations(SomeBackendHoldsQuantumChannels)},
+            {"noisy_prob", json::object{{"supported_configurations", Configurations([&](const auto &config) { return exact(config) || sampled(config); })},
                                         {"modes", json::array{"combined", "pauli", "coherent"}},
                                         {"evaluations", json::array{"deterministic", "trajectory_average"}},
                                         {"readout_approximation", "first_order_readout"},

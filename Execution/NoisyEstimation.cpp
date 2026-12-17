@@ -497,7 +497,7 @@ NoisyEstimate EstimateNoisy(const RecordCircuitPtr &circuit, const std::vector<s
     const auto clean = circuit->RemoveEndMeasurements();
     const bool exact = out.policy.exact_channels;
     if (exact && SamplesQuantumChannels(config))
-        throw std::invalid_argument("Exact noise requires a density-matrix or MPO backend, or the QCSim Pauli propagator: this backend takes a "
+        throw std::invalid_argument("Exact noise requires a density-matrix or MPO backend, or a channel-capable Pauli propagator: this backend takes a "
                                     "channel as one sampled trajectory");
     const noise::NoiseInjectionPlan plan(clean, noise_model, out.policy.runtime_channels, out.policy.chain_order);
     // A backend that samples channels draws all the noise as each realization

@@ -325,7 +325,7 @@ def test_pauli_propagator_prefix_noise_is_exact_or_refused():
     relaxing.set_t1(0, 0.1)
     with pytest.raises(ValueError, match="Pauli propagator samples relaxation"):
         maestro.PrefixCheckpointedSimulator(prefix, 2, config, relaxing)
-    with pytest.raises(ValueError, match="density-matrix or MPO backend or on the QCSim Pauli propagator"):
+    with pytest.raises(ValueError, match="density-matrix or MPO backend or on a channel-capable Pauli propagator"):
         statevector = maestro.SimulatorConfig(simulation_type=maestro.SimulationType.Statevector, fixed_backend=True, seed=3)
         maestro.PrefixCheckpointedSimulator(prefix, 2, statevector, pauli)
 

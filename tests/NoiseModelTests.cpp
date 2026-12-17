@@ -1917,8 +1917,8 @@ BOOST_AUTO_TEST_CASE(PauliPropagatorExactChannelPolicyFollowsTheModel)
     BOOST_CHECK(Simulators::EvolvesExactQuantumChannels(Backend::kQCSim, Method::kPauliPropagator));
     BOOST_CHECK(Simulators::EvolvesExactQuantumChannels(Backend::kQCSim, Method::kDensityMatrix));
     BOOST_CHECK(Simulators::EvolvesExactQuantumChannels(Backend::kGpuSim, Method::kMatrixProductOperator));
-    // The GPU propagator still measures and flips on reset.
-    BOOST_CHECK(!Simulators::EvolvesExactQuantumChannels(Backend::kGpuSim, Method::kPauliPropagator));
+    // Older plugins still measure and flip on reset. Planning must match the installed plugin.
+    const bool gpuExact = Simulators::EvolvesExactQuantumChannels(Backend::kGpuSim, Method::kPauliPropagator);
     BOOST_CHECK(!Simulators::EvolvesExactQuantumChannels(Backend::kQCSim, Method::kStatevector));
     BOOST_CHECK(!Simulators::EvolvesExactQuantumChannels(Backend::kCompositeQCSim, Method::kStatevector));
 
@@ -1933,8 +1933,8 @@ BOOST_AUTO_TEST_CASE(PauliPropagatorExactChannelPolicyFollowsTheModel)
     BOOST_CHECK(MaestroExecution::HasEnsembleState(propagator));
     BOOST_CHECK(MaestroExecution::MayRunPauliPropagator(propagator));
     BOOST_CHECK(!MaestroExecution::MayRunPauliPropagator(density));
-    BOOST_CHECK(!MaestroExecution::UsesExactQuantumChannels(gpu));
-    BOOST_CHECK(!MaestroExecution::HasEnsembleState(gpu));
+    BOOST_CHECK_EQUAL(MaestroExecution::UsesExactQuantumChannels(gpu), gpuExact);
+    BOOST_CHECK_EQUAL(MaestroExecution::HasEnsembleState(gpu), gpuExact);
     auto mixed = propagator;
     mixed.fixed_backend = false;
     mixed.optimization_candidates = {{Backend::kQCSim, Method::kPauliPropagator}, {Backend::kQCSim, Method::kDensityMatrix}};
@@ -1953,7 +1953,7 @@ BOOST_AUTO_TEST_CASE(PauliPropagatorExactChannelPolicyFollowsTheModel)
     BOOST_CHECK(pauli.exact_channels_are_pauli_diagonal());
     BOOST_CHECK(MaestroExecution::InjectsExactChannels(propagator, pauli));
     BOOST_CHECK(MaestroExecution::InjectsExactChannels(density, pauli));
-    BOOST_CHECK(!MaestroExecution::InjectsExactChannels(gpu, pauli));
+    BOOST_CHECK_EQUAL(MaestroExecution::InjectsExactChannels(gpu, pauli), gpuExact);
 
     // Relaxation with a finite T1 is not diagonal, however it is configured.
     noise::NoiseModel thermal, t1, idle;
@@ -2073,7 +2073,7 @@ BOOST_AUTO_TEST_CASE(PauliPropagatorExactChannelPolicyFollowsTheModel)
     circuit->AddOperation(std::make_shared<Circuits::Reset<>>(Types::qubits_vector{0}));
     circuit->AddOperation(std::make_shared<Circuits::MeasurementOperation<>>(std::vector<std::pair<Types::qubit_t, size_t>>{{0, 0}, {1, 1}}));
     BOOST_CHECK(!MaestroExecution::HasStochasticEvolution(circuit, MaestroExecution::UsesExactQuantumChannels(propagator)));
-    BOOST_CHECK(MaestroExecution::HasStochasticEvolution(circuit, MaestroExecution::UsesExactQuantumChannels(gpu)));
+    BOOST_CHECK_EQUAL(MaestroExecution::HasStochasticEvolution(circuit, MaestroExecution::UsesExactQuantumChannels(gpu)), !gpuExact);
     BOOST_CHECK(!circuit->HasOpsAfterMeasurements(MakeSimulator(Method::kPauliPropagator, 2)->SupportsQuantumChannels()));
 }
 

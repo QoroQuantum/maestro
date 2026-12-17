@@ -495,6 +495,8 @@ class GpuPauliPropagator
 
     bool ApplyU(int qubit, double theta, double phi, double lambda, double gamma = 0.0)
     {
+        if (lib && obj && Extensions().Has(&GpuApi::PauliPropApplyU))
+            return Extensions().Call(&GpuApi::PauliPropApplyU, qubit, theta, phi, lambda, gamma);
         return RecordComposite({qubit}, {theta, phi, lambda, gamma}, [&] {
             if (!ApplyRZ(qubit, lambda))
                 return false;
@@ -509,6 +511,8 @@ class GpuPauliPropagator
 
     bool ApplyCH(int controlQubit, int targetQubit)
     {
+        if (lib && obj && Extensions().Has(&GpuApi::PauliPropApplyCH))
+            return Extensions().Call(&GpuApi::PauliPropApplyCH, controlQubit, targetQubit);
         return RecordComposite({controlQubit, targetQubit}, {}, [&] {
             if (!ApplyH(targetQubit))
                 return false;
@@ -539,6 +543,8 @@ class GpuPauliPropagator
 
     bool ApplyCU(int controlQubit, int targetQubit, double theta, double phi, double lambda, double gamma = 0.0)
     {
+        if (lib && obj && Extensions().Has(&GpuApi::PauliPropApplyCU))
+            return Extensions().Call(&GpuApi::PauliPropApplyCU, controlQubit, targetQubit, theta, phi, lambda, gamma);
         return RecordComposite({controlQubit, targetQubit}, {theta, phi, lambda, gamma}, [&] {
             if (gamma != 0.0)
             {
@@ -565,6 +571,8 @@ class GpuPauliPropagator
 
     bool ApplyCRX(int controlQubit, int targetQubit, double angle)
     {
+        if (lib && obj && Extensions().Has(&GpuApi::PauliPropApplyCRX))
+            return Extensions().Call(&GpuApi::PauliPropApplyCRX, controlQubit, targetQubit, angle);
         return RecordComposite({controlQubit, targetQubit}, {angle}, [&] {
             const double halfAngle = angle * 0.5;
             if (!ApplyH(targetQubit))
@@ -585,6 +593,8 @@ class GpuPauliPropagator
 
     bool ApplyCRY(int controlQubit, int targetQubit, double angle)
     {
+        if (lib && obj && Extensions().Has(&GpuApi::PauliPropApplyCRY))
+            return Extensions().Call(&GpuApi::PauliPropApplyCRY, controlQubit, targetQubit, angle);
         return RecordComposite({controlQubit, targetQubit}, {angle}, [&] {
             const double halfAngle = angle * 0.5;
             if (!ApplyRY(targetQubit, halfAngle))
@@ -601,6 +611,8 @@ class GpuPauliPropagator
 
     bool ApplyCRZ(int controlQubit, int targetQubit, double angle)
     {
+        if (lib && obj && Extensions().Has(&GpuApi::PauliPropApplyCRZ))
+            return Extensions().Call(&GpuApi::PauliPropApplyCRZ, controlQubit, targetQubit, angle);
         return RecordComposite({controlQubit, targetQubit}, {angle}, [&] {
             const double halfAngle = angle * 0.5;
             if (!ApplyRZ(targetQubit, halfAngle))
@@ -617,6 +629,8 @@ class GpuPauliPropagator
 
     bool ApplyCP(int controlQubit, int targetQubit, double lambda)
     {
+        if (lib && obj && Extensions().Has(&GpuApi::PauliPropApplyCP))
+            return Extensions().Call(&GpuApi::PauliPropApplyCP, controlQubit, targetQubit, lambda);
         return RecordComposite({controlQubit, targetQubit}, {lambda}, [&] {
             const double halfAngle = lambda * 0.5;
             if (!ApplyP(controlQubit, halfAngle))
@@ -672,6 +686,8 @@ class GpuPauliPropagator
 
     bool ApplyCSX(int controlQubit, int targetQubit)
     {
+        if (lib && obj && Extensions().Has(&GpuApi::PauliPropApplyCSX))
+            return Extensions().Call(&GpuApi::PauliPropApplyCSX, controlQubit, targetQubit);
         return RecordComposite({controlQubit, targetQubit}, {}, [&] {
             if (!ApplyH(targetQubit))
                 return false;
@@ -686,6 +702,8 @@ class GpuPauliPropagator
 
     bool ApplyCSXDAG(int controlQubit, int targetQubit)
     {
+        if (lib && obj && Extensions().Has(&GpuApi::PauliPropApplyCSXDG))
+            return Extensions().Call(&GpuApi::PauliPropApplyCSXDG, controlQubit, targetQubit);
         return RecordComposite({controlQubit, targetQubit}, {}, [&] {
             if (!ApplyH(targetQubit))
                 return false;

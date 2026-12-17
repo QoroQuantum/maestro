@@ -545,7 +545,7 @@ ShotRecords ExecuteNoisy(const RecordCircuitPtr &circuit, const noise::NoiseMode
     const NoiseLayer layer = options.layer;
     auto rng = MakeNoiseRng(config, noise_seed);
     if (exact && SamplesQuantumChannels(config))
-        throw std::invalid_argument("Exact noise requires a density-matrix or MPO backend, or the QCSim Pauli propagator: this backend takes a "
+        throw std::invalid_argument("Exact noise requires a density-matrix or MPO backend, or the QCSim or GPU Pauli propagator: this backend takes a "
                                     "channel as one sampled trajectory");
     auto policy = ResolveNoiseRealizations(noise_realizations, noise_model, config, layer, 64, circuit, false, exact);
     // A backend that samples channels draws all the noise as each shot runs

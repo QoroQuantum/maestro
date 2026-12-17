@@ -167,7 +167,7 @@ inline uint64_t JoinNoiseSeed(uint64_t execution_seed, uint64_t noise_seed)
 inline constexpr size_t kMeasurementTrajectories = 100;
 
 // Whether one backend evolves the ensemble with exact Kraus channels: a
-// density matrix or MPO, which hold the mixed state, and the QCSim Pauli
+// density matrix or MPO, which hold the mixed state, and a channel-capable Pauli
 // propagator, which applies the adjoint channels to the observable instead.
 // Composite simulators still contain pure-state components and cannot
 // represent ensemble channels exactly as a single mixed state.

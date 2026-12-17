@@ -254,16 +254,56 @@ class GpuPauliPropagatorSimulator : public ImmediateGpuSimulator
         return res;
     }
 
+    bool SupportsQuantumChannels() const override
+    {
+        const auto &api = GpuLibrary::GetInstance()->Optional();
+        return api.PauliPropAddKrausChannel && api.PauliPropAddReset;
+    }
+
+    void ApplyQuantumChannel(const Types::qubits_vector &targets, const QuantumChannel &channel) override
+    {
+        const auto sites = ChannelSites(targets, channel.GetNumberOfQubits());
+        if (!pp || !SupportsQuantumChannels())
+            throw std::runtime_error("GPU Pauli channels require initialization and a plugin with adjoint channel support");
+        const auto api = pp->Extensions();
+        const auto &weights = channel.GetPauliProbabilities();
+        if (sites.size() == 1 && weights.size() == 4)
+            RequirePauli(pp->AddNoiseXYZ(sites[0], weights[1], weights[2], weights[3]));
+        else if (sites.size() == 2 && weights.size() == 16 && api.Has(&GpuApi::PauliPropAddCorrelatedPauliNoise))
+            RequirePauli(api.Call(&GpuApi::PauliPropAddCorrelatedPauliNoise, sites[0], sites[1], weights.data()));
+        else
+        {
+            const auto &kraus = channel.GetKrausOperators();
+            const auto data = PackKraus(kraus);
+            RequirePauli(api.Call(&GpuApi::PauliPropAddKrausChannel, sites.size(), sites.data(), kraus.size(), data.data()));
+        }
+        NotifyObservers(targets);
+    }
+
     void ApplyReset(const Types::qubits_vector &qubits) override
     {
         const auto qb = CheckedQubits(qubits);
         {
             NotificationGuard guard(*this);
             for (int qubit : qb)
-                if (pp->MeasureQubit(qubit))
+                if (pp->Extensions().Has(&GpuApi::PauliPropAddReset))
+                    RequirePauli(pp->Extensions().Call(&GpuApi::PauliPropAddReset, qubit, 0));
+                else if (pp->MeasureQubit(qubit))
                     RequirePauli(pp->ApplyX(qubit));
         }
         NotifyObservers(qubits);
+    }
+
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (qubits.empty() || !pp->Extensions().Has(&GpuApi::PauliPropSubsetProbability))
+            return IState::MarginalProbabilities(qubits);
+        const auto sites = CheckedQubits(qubits);
+        std::vector<double> probabilities(ListableBasisStateCount(sites.size()));
+        for (size_t i = 0; i < probabilities.size(); ++i)
+            RequirePauli(pp->Extensions().Call(&GpuApi::PauliPropSubsetProbability, sites.size(), sites.data(), i, &probabilities[i]));
+        return probabilities;
     }
 
     double Probability(Types::qubit_t outcome) override
@@ -584,27 +624,6 @@ class GpuPauliPropagatorSimulator : public ImmediateGpuSimulator
     }
 
   protected:
-    class NotificationGuard
-    {
-      public:
-        explicit NotificationGuard(GpuPauliPropagatorSimulator &state) : state(state), enabled(state.NotificationsEnabled())
-        {
-            state.DontNotify();
-        }
-
-        ~NotificationGuard()
-        {
-            if (enabled)
-                state.Notify();
-            else
-                state.DontNotify();
-        }
-
-      private:
-        GpuPauliPropagatorSimulator &state;
-        bool enabled;
-    };
-
     int CheckedQubit(Types::qubit_t qubit) const
     {
         if (qubit >= nrQubits || qubit > static_cast<Types::qubit_t>(INT_MAX))

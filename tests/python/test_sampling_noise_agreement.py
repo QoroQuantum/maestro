@@ -289,12 +289,39 @@ def _check_ran(result, backend, method, strategy=None):
 
 
 def _propagates_exactly(backend, method):
-    """The QCSim Pauli propagator applies channels to the observable it propagates.
+    """QCSim and current GPU Pauli propagators apply channels to the observable.
 
     Channels diagonal in the Pauli basis (the Pauli model) are then exact in one
     realization by default. Relaxation keeps its sampled trajectories there.
     """
-    return backend == B.QCSim and method == S.PauliPropagator
+    if method != S.PauliPropagator or backend != B.Gpu:
+        return method == S.PauliPropagator and backend == B.QCSim
+    owner = maestro.Maestro()
+    handle = owner.create_simulator(backend, method)
+    try:
+        return owner.get_simulator(handle).SupportsQuantumChannels()
+    finally:
+        owner.destroy_simulator(handle)
+
+
+def test_gpu_pauli_checkpoint_reuses_saved_ensemble():
+    _skip_missing(B.Gpu)
+    if not _propagates_exactly(B.Gpu, S.PauliPropagator):
+        pytest.skip("GPU plugin lacks adjoint channels")
+    prefix = QuantumCircuit()
+    prefix.h(0)
+    prefix.cx(0, 1)
+    prefix.reset(0)
+    checkpoint = maestro.PrefixCheckpointedSimulator(prefix, 2, _config(S.PauliPropagator, B.Gpu, seed=29))
+    damped = QuantumCircuit()
+    damped.channel([1], maestro.QuantumChannel.amplitude_damping(1.0))
+    damped.measure([(0, 0), (1, 1)])
+    assert checkpoint.execute_suffix(damped, shots=64)["counts"] == {"00": 64}
+    read = QuantumCircuit()
+    read.measure([(0, 0), (1, 1)])
+    result = checkpoint.execute_suffix(read, shots=256)
+    assert result["sampling_strategy"] == "terminal_v1"
+    assert len(result["counts"]) == 2 and result["counts"]["00"] == pytest.approx(128, abs=48)
 
 
 def _execute(circuit, model, entry, backend, method, shots, seed, exact, **options):

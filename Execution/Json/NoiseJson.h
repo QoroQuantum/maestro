@@ -7,7 +7,7 @@ namespace MaestroExecution
 {
 // Whether a request can evaluate its noise exactly, in one execution: on a
 // mixed-state method, or when every backend it may run applies channels
-// exactly. The QCSim Pauli propagator does, to the observable it propagates,
+// exactly. A channel-capable Pauli propagator does, to the observable it propagates,
 // although it holds no density matrix (Mixed stays false for it).
 inline bool ExactNoiseApplies(const SimulatorConfig &config)
 {
@@ -114,7 +114,7 @@ inline void SettleNoiseEvaluation(NoiseConfig &result, const SimulatorConfig &co
     // is clamped, drawn as a reset or refused there.
     const bool runtime = InjectsRuntimeChannels(config, result.exact);
     Supported(result.exact || runtime || !result.model.has_additional_quantum_channels(),
-              "This noise model requires exact channel evolution (density_matrix, matrix_product_operator or the QCSim pauli_propagator) or a "
+              "This noise model requires exact channel evolution (density_matrix, matrix_product_operator or a channel-capable pauli_propagator) or a "
               "backend that samples channels from its state (statevector, matrix_product_state, QCSim path_integral)");
     // Match Python's sampled thermal policy without altering calibrated channels
     // used by exact density-matrix/MPO evolution.
@@ -162,7 +162,7 @@ inline NoiseConfig ParseNoise(const json::object &object, const SimulatorConfig 
     // "auto" is settled once the channels are known: see InjectsExactChannels.
     result.automatic = evaluation == "auto";
     result.exact = evaluation == "exact";
-    Supported(!result.exact || ExactNoiseApplies(config), "Exact noise requires density_matrix, matrix_product_operator or the QCSim pauli_propagator");
+    Supported(!result.exact || ExactNoiseApplies(config), "Exact noise requires density_matrix, matrix_product_operator or a channel-capable pauli_propagator");
     if (const auto *value = object.if_contains("realizations"); value && !value->is_null())
     {
         if (value->is_string())

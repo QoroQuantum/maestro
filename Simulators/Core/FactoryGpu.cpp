@@ -41,6 +41,24 @@ GpuLibraryRegistry &GpuLibraries()
 }
 } // namespace
 
+bool GpuPluginSupportsChannels(SimulationType method)
+{
+    const auto *api = GpuLibraries().ProbeExtensions();
+    if (!api)
+        return false;
+    switch (method)
+    {
+    case SimulationType::kPauliPropagator:
+        return api->PauliPropAddReset && api->PauliPropAddKrausChannel;
+    case SimulationType::kStatevector:
+        return api->StateVectorApplyKrausTrajectory;
+    case SimulationType::kMatrixProductState:
+        return api->MPSApplyKrausTrajectory;
+    default:
+        return false;
+    }
+}
+
 std::shared_ptr<DistributedGpuLibrary> SimulatorsFactory::GetDistributedGpuLibrary()
 {
     return DistributedGpuLibrary::GetInstance();

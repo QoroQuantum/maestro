@@ -682,7 +682,7 @@ inline bool RunsRealizationWorkerBackends(const SimulatorConfig &config)
 }
 
 // Whether every backend a request may run evolves an ensemble: a density
-// matrix or MPO, or the QCSim Pauli propagator, whose observable passes
+// matrix or MPO, or a channel-capable Pauli propagator, whose observable passes
 // through the adjoint channels. Planning may then treat resets and channels
 // outside the observable support as maps that cancel. A candidate list
 // replaces the requested pair, and selection may run any of its entries.

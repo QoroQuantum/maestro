@@ -553,6 +553,8 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     TensorStatistics GetTensorStatistics() const override
     {
+        if (!mpsSimulator)
+            throw std::runtime_error("Tensor statistics require an initialized simulator");
         auto result = statistics;
         result.squaredNorm = mpsSimulator.get()->SquaredNorm();
         result.cacheUsageBytes = mpsSimulator.get()->GetEnvironmentCacheUsageBytes();

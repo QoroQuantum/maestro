@@ -678,6 +678,8 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
 
     TensorStatistics GetTensorStatistics() const override
     {
+        if (!mpoSimulator)
+            throw std::runtime_error("Tensor statistics require an initialized simulator");
         auto result = statistics;
         result.samplingExcursion = mpoSimulator->getLastSamplingExcursion();
         return result;

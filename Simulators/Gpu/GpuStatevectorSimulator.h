@@ -286,17 +286,10 @@ class GpuStatevectorSimulator : public GpuDenseSimulator
     {
         if (!state)
             throw std::runtime_error("GPU channels require an initialized simulator");
-        DontNotify();
-        try
         {
+            NotificationGuard guard(*this);
             ApplyTrajectory(state->Extensions(), &GpuApi::StateVectorApplyKrausTrajectory, targets, channel);
         }
-        catch (...)
-        {
-            Notify();
-            throw;
-        }
-        Notify();
         NotifyObservers(targets);
     }
 

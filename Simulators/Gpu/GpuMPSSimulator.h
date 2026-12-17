@@ -491,6 +491,8 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     TensorStatistics GetTensorStatistics() const override
     {
+        if (!mps)
+            throw std::runtime_error("Tensor statistics require an initialized simulator");
         auto result = statistics;
         const auto api = mps->Extensions();
         if (GpuLibrary::GetInstance()->GetFunction("MPSGetLastSvdAlgo"))
@@ -511,19 +513,17 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
         if (!mps)
             throw std::runtime_error("GPU channels require an initialized simulator");
         InvalidateDummyHistory();
-        DontNotify();
         try
         {
+            NotificationGuard guard(*this);
             ApplyTrajectory(mps->Extensions(), &GpuApi::MPSApplyKrausTrajectory, targets, channel);
         }
         catch (...)
         {
             InvalidateDummyHistory();
-            Notify();
             throw;
         }
         InvalidateDummyHistory();
-        Notify();
         NotifyObservers(targets);
     }
 

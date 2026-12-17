@@ -26,6 +26,13 @@ auto Create(SimulatorType backend, Method method, int n, bool fused = false)
 
 void Filters(SimulatorType backend)
 {
+    auto weak = Create(backend, Method::kMatrixProductState, 2);
+    weak->ApplyRy(0, 2.e-15);
+    Eigen::Matrix2cd projector = Eigen::Matrix2cd::Zero();
+    projector(1, 1) = 1.;
+    weak->ApplyGenericOneQubitGate(0, projector);
+    Check(std::abs(weak->Probability(1) - 1.) < 1.e-6, "resolved weak population was discarded");
+
     auto sim = Create(backend, Method::kMatrixProductState, 4);
     sim->ApplyH(0);
     sim->ApplyCX(0, 3);
@@ -284,6 +291,31 @@ void TensorBatches(SimulatorType backend)
         Check(sim->GetTensorStatistics().batchedGates == count, "batch ignored peak tracking");
     }
 }
+
+void AdjointChannels(SimulatorType backend)
+{
+    auto sim = Create(backend, Method::kPauliPropagator, 3);
+    Check(sim->SupportsQuantumChannels() && !sim->SamplesQuantumChannels(), "Pauli channel capability");
+    sim->ApplyH(0);
+    sim->ApplyCX(0, 2);
+    sim->ApplyReset({0});
+    Check(std::abs(sim->Probability(0) - .5) < 1.e-5 && std::abs(sim->Probability(4) - .5) < 1.e-5, "reset collapsed the ensemble");
+    sim->SaveState();
+    sim->ApplyQuantumChannel({2}, Damping(.5));
+    Check(std::abs(sim->Probability(4) - .25) < 1.e-5, "adjoint damping");
+    std::vector<double> probabilities(16);
+    probabilities[1] = 1.;
+    sim->ApplyQuantumChannel({1, 0}, QuantumChannel::Pauli(probabilities));
+    Check(std::abs(sim->Probability(6) - .25) < 1.e-5, "correlated Pauli order");
+    sim->RestoreState();
+    Check(std::abs(sim->Probability(4) - .5) < 1.e-5, "Pauli channel restore");
+    if (backend == SimulatorType::kGpuSim)
+    {
+        auto wide = Create(backend, Method::kPauliPropagator, 65);
+        wide->ApplyX(64);
+        Check(std::abs(wide->MarginalProbabilities({64, 0}).at(1) - 1.) < 1.e-5, "wide Pauli subset");
+    }
+}
 } // namespace
 
 int main(int argc, char **)
@@ -295,6 +327,9 @@ int main(int argc, char **)
         if (argc > 1 && (!Factory::InitGpuLibraryWithMute() || !Factory::GetGpuLibrary()->Optional().MPSApplyOperatorAndNormalize))
             return 77;
 #endif
+        Check(EvolvesExactQuantumChannels(backend, Method::kPauliPropagator), "exact Pauli planning");
+        Check(SamplesQuantumChannels(backend, Method::kStatevector) && SamplesQuantumChannels(backend, Method::kMatrixProductState),
+              "native trajectory planning");
         Filters(backend);
         Measurements(backend);
         TensorOptions(backend);
@@ -303,6 +338,7 @@ int main(int argc, char **)
         DenseBatches(backend);
         Routing(backend);
         TensorBatches(backend);
+        AdjointChannels(backend);
     }
     catch (const std::exception &e)
     {

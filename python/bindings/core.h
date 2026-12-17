@@ -11,7 +11,7 @@
 // Shared tail of the noisy execute docstrings (functions and methods).
 #define MAESTRO_NOISY_EXECUTE_DOC                                                                                                                              \
     "\n\nnoise_realizations=None selects one realization for deterministic exact channels (density matrix, "                                                   \
-    "MPO, and the QCSim Pauli propagator for the noise it applies exactly by default) and "                                                                    \
+    "MPO, and the QCSim or GPU Pauli propagator for the noise it applies exactly by default) and "                                                                    \
     "64 otherwise. An explicit positive count is honored, capped to shots. "                                                                                   \
     "noise_seed (also accepted as seed) is an unsigned 32-bit integer. It seeds noise injection and, "                                                         \
     "unless config.seed is set, measurement and readout. return_samples=True returns 'samples', a "                                                            \

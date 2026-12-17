@@ -24,6 +24,27 @@ class ImmediateGpuSimulator : public ISimulator
     virtual const char *MethodName() const = 0;
 
   protected:
+    class NotificationGuard
+    {
+      public:
+        explicit NotificationGuard(ImmediateGpuSimulator &state) : state(state), enabled(state.NotificationsEnabled())
+        {
+            state.DontNotify();
+        }
+
+        ~NotificationGuard()
+        {
+            if (enabled)
+                state.Notify();
+            else
+                state.DontNotify();
+        }
+
+      private:
+        ImmediateGpuSimulator &state;
+        bool enabled;
+    };
+
     // Submit each logical qubit once. Repeated positions refer to the
     // same outcome, and written order requests keep their sequential draws.
     template <class Index, class Measure> std::vector<bool> Collapse(const Types::qubits_vector &qubits, Measure measure) const

@@ -22,6 +22,19 @@ class GpuLibraryRegistry
         return library->InitializeForDevice(path.c_str(), device, mute) ? library : nullptr;
     }
 
+    // Planning can precede simulator allocation. Load resolves the optional
+    // symbols without calling InitLib, selecting a device or allocating memory.
+    const GpuLibrary::Extensions *ProbeExtensions() const
+    {
+        auto library = GpuLibrary::GetInstance();
+        auto lock = library->LockInitialization();
+        const bool muted = library->IsMuted();
+        library->SetMute(true);
+        const bool loaded = library->Load(path.c_str());
+        library->SetMute(muted);
+        return loaded ? &library->Optional() : nullptr;
+    }
+
     int DeviceCount()
     {
         return GpuLibrary::GetInstance()->DiscoverDevices(path.c_str());

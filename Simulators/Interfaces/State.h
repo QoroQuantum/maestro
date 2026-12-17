@@ -132,9 +132,14 @@ inline bool SupportsNativeChainRouting(SimulatorType type, SimulationType method
            (method == SimulationType::kMatrixProductState || method == SimulationType::kMatrixProductOperator);
 }
 
+#ifdef __linux__
+// Probe the optional channel symbols without selecting a device or creating a register.
+bool GpuPluginSupportsChannels(SimulationType method);
+#endif
+
 // Whether a backend evolves the ensemble through exact channels: an unrecorded
 // reset or a Kraus channel is then one deterministic operation, not a sampled
-// branch. A density matrix and an MPO hold the mixed state itself. The QCSim
+// branch. A density matrix and an MPO hold the mixed state itself. A channel-capable
 // Pauli propagator holds no state at all: it applies the adjoint channel to
 // the observable it propagates, which yields the same ensemble averages,
 // probabilities and samples. This is ISimulator::SupportsQuantumChannels() of
@@ -144,6 +149,10 @@ inline bool EvolvesExactQuantumChannels(SimulatorType type, SimulationType metho
 #ifndef NO_QISKIT_AER
     if (type == SimulatorType::kQiskitAer)
         return method == SimulationType::kDensityMatrix;
+#endif
+#ifdef __linux__
+    if (type == SimulatorType::kGpuSim && method == SimulationType::kPauliPropagator)
+        return GpuPluginSupportsChannels(method);
 #endif
     if (type == SimulatorType::kQCSim && method == SimulationType::kPauliPropagator)
         return true;
@@ -164,9 +173,8 @@ inline bool SamplesQuantumChannels(SimulatorType type, SimulationType method)
         return method == SimulationType::kStatevector || method == SimulationType::kMatrixProductState;
 #endif
 #ifdef __linux__
-    // Parser-level support. A concrete GPU simulator also checks its plugin.
-    if (type == SimulatorType::kGpuSim)
-        return method == SimulationType::kStatevector || method == SimulationType::kMatrixProductState;
+    if (type == SimulatorType::kGpuSim && (method == SimulationType::kStatevector || method == SimulationType::kMatrixProductState))
+        return GpuPluginSupportsChannels(method);
 #endif
     // A composite is made of statevectors of its backend, and samples where they do.
     if (type == SimulatorType::kCompositeQCSim)

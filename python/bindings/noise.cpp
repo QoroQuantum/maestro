@@ -163,7 +163,7 @@ void bind_noise(nb::module_ &m)
         .def("set_generalized_amplitude_damping", &noise::NoiseModel::set_generalized_amplitude_damping, "qubit"_a, "gamma"_a, "excited_population"_a,
              "Set finite-temperature generalized amplitude damping after each "
              "gate on a qubit. Requires a backend that applies channels exactly: "
-             "density matrix, MPO or the QCSim Pauli propagator.")
+             "density matrix, MPO or the QCSim or GPU Pauli propagator.")
         .def("set_thermal_relaxation", &noise::NoiseModel::set_thermal_relaxation, "qubit"_a, "gate_time_s"_a, "t1_s"_a, "t2_s"_a, "excited_population"_a = 0.0,
              "Set hardware-style T1/T2 thermal relaxation after each gate.\n\n"
              "This is the preferred way to specify decoherence. Because T1 and "
@@ -224,7 +224,7 @@ void bind_noise(nb::module_ &m)
              "Return True if a channel that needs a backend holding channels "
              "is configured: generalized amplitude damping, correlated phase "
              "flips or custom Kraus maps. Such a backend applies them exactly "
-             "(density matrix, MPO or the QCSim Pauli propagator) or samples "
+             "(density matrix, MPO or the QCSim or GPU Pauli propagator) or samples "
              "them from its state (statevector, matrix product state, QCSim path integral); the "
              "other methods reject the model. Phase damping and thermal "
              "relaxation are excluded -- both have an exact or well-defined "
@@ -378,7 +378,7 @@ void bind_noise(nb::module_ &m)
     m.def("noisy_execute", &NoisyExecute, "circuit"_a, "noise_model"_a, "config"_a = SimulatorConfig{}, "shots"_a = 1024, "noise_realizations"_a = nb::none(),
           "noise_seed"_a = nb::none(), "return_samples"_a = false,
           "Execute with exact Pauli/T1 channels for density-matrix/MPO methods, "
-          "exact Pauli channels on the QCSim Pauli propagator (which samples T1), "
+          "exact Pauli channels on the QCSim or GPU Pauli propagator (which samples T1), "
           "or sampled trajectories for pure-state methods. Shots are distributed "
           "evenly across 'noise_realizations' batches. Coherent, correlated and "
           "crosstalk noise are not applied and raise ValueError; use "
@@ -426,7 +426,7 @@ void bind_noise(nb::module_ &m)
           "noise_realizations"_a = nb::none(), "noise_seed"_a = nb::none(), "return_samples"_a = false,
           "Execute a circuit with combined noise (coherent + crosstalk + T1 + "
           "Pauli). Density-matrix/MPO methods apply Markovian T1 and Pauli layers "
-          "as exact channels, and the QCSim Pauli propagator the Pauli layers (it "
+          "as exact channels, and the QCSim or GPU Pauli propagator the Pauli layers (it "
           "samples T1); trajectory-only layers remain sampled.\n\n"
           "Example:\n"
           "    nm = maestro.NoiseModel()\n"

@@ -691,6 +691,8 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
 
     TensorStatistics GetTensorStatistics() const override
     {
+        if (!mpo)
+            throw std::runtime_error("Tensor statistics require an initialized simulator");
         auto result = statistics;
         const auto api = mpo->Extensions();
         if (GpuLibrary::GetInstance()->GetFunction("MPOGetLastSvdAlgo"))

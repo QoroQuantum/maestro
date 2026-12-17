@@ -50,7 +50,7 @@ for more physical detail:
 
 N is the effective `noise_realizations`. Its default, `None`, selects one
 realization for deterministic density-matrix/MPO evolution, and for Pauli-type
-noise on the QCSim Pauli propagator (see {ref}`py_noise_cptp`). Sampled noise
+noise on the QCSim or current GPU Pauli propagator (see {ref}`py_noise_cptp`). Sampled noise
 uses 64 realizations for execution and 100 for estimation/fidelity. An explicit
 positive count is honored (execution caps it at `shots`). Noisy estimates also
 compute an ideal baseline. {doc}`/examples/noise-modes` compares the analytical
@@ -212,11 +212,11 @@ print(thermal.has_thermal_relaxation())
 T2 must satisfy `T2 ≤ 2·T1`:
 
 - `DensityMatrix` and `MatrixProductOperator` apply the exact thermal channel.
-- Channel-sampling pure-state backends (QCSim/Aer `Statevector` and
+- Channel-sampling pure-state backends (QCSim, Aer and current GPU `Statevector` and
   `MatrixProductState`, QCSim `PathIntegral`) sample it faithfully per shot,
   preserving `T1 < T2 ≤ 2·T1` (see {ref}`py_noise_sampled_channels`).
 - Remaining pure-state methods (`Stabilizer`, `ExtendedStabilizer`,
-  `TensorNetwork`, GPU, QuEST) use gates and resets only: exact for `T2 ≤ T1`,
+  `TensorNetwork`, QuEST) use gates and resets only: exact for `T2 ≤ T1`,
   and clamped to `T2 = T1` with a `RuntimeWarning` for `T1 < T2 ≤ 2·T1`.
 
 (py_noise_cptp)=
@@ -252,7 +252,7 @@ from a pure-dephasing time. Set `fixed_backend=True` when benchmarking DM or
 MPO on Clifford circuits so Maestro does not auto-switch to a reference-frame
 sampler.
 
-QCSim's `PauliPropagator` can also evaluate exact channels in the Heisenberg
+The QCSim or current GPU `PauliPropagator` can also evaluate exact channels in the Heisenberg
 picture without building a density matrix; see {ref}`py_exec_pauli_prop_noise`.
 
 (py_noise_sampled_channels)=
@@ -285,7 +285,7 @@ reset with probability `gamma` and `T2 > T1` by `T2 = T1`, and raise
 `ValueError` for generalized amplitude damping, correlated phase flips and
 general Kraus channels.
 
-On QCSim and Aer statevectors, the default `terminal_channel_policy="auto"`
+On QCSim, Aer and current GPU statevectors, the default `terminal_channel_policy="auto"`
 analytically averages eligible final channel layers for Pauli estimates and
 samples terminal counts from one prepared state; pass
 `SimulatorConfig(terminal_channel_policy="trajectories")` to draw every terminal
