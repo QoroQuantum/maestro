@@ -39,6 +39,11 @@ class GpuLibMPSSim
         }
     }
 
+    GpuExtensionView Extensions() const
+    {
+        return {lib, obj};
+    }
+
     int GetGpuDevice() const
     {
         return lib ? lib->MPSGetGpuId(obj) : -1;

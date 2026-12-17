@@ -610,7 +610,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
     {
         const Eigen::Matrix2cd inputFirst = gate.transpose();
         ApplyKeepingNorm(
-            gate,
+            gate, {static_cast<int>(qubit)},
             [&](GpuLibMPSSim &chain) {
                 return chain.ApplyOneQubitMatrix(static_cast<unsigned int>(qubit), reinterpret_cast<const double *>(inputFirst.data()));
             },
@@ -626,31 +626,36 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             return chain.ApplyTwoQubitMatrix(static_cast<unsigned int>(qubit0), static_cast<unsigned int>(qubit1),
                                              reinterpret_cast<const double *>(inputFirst.data()));
         };
-        ApplyKeepingNorm(gate, apply2,
+        ApplyKeepingNorm(gate, {static_cast<int>(qubit0), static_cast<int>(qubit1)}, apply2,
                          "GpuSimulator::ApplyGenericTwoQubitGate: Failed to apply the generic two-qubit gate on the matrix product state simulator.",
                          [&](GpuLibMPSSim &trial) { return apply2(trial) && Renormalize(trial); });
         RecordGpuTwoQubitMatrix(qubit0, qubit1, gate);
         NotifyObservers({qubit0, qubit1});
     }
 
-    // Applies a generic gate so that the chain stays normalized and in canonical form (see IState::NormDeviation).
-    // A matrix that does not keep the norm leaves the Schmidt values of the chain stale, not only a weight, and the
-    // library went on sampling and reading one qubit from them; its two-qubit updates renormalize the chain at the
-    // bond they split only. Rebuilding the form repairs both. The deviations add up, so that many matrices each
-    // close to unitary are repaired too, once their sum passes the tolerance.
-    //
-    // A matrix can leave nothing of the state, and the library only finds that out on the chain it has changed: one
-    // that could (it is singular, or within twelve digits of it) is tried on a copy of the chain first (`leaves`),
-    // and refused there with the chain as it was. A matrix that is safely invertible leaves a state whatever it
-    // meets, and is not tried.
-    template <class Matrix, class Apply, class Leaves> void ApplyKeepingNorm(const Matrix &gate, const Apply &apply, const char *failure, const Leaves &leaves)
+    // Only legacy plugins need a clone to check singular filters and a
+    // canonicalization sweep afterwards. Accumulate rounding drift separately.
+    template <class Matrix, class Apply, class Leaves> void ApplyKeepingNorm(const Matrix &gate, std::initializer_list<int> sites,
+                                                                                  const Apply &apply, const char *failure, const Leaves &leaves)
     {
         static constexpr char noState[] = "The matrix of the generic gate leaves no state: a matrix product state cannot hold a state of zero norm";
         const double deviation = NormDeviation(gate);
+        const auto api = mps->Extensions();
+        if (api.Has(&GpuApi::MPSApplyOperatorAndNormalize) && !(deviation <= kNormDeviationTolerance))
+        {
+            // Column major, unlike the legacy gate entry points. The plugin
+            // checks the selected branch and commits it atomically.
+            if (!api.Call(&GpuApi::MPSApplyOperatorAndNormalize, static_cast<int>(sites.size()), sites.begin(),
+                          reinterpret_cast<const double *>(gate.data())))
+                throw std::runtime_error(noState);
+            InvalidateDummyHistory();
+            normDeviation = 0.;
+            return;
+        }
         // Rebuilding the form needs a library that exports it; an older one does not. That is found out here, before
         // the chain changes: such a library refuses a matrix that is not unitary, and applies the others as it
         // always did, their rounding left where it falls.
-        const bool canRebuild = nrQubits == 1 || mps->CanReCanonicalize();
+        const bool canRebuild = nrQubits == 1 || api.Has(&GpuApi::MPSRepairGauge) || mps->CanReCanonicalize();
         if (!canRebuild)
         {
             if (deviation > kNormDeviationTolerance)
@@ -726,6 +731,8 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
     // site has no bond to rebuild: it is scaled by its own weight, that of its two basis states.
     bool Renormalize(GpuLibMPSSim &chain) const
     {
+        if (chain.Extensions().Has(&GpuApi::MPSRepairGauge))
+            return chain.Extensions().Call(&GpuApi::MPSRepairGauge);
         if (nrQubits > 1)
             return chain.ReCanonicalize();
         const std::vector<double> both = chain.AllProbabilities();

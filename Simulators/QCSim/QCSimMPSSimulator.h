@@ -713,7 +713,10 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             return;
         normDeviation = 0.;
         if (nrQubits > 1)
-            return ReCanonicalize();
+        {
+            InvalidateDummyHistory();
+            return mpsSimulator->RepairGauge();
+        }
         // One site has no bond to rebuild: it is scaled by its own weight, that of its two basis states.
         const double weight = mpsSimulator.Read().getBasisStateProbability(size_t{0}) + mpsSimulator.Read().getBasisStateProbability(size_t{1});
         if (weight > 0. && std::isfinite(weight))
