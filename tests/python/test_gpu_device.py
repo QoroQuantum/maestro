@@ -398,3 +398,52 @@ def test_json_gpu_placement():
     finally:
         for handle in handles:
             lib.DestroySimpleSimulator(handle)
+
+
+@pytest.mark.parametrize("method", [
+    maestro.SimulationType.Statevector,
+    maestro.SimulationType.MatrixProductState,
+])
+def test_gpu_noisy_trajectories_and_shared_realizations(method):
+    from maestro.circuits import QuantumCircuit
+
+    if not maestro.is_gpu_available():
+        pytest.skip("GPU plugin/device unavailable")
+    owner = maestro.Maestro()
+    handle = owner.create_simulator(maestro.SimulatorType.Gpu, method)
+    try:
+        if not owner.get_simulator(handle).SamplesQuantumChannels():
+            pytest.skip("GPU plugin lacks Kraus trajectories")
+    finally:
+        owner.destroy_simulator(handle)
+
+    config = maestro.SimulatorConfig(simulator_type=maestro.SimulatorType.Gpu, simulation_type=method,
+                                     fixed_backend=True, seed=182)
+    circuit = QuantumCircuit()
+    circuit.h(0)
+    circuit.h(0)
+    circuit.measure_all()
+
+    def run(model, shots, seed=9, rows=False):
+        return circuit.noisy_execute(model, config=config, shots=shots, noise_realizations=8,
+                                     noise_seed=seed, return_samples=rows)
+
+    damping = maestro.NoiseModel()
+    damping.set_t1(0, .5)
+    shots = 1024
+    result = run(damping, shots)
+    assert result["noise_realizations"] == shots
+    # The coherence after the first damping channel scales by sqrt(1-gamma).
+    expected = .25 * (1 - math.sqrt(.5))
+    assert result["counts"].get("1", 0) / shots == pytest.approx(expected, abs=.033)
+    rows = run(damping, shots, rows=True)
+    assert rows["noise_realizations"] == shots
+    assert rows["samples"].sum() == result["counts"]["1"]
+    assert not (rows["samples"] == run(damping, shots, 10, rows=True)["samples"]).all()
+
+    pauli = maestro.NoiseModel()
+    pauli.set_all_depolarizing(1, .5)
+    result = run(pauli, 80)
+    assert result["noise_realizations"] == 8
+    assert sum(result["counts"].values()) == 80
+    assert result["counts"] == run(pauli, 80)["counts"]
