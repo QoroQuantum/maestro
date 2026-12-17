@@ -1096,6 +1096,23 @@ void TestVirtualRoutingConfiguration()
         typedRejected = true;
     }
     Check(typedRejected, "C++ silently accepted an MPS setting on a statevector");
+    typed.mps_environment_cache_bytes.reset();
+    typed.native_options["tensor_track_peak_bond"] = "false";
+    Check(typed.UnsupportedTuningOption() != nullptr, "Native tuning bypassed backend checks with no typed settings");
+    typed.native_options.clear();
+    typed.simulator_type = Simulators::SimulatorType::kQCSim;
+    typed.simulation_type = Simulators::SimulationType::kMatrixProductState;
+    typed.fixed_backend = true;
+    typed.tensor_track_peak_bond = false;
+    {
+        const auto handle = CreateSimpleSimulator(2);
+        const auto network = ConfigureNetwork(handle, typed);
+        Check(network && network->GetSimulator()->GetConfiguration("tensor_track_peak_bond") == "false", "Explicit false was ignored");
+        typed.tensor_track_peak_bond.reset();
+        const auto defaults = ConfigureNetwork(handle, typed);
+        Check(defaults && defaults->GetSimulator()->GetConfiguration("tensor_track_peak_bond").empty(), "Reused handle kept an omitted setting");
+        DestroySimpleSimulator(handle);
+    }
     automatic.at("candidates").as_array().push_back(unsupportedRelease.front());
     unsupportedRelease.push_back(automatic);
     for (auto sim : unsupportedRelease)

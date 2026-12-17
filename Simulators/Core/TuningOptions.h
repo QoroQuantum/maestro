@@ -80,8 +80,12 @@ inline constexpr TuningOption kTuningOptions[] = {
 
 inline const TuningOption *FindTuningOption(std::string_view key)
 {
+    // Most configuration keys are unrelated. Avoid a string length scan
+    // for every option on every forwarded setting.
+    if (key.empty())
+        return nullptr;
     for (const auto &option : kTuningOptions)
-        if (key == option.name)
+        if (key.front() == option.name[0] && key == option.name)
             return &option;
     return nullptr;
 }

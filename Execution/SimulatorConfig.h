@@ -309,7 +309,7 @@ struct SimulatorConfig
     {
         const char *unsupported = nullptr;
         VisitTuningOptions([&](const char *key, const auto &setting) {
-            if (unsupported || (!setting && !native_options.count(key)))
+            if (unsupported || (!setting && (native_options.empty() || !native_options.count(key))))
                 return;
             const auto *option = Simulators::FindTuningOption(key);
             if (!option || (fixed_backend || optimization_candidates.empty()
@@ -979,7 +979,7 @@ inline std::shared_ptr<Network::INetwork<double>> ConfigureNetwork(unsigned long
         using Value = typename std::decay_t<decltype(value)>::value_type;
         if (!value)
         {
-            if (!config.native_options.count(key))
+            if (config.native_options.empty() || !config.native_options.count(key))
                 network->RemoveConfiguration(key);
         }
         else if constexpr (std::is_same_v<Value, bool>)
