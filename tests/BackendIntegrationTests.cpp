@@ -77,6 +77,15 @@ void Measurements(SimulatorType backend)
             Check(sim->MeasureMany(sites) == expected && sim->Measure(sites) == 13, "bulk measurement order");
             sim->ApplyReset(sites);
             Check(sim->Measure(sites) == 0, "bulk reset");
+            sim->Configure("measurement_order", "written");
+            sim->ApplyH(4);
+            sim->ApplyCX(4, 1);
+            const auto outcome = sim->MeasureMany(sites);
+            Check(outcome.size() == sites.size() && outcome[0] == outcome[2] && outcome[0] == outcome[3] && !outcome[1],
+                  "written collapse lost correlation or repeated positions");
+            Check(sim->MeasureMany({4}) == std::vector<bool>{outcome[0]}, "single-site read after collapse");
+            sim->ApplyX(4);
+            Check(sim->MeasureMany({4}) == std::vector<bool>{!outcome[0]}, "gate after single-site read");
         }
     }
     for (auto method : {Method::kMatrixProductState, Method::kMatrixProductOperator})

@@ -49,22 +49,33 @@ class ImmediateGpuSimulator : public ISimulator
     // same outcome, and written order requests keep their sequential draws.
     template <class Index, class Measure> std::vector<bool> Collapse(const Types::qubits_vector &qubits, Measure measure) const
     {
+        auto checked = [&](Types::qubit_t q) {
+            if (q >= nrQubits || q > std::numeric_limits<int>::max())
+                throw std::out_of_range("GPU measurement qubit is out of range");
+            return static_cast<Index>(q);
+        };
+        if (qubits.size() == 1)
+        {
+            std::vector<Index> site{checked(qubits.front())};
+            std::vector<int> bit(1);
+            RequireGateSuccess(measure(site, bit), "measurement");
+            return {bit.front() != 0};
+        }
         std::vector<Index> sites;
         std::unordered_map<Types::qubit_t, size_t> positions;
         for (auto q : qubits)
         {
-            if (q >= nrQubits || q > std::numeric_limits<int>::max())
-                throw std::out_of_range("GPU measurement qubit is out of range");
             if (positions.emplace(q, sites.size()).second)
-                sites.push_back(static_cast<Index>(q));
+                sites.push_back(checked(q));
         }
         std::vector<int> bits(sites.size());
         if (sites.size() > 1 && UsesWrittenMeasurementOrder(GetConfigMap()))
         {
+            std::vector<Index> site(1);
             std::vector<int> bit(1);
             for (size_t i = 0; i < sites.size(); ++i)
             {
-                std::vector<Index> site{sites[i]};
+                site.front() = sites[i];
                 RequireGateSuccess(measure(site, bit), "measurement");
                 bits[i] = bit[0];
             }
