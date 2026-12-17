@@ -2,6 +2,7 @@
 #if defined(INCLUDED_BY_FACTORY)
 #include "MPSSimulator.h"
 #include "QCSimTensorChainSimulator.h"
+#include <Eigen/LU>
 #include <boost/container/static_vector.hpp>
 #define _USE_MATH_DEFINES
 #include <math.h>
@@ -662,7 +663,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     void ApplyGenericOneQubitGate(Types::qubit_t qubit, const Eigen::Matrix2cd &gate) override
     {
-        ApplyKeepingNorm(QC::Gates::AppliedGate<>(gate, qubit), gate);
+        ApplyKeepingNorm(QC::Gates::AppliedGate<>(gate, qubit), gate, MapCheck::LocalProduct);
         NotifyObservers({qubit});
     }
 
@@ -673,7 +674,11 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         if (action == MapCheck::ScaledSwap && gate(0, 0) == 1.)
             return ApplySwap(qubit0, qubit1);
         ApplyKeepingNorm(op, gate, action);
-        RecordTwoQubitMatrix(qubit0, qubit1, gate, action);
+        // A spectator must not re-seed history discarded by a local projection.
+        if (action == MapCheck::LocalProduct)
+            ValidateDummyHistoryMap();
+        else
+            RecordTwoQubitMatrix(qubit0, qubit1, gate, action);
         NotifyObservers({qubit0, qubit1});
     }
 
@@ -684,21 +689,22 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
     // state is refused with the chain as it was. A matrix it takes for unitary can still move the norm by less than
     // it tells from rounding, and many of them by their sum: the deviations add up, and once they pass the tolerance
     // the chain is rebuilt from its tensors, which normalizes it.
-    template <class Matrix> void ApplyKeepingNorm(const QC::Gates::AppliedGate<> &agate, const Matrix &gate, MapCheck action = MapCheck::None)
+    template <class Matrix> void ApplyKeepingNorm(const QC::Gates::AppliedGate<> &agate, const Matrix &gate, MapCheck action)
     {
         if (!agate.isUnitary()) // tested once: the gate keeps what it found for QCSim
         {
             try
             {
                 mpsSimulator->ApplyGate(agate);
-                // QCSim applies local factors and scaled SWAPs without routing the pair.
-                if (action == MapCheck::None)
-                    InvalidateDummyHistory();
             }
             catch (const std::domain_error &)
             {
                 throw std::runtime_error("The matrix of the generic gate leaves no state: a matrix product state cannot hold a state of zero norm");
             }
+            if (action == MapCheck::LocalProduct)
+                RecordLocalFilter(agate);
+            else if (action == MapCheck::None)
+                InvalidateDummyHistory();
             return;
         }
         mpsSimulator->ApplyGate(agate);
@@ -1022,6 +1028,28 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
     }
 
   protected:
+    // A successful rank-one filter leaves its target in a product state, just
+    // like a measurement. An invertible filter preserves the Schmidt ranks.
+    void RecordLocalFilter(const QC::Gates::AppliedGate<> &op)
+    {
+        Types::qubit_t target = op.getQubit1();
+        Eigen::Matrix2cd filter;
+        if (op.getQubitsNumber() == 1)
+            filter = op.getRawOperatorMatrix();
+        else
+        {
+            const auto part = QuantumChannel::LocalPartOfTwoQubitUnitary(op.getRawOperatorMatrix(), filter);
+            if (part == QuantumChannel::LocalPart::kSecond)
+                target = op.getQubit2();
+            else if (part != QuantumChannel::LocalPart::kFirst)
+                return; // A scalar identity or a scaled product of two unitaries.
+        }
+        // A very small nonzero direction can be amplified by a later filter.
+        auto lu = filter.fullPivLu();
+        if (lu.setThreshold(0.).rank() == 1)
+            RecordDisentangledQubits({target});
+    }
+
     template <bool Many> Utils::Sampling::Counts<Many> SampleMPSCounts(const Types::qubits_vector &qubits, size_t shots)
     {
         Utils::Sampling::Counts<Many> result;

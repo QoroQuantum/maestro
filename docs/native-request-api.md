@@ -1491,9 +1491,12 @@ even for distant entangled sites. On the GPU, Maestro checks the plugin's
 placement and records a two-site gate if an older plugin routed the pair.
 A matrix with relative phases, such as iSWAP, still requires a tensor update.
 
-When QCSim applies a two-qubit matrix as separate one-qubit operations,
-Maestro keeps the bond estimates between the sites. For example, `X ⊗ Z`
-leaves the chain layout intact. On an MPO, a pending rank adjustment from
+When QCSim applies a product of local unitaries such as `X ⊗ Z`, Maestro
+keeps the intervening bond estimates. For MPS, a local filter `B` has the
+same effect on routing whether supplied alone, as `I ⊗ B`, or as `B ⊗ I`.
+An invertible filter preserves the estimates. A successful rank-one filter
+leaves its target in a product state, so the planner updates its estimates
+as it does after a measurement. On an MPO, a pending rank adjustment from
 a measurement or reset stays in effect until a sweep reaches that site.
 
 Non-unit scales still undergo normalization or validation. For `2 × SWAP`,

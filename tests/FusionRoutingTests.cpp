@@ -1178,6 +1178,70 @@ template <class Backend> static void LocalProductHistory(const char *cap)
     Check(!mpo || sim.DeflatedBonds() == std::vector<double>(8, 16.), "a real sweep retained a pending reset");
 }
 
+static void MpsLocalFilterHistory()
+{
+    HistoryProbe<Private::QCSimMPSSimulator> sim;
+    sim.AllocateQubits(9);
+    sim.Configure("mps_routing_virtual_bonds", "true");
+    sim.Configure("matrix_product_state_max_bond_dimension", "2");
+    sim.Initialize();
+    sim.SetLookaheadDepth(3);
+    sim.setGrowthFactorGate(1.);
+    GrowVirtualHistory(sim);
+    sim.ApplySwap(0, 8); // Logical qubit 8 is now at the left end of the chain.
+    sim.SetUpcomingGates({CF::CreateGate(Kind::kCXGateType, 8, 3)});
+    const auto history = sim.VirtualBonds();
+    const auto map = sim.NativeMap();
+    Check(!history.empty() && history != sim.NativeBonds() && map[8] == 0, "filter test needs relabeled virtual history");
+    sim.SaveState();
+
+    for (Types::qubit_t q : {8, 3})
+    {
+        const Types::qubit_t other = q == 8 ? 3 : 8;
+        sim.RestoreState();
+        sim.ApplyReset({q});
+        const auto projected = sim.VirtualBonds();
+        Check(!projected.empty() && projected != history, "filter test needs a visible local rank reduction");
+        for (double weight : {0., .5, 1e-18})
+        {
+            const auto check = [&](auto apply) {
+                sim.RestoreState();
+                sim.SetGatesCounter(0);
+                apply();
+                Check(sim.GetGatesCounter() == 1 && sim.NativeMap() == map && sim.PredictedMap() == map, "filter changed the map or gate count");
+                Check(sim.VirtualBonds() == (weight == 0. ? projected : history), "MPS filter recorded the wrong bond history");
+                Check(sim.SiteRank(q) == (weight == 0. ? 1. : 2.) && sim.SiteRank(other) == 2., "MPS filter changed the wrong site rank");
+            };
+            Eigen::Matrix2cd local = Eigen::Matrix2cd::Identity();
+            local(1, 1) = weight;
+            check([&] { sim.ApplyGenericOneQubitGate(q, local); });
+            for (bool first : {true, false})
+            {
+                Eigen::Matrix4cd pair = Eigen::Matrix4cd::Identity();
+                const int i = first ? 1 : 2;
+                pair(i, i) = pair(3, 3) = weight;
+                check([&] { sim.ApplyGenericTwoQubitGate(first ? q : other, first ? other : q, pair); });
+            }
+        }
+    }
+
+    // Qubit 6 is still zero, so projecting it onto one must fail atomically.
+    sim.RestoreState();
+    sim.SetGatesCounter(0);
+    Eigen::Matrix4cd rejected = Eigen::Matrix4cd::Zero();
+    rejected(1, 1) = rejected(3, 3) = 1.;
+    try
+    {
+        sim.ApplyGenericTwoQubitGate(6, 8, rejected);
+    }
+    catch (const std::runtime_error &)
+    {
+        Check(sim.GetGatesCounter() == 0 && sim.VirtualBonds() == history && sim.SiteRank(6) == 2., "rejected projector changed routing history");
+        return;
+    }
+    Check(false, "MPS accepted a projector that annihilates the state");
+}
+
 template <class Backend> static void PhasedSwapHistory(const char *cap, bool doublePrecision = true)
 {
     HistoryProbe<Backend> sim;
@@ -3217,6 +3281,7 @@ int main(int argc, char **argv)
         LogicalSwapHistory<Private::QCSimMPOSimulator>("4", SwapRepresentation::Operator);
         LocalProductHistory<Private::QCSimMPSSimulator>("2");
         LocalProductHistory<Private::QCSimMPOSimulator>("4");
+        MpsLocalFilterHistory();
         PhasedSwapHistory<Private::QCSimMPSSimulator>("2");
         PhasedSwapHistory<Private::QCSimMPOSimulator>("4");
         FusedMatrixSwapHistory<Private::QCSimMPSSimulator>("2");

@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When QCSim applies a product such as `X ⊗ Z` as two local operations,
   Maestro keeps the intervening bond estimates and any pending MPO rank
   adjustments from measurements or resets.
+- QCSim MPS routing now handles a local filter consistently with or without
+  an idle second qubit. A successful projection lowers the target's estimated
+  rank to one. Invertible filters preserve the bond estimates.
 - Maestro keeps the local bond-cost rule for CPU MPS and MPO routing after
   QCSim changed its default to the leftmost smallest bond. This preserves
   routing decisions when lookahead supplies no meeting position.
