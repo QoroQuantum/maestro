@@ -64,12 +64,25 @@ int main(int argc, char **argv)
     const std::array<std::complex<double>, 4> y{0., std::complex<double>(0., -1.), std::complex<double>(0., 1.), 0.};
     Check(std::abs(mps.ExpectationValueOperators({0, 0}, {x, y}) - std::complex<double>(0., 1.)) < 1e-10);
     Check(std::abs(mps.GetStateVector()[1] - 1.) < 1e-10);
+    MaestroTensorStatistics tensor{};
+    Check(!sim.GetTensorStatistics(&tensor));
+    Check(mps.GetTensorStatistics(&tensor) && tensor.hasSquaredNorm && std::abs(tensor.squaredNorm - 1.) < 1.e-6);
+    Check(!mps.SupportsQuantumChannels());
+    Check(mps.SamplesQuantumChannels() == Simulators::SamplesQuantumChannels(tensorBackend, Simulators::SimulationType::kMatrixProductState));
+    if (mps.SamplesQuantumChannels())
+    {
+        const unsigned long target = 0;
+        const double damping[] = {1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0};
+        Check(mps.ApplyKrausChannel(&target, 1, damping, 2));
+        Check(std::abs(mps.Probability(0) - 1.) < 1.e-6);
+    }
     Simulator mpo;
     Check(mpo.Init(argv[1]));
     Check(mpo.CreateSimulator(static_cast<int>(tensorBackend), static_cast<int>(Simulators::SimulationType::kMatrixProductOperator)));
     Check(mpo.ConfigureSimulator("precision", "double"));
     mpo.AllocateQubits(2);
     Check(mpo.InitializeSimulator());
+    Check(mpo.SupportsQuantumChannels() && !mpo.SamplesQuantumChannels());
     mpo.ApplyH(0);
     mpo.ApplyCX(0, 1);
     mpo.MoveAtBeginningOfChain({});

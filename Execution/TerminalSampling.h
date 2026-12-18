@@ -30,10 +30,12 @@ inline bool PreservesSavedStateWhileSampling(const Simulators::ISimulator &simul
     // An explicit ordinary policy requests per-shot Pauli execution,
     // including interleaved measurement and readout draws. Automatic
     // execution can instead sample the prepared ensemble in a batch.
-    if (legacyCounts && qcsim && method == Method::kPauliPropagator)
+    if (legacyCounts && method == Method::kPauliPropagator)
         return false;
     if (simulator.SupportsQuantumChannels())
         return true;
+    if (simulator.GetType() == Simulators::SimulatorType::kGpuSim && simulator.SamplesQuantumChannels())
+        return method == Method::kStatevector || method == Method::kMatrixProductState;
     if (!qcsim)
         return false;
     // Path-integral batches read the stored amplitudes. Extended stabilizer

@@ -89,11 +89,12 @@ struct Option
     const char *native_name;
     const char *type;
     const char *family;
+    const Simulators::TuningOption *tuning = nullptr;
 };
 
-inline const std::vector<Option> &Options()
+inline std::vector<Option> BuildOptions()
 {
-    static const std::vector<Option> options{
+    std::vector<Option> options{
         {"max_bond_dimension", "matrix_product_state_max_bond_dimension", "positive_integer", "tensor"},
         {"singular_value_threshold", "matrix_product_state_truncation_threshold", "nonnegative", "tensor"},
         {"truncation_mode", "matrix_product_state_truncation_mode", "string", "tensor"},
@@ -147,11 +148,21 @@ inline const std::vector<Option> &Options()
         {"extended_stabilizer_norm_estimation_samples", "extended_stabilizer_norm_estimation_samples", "positive_integer", "aer_extended_stabilizer"},
         {"extended_stabilizer_norm_estimation_repetitions", "extended_stabilizer_norm_estimation_repetitions", "positive_integer", "aer_extended_stabilizer"},
     };
+    for (const auto &entry : Simulators::kTuningOptions)
+        options.push_back({entry.name, entry.name, entry.type, entry.family, &entry});
+    return options;
+}
+
+inline const std::vector<Option> &Options()
+{
+    static const auto options = BuildOptions();
     return options;
 }
 
 inline bool Applies(const Option &option, const SimulatorConfig &config)
 {
+    if (option.tuning)
+        return option.tuning->Applies(config.simulator_type, config.simulation_type);
     const std::string family(option.family);
     const auto backend = config.simulator_type;
     const auto method = config.simulation_type;
@@ -204,8 +215,6 @@ inline bool Applies(const Option &option, const SimulatorConfig &config)
         return mps || mpo;
     if (family == "mpo")
         return mpo;
-    if (family == "cpu_mpo")
-        return mpo && backend == Backend::kQCSim;
     if (family == "gpu_mps")
         return gpu && mps;
     if (family == "gpu_mpo")
@@ -270,11 +279,16 @@ inline SimulatorConfig ParseConfig(const json::object &simulator, const char *de
             config.SetMpsFusionBranchRelease(Boolean(entry.value()));
             continue;
         }
-        Supported(Applies(*match, config), "Option is unsupported by selected backend/method: " + key);
+        // Validate typed tuning options against the effective candidate list below.
+        Supported(match->tuning || Applies(*match, config), "Option is unsupported by selected backend/method: " + key);
         const auto &value = entry.value();
         const std::string type(match->type), name(match->name), native(match->native_name);
         if (type == "boolean")
             Boolean(value);
+        else if (name == "gpu_tile_qubits")
+            Require(value.is_int64() && value.as_int64() >= -1 && value.as_int64() <= INT_MAX, "gpu_tile_qubits must be at least -1");
+        else if (name == "jacobi_svd_limit")
+            Require(value.is_int64() && value.as_int64() >= -1 && value.as_int64() <= 256, "jacobi_svd_limit must be -1 to 256");
         else if (type == "integer")
             UInt(value);
         else if (type == "positive_integer")
@@ -362,6 +376,8 @@ inline SimulatorConfig ParseConfig(const json::object &simulator, const char *de
             config.mps_sampling = choice(value, MpsSamplingModes(), key);
         else if (name == "precision")
             config.precision = choice(value, Precisions(), key);
+        else if (name == "tensor_pair_routing")
+            config.tensor_pair_routing = choice(value, PairRoutingModes(), key);
         else if (name == "mps_svd_solver")
             config.mps_svd_solver = choice(value, SvdSolvers(), key);
         else if (name == "mpo_svd_solver")
@@ -457,6 +473,8 @@ inline SimulatorConfig ParseConfig(const json::object &simulator, const char *de
             config.optimization_candidates.emplace_back(parsed.simulator_type, parsed.simulation_type);
         }
     }
+    if (const auto *name = config.UnsupportedTuningOption())
+        Supported(false, std::string("Option is unsupported by selected backend/method: ") + name);
     if (config.MpsFusionBranchRelease())
         Supported(config.SupportsFusionBranchRelease(), "mps_fusion_branch_release requires QCSim or GPU MPS/MPO for every selected backend");
     config.Validate();

@@ -545,7 +545,7 @@ ShotRecords ExecuteNoisy(const RecordCircuitPtr &circuit, const noise::NoiseMode
     const NoiseLayer layer = options.layer;
     auto rng = MakeNoiseRng(config, noise_seed);
     if (exact && SamplesQuantumChannels(config))
-        throw std::invalid_argument("Exact noise requires a density-matrix or MPO backend, or the QCSim Pauli propagator: this backend takes a "
+        throw std::invalid_argument("Exact noise requires a density-matrix or MPO backend, or the QCSim or GPU Pauli propagator: this backend takes a "
                                     "channel as one sampled trajectory");
     auto policy = ResolveNoiseRealizations(noise_realizations, noise_model, config, layer, 64, circuit, false, exact);
     // A backend that samples channels draws all the noise as each shot runs
@@ -559,8 +559,8 @@ ShotRecords ExecuteNoisy(const RecordCircuitPtr &circuit, const noise::NoiseMode
     }
     if (runtime_circuit)
         policy.realizations = shots;
-    const size_t batches = std::min(shots, policy.realizations);
-    policy.realizations = batches;
+    policy.realizations = std::min(shots, policy.realizations);
+    const size_t batches = CanReusePauliEvolution(config, policy) ? 1 : policy.realizations;
     const size_t base_batch = shots / batches;
     const size_t leftover = shots % batches;
 
@@ -612,7 +612,16 @@ ShotRecords ExecuteNoisy(const RecordCircuitPtr &circuit, const noise::NoiseMode
     // once for all the shots, as a request and NoiseAdd do, and its shot
     // workers run the trajectories. Where the size is known the realization
     // workers keep the shots, within the memory budget.
-    const bool shared_execution = runtime_circuit && !direct_sessions && RunsOnlyQCSim(config) && !(MaxRealizationBytes(config, budget_qubits) > 0);
+    // The GPU executor already runs every trajectory on one device. Reuse its
+    // prepared prefix and register just as native execute does. Keep candidate
+    // selection and disjoint-cone planning on their own per-realization paths.
+    const bool gpu_channels = config.simulator_type == Simulators::SimulatorType::kGpuSim && policy.runtime_channels && !HasCandidateList(config) &&
+                              !config.enable_sampling_reduction;
+    const bool shared_execution =
+        runtime_circuit && !direct_sessions && (gpu_channels || (RunsOnlyQCSim(config) && !(MaxRealizationBytes(config, budget_qubits) > 0)));
+    // A session owns its counts policy. Uneven batches straddling one shot
+    // switch between legacy and batched sampling and need separate setup.
+    const bool reuse_gpu_session = gpu_channels && !shared_execution && batches > 1 && (base_batch > 1 || leftover == 0);
     // Each realization has its own derived seed. Batches sampled from one
     // prepared state run single-threaded in the network, so realization workers
     // supply parallelism without duplicating their deterministic preparation.
@@ -796,8 +805,9 @@ ShotRecords ExecuteNoisy(const RecordCircuitPtr &circuit, const noise::NoiseMode
                 else
                 {
                     SamplingResult result;
-                    if (batches == shots && (config.simulator_type == Simulators::SimulatorType::kQCSim || IsAerTrajectoryBackend(config)) &&
-                        !config.enable_sampling_reduction)
+                    if (reuse_gpu_session ||
+                        (batches == shots && (config.simulator_type == Simulators::SimulatorType::kQCSim || IsAerTrajectoryBackend(config)) &&
+                         !config.enable_sampling_reduction))
                     {
                         if (!sessions[worker])
                             sessions[worker] = std::make_unique<SamplingSession>(host_qubits, execution_config);
@@ -852,7 +862,7 @@ ShotRecords ExecuteNoisy(const RecordCircuitPtr &circuit, const noise::NoiseMode
         std::tie(records.simulator, records.method) = *ran;
     if (reference)
         std::tie(records.simulator, records.method) = std::pair{Simulators::SimulatorType::kQCSim, Simulators::SimulationType::kStabilizer};
-    records.realizations = batches;
+    records.realizations = policy.realizations;
     // Frames draw every shot themselves: the workers sized above for the realizations never ran.
     records.realization_workers = reference || extended ? 0 : workers;
     if (return_samples)

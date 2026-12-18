@@ -145,7 +145,7 @@ print("Verified K, SX, and U matrix conventions.")
   gate-error draw, which increases count variance compared to Qiskit Aer. Pass
   `noise_realizations=shots` for independent noise on every shot.
 - **Thermal relaxation with `T2 > T1`:** Exact on `DensityMatrix`,
-  `MatrixProductOperator`, and channel-sampling pure-state backends (QCSim/Aer
+  `MatrixProductOperator`, and channel-sampling pure-state backends (QCSim, Aer and current GPU
   `Statevector` and `MatrixProductState`, QCSim `PathIntegral`). Non-channel
   pure-state methods (`Stabilizer`, `ExtendedStabilizer`, `TensorNetwork`, GPU,
   QuEST) clamp `T2` to `T1` and emit a `RuntimeWarning`.

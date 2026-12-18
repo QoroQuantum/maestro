@@ -25,6 +25,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     void Initialize() override
     {
+        statistics = {};
         normDeviation = 0.;
         normSaved = false; // the chain is replaced, and its save with it
         InvalidateBoundedRouting(true);
@@ -39,7 +40,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
                 mpsSimulator = std::make_unique<QC::TensorNetworks::MPSSimulator>(nrQubits, Utils::RandomStream::FreshNativeSeed());
                 // Keep Maestro's local bond-cost policy when lookahead supplies no meeting position.
                 mpsSimulator.Read().SetUseBondCostRouting(true);
-                mpsSimulator.Read().setLimitEntanglement(std::stod(GetConfiguration("matrix_product_state_truncation_threshold")));
+                SetCutoff(mpsSimulator.Read(), std::stod(GetConfiguration("matrix_product_state_truncation_threshold")));
                 if (!useOptimalMeetingPosition)
                     mpsSimulator.Read().SetUseOptimalMeetingPosition(false);
                 InstallBondSummary(*mpsSimulator, bondDimensionCallback);
@@ -123,7 +124,38 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         }
         if (mpsSimulator)
         {
-            if (std::string(key) == "matrix_product_state_max_bond_dimension")
+            const std::string_view setting(key);
+            const bool enabled = std::string_view(value) == "true" || std::string_view(value) == "1";
+            if (setting == "tensor_pair_routing")
+            {
+                const int mode = RoutingConfig::PairMode(value);
+                mpsSimulator.Read().SetPairRoutingMode(mode);
+                nativePairHints = mode == 2;
+            }
+            else if (setting == "tensor_track_peak_bond")
+            {
+                trackPeakBond = enabled;
+                mpsSimulator.Read().SetBondDimensionSummaryCallback(enabled ? bondDimensionCallback : nullptr);
+            }
+            else if (setting == "keep_nonzero_singular_values")
+                mpsSimulator.Read().setKeepNonzeroSingularValues(enabled);
+            else if (setting == "tensor_cut_statistics")
+            {
+                statistics.observingCuts = enabled;
+                QC::TensorNetworks::TensorCutObserver observer;
+                if (enabled)
+                    observer = [this](const QC::TensorNetworks::TensorCut &cut) {
+                        statistics.RecordCut(cut.numericalRank, cut.retainedRank, cut.discardedWeight);
+                    };
+                mpsSimulator.Read().setCutObserver(std::move(observer));
+            }
+            else if (setting == "mps_stage_independent_gates")
+                mpsSimulator.Read().setStageIndependentGates(enabled);
+            else if (setting == "mps_use_gram_split")
+                mpsSimulator.Read().setUseGramSplit(enabled);
+            else if (setting == "mps_environment_cache_bytes")
+                mpsSimulator.Read().SetEnvironmentCacheBytes(std::stoull(value));
+            else if (std::string(key) == "matrix_product_state_max_bond_dimension")
             {
                 const auto limit = configuration.GetConfigurationAsInt(key);
                 mpsSimulator.Read().setLimitBondDimension(limit);
@@ -134,7 +166,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             {
                 const double threshold = configuration.GetConfigurationAsDouble(key);
                 if (threshold >= 0.)
-                    mpsSimulator.Read().setLimitEntanglement(threshold);
+                    SetCutoff(mpsSimulator.Read(), threshold);
             }
             else if (std::string(key) == "matrix_product_state_truncation_mode")
             {
@@ -497,6 +529,49 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
     // and a generic gate whose matrix moves it is applied so that it is restored (ApplyKeepingNorm).
+    bool HasBatchApi() const override
+    {
+        return mpsSimulator && mpsSimulator.get()->getStageIndependentGates();
+    }
+
+    void ApplyUnitaryBatch(const std::vector<Operation> &batch) override
+    {
+        mpsSimulator->ApplyGates(BatchGates(batch));
+        for (const auto &op : batch)
+            normDeviation += NormDeviation(op.matrix);
+        if (normDeviation > kNormDeviationTolerance)
+        {
+            mpsSimulator->RepairGauge();
+            normDeviation = 0.;
+        }
+    }
+
+    bool SetPairHint(int first, int second) override
+    {
+        return mpsSimulator && mpsSimulator.Read().SetPairRoutingLookahead(first, second);
+    }
+
+    TensorStatistics GetTensorStatistics() const override
+    {
+        if (!mpsSimulator)
+            throw std::runtime_error("Tensor statistics require an initialized simulator");
+        auto result = statistics;
+        result.squaredNorm = mpsSimulator.get()->SquaredNorm();
+        result.cacheUsageBytes = mpsSimulator.get()->GetEnvironmentCacheUsageBytes();
+        return result;
+    }
+
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (qubits.size() == 1)
+        {
+            const auto site = static_cast<Eigen::Index>(qubits.front());
+            return {mpsSimulator.Read().GetProbability(site, true), mpsSimulator.Read().GetProbability(site, false)};
+        }
+        return IState::MarginalProbabilities(qubits);
+    }
+
     double TotalProbability() override
     {
         RequireQubits(GetNumberOfQubits());
@@ -713,7 +788,10 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
             return;
         normDeviation = 0.;
         if (nrQubits > 1)
-            return ReCanonicalize();
+        {
+            InvalidateDummyHistory();
+            return mpsSimulator->RepairGauge();
+        }
         // One site has no bond to rebuild: it is scaled by its own weight, that of its two basis states.
         const double weight = mpsSimulator.Read().getBasisStateProbability(size_t{0}) + mpsSimulator.Read().getBasisStateProbability(size_t{1});
         if (weight > 0. && std::isfinite(weight))
@@ -1002,6 +1080,7 @@ class QCSimMPSSimulator : public QCSimTensorChainSimulator
         cloned->growthFactorSwap = growthFactorSwap;
         if (mpsSimulator)
         {
+            cloned->statistics = statistics;
             cloned->mpsSimulator = mpsSimulator.Read().Clone();
             cloned->gateCounterObserver = std::make_shared<GateCounterObserver>(cloned->upcomingGateIndex);
             cloned->RegisterObserver(cloned->gateCounterObserver);

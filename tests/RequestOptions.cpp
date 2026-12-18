@@ -917,7 +917,27 @@ void TestFusionPublicInterfaces()
         char *supported = estimate ? SimpleEstimate(handle, circuit, "ZI", releaseOn) : SimpleExecute(handle, circuit, releaseOn);
         Check(supported != nullptr, "Legacy tensor-chain candidate rejected branch release");
         FreeResult(supported);
+        auto tune = [&](const char *options) { return estimate ? SimpleEstimate(handle, circuit, "ZI", options) : SimpleExecute(handle, circuit, options); };
+        const char *settings = R"({"tensor_cut_statistics":true,"mps_environment_cache_bytes":0,"tensor_pair_routing":"bond_cost"})";
+        char *tuned = tune(settings);
+        Check(tuned != nullptr, "Legacy tuning rejected an MPS candidate");
+        FreeResult(tuned);
+        Check(network->GetSimulator()->GetConfiguration("tensor_cut_statistics") == "true" &&
+                  network->GetSimulator()->GetConfiguration("tensor_pair_routing") == "bond_cost" &&
+                  network->GetSimulator()->GetConfiguration("mps_environment_cache_bytes") == "0",
+              "Legacy tensor settings were ignored");
+        Check(!tune(R"({"tensor_cut_statistics":"true"})") && !tune(R"({"mps_environment_cache_bytes":-1})") && !tune(R"({"gpu_tile_qubits":0})"),
+              "Legacy tuning accepted an invalid type, range or backend");
+        network->GetSimulator()->Configure("tensor_track_peak_bond", "false");
+        char *untuned = tune(R"({"tensor_pair_routing":null})");
+        Check(untuned && network->GetSimulator()->GetConfiguration("tensor_cut_statistics").empty() &&
+                  network->GetSimulator()->GetConfiguration("tensor_pair_routing").empty() &&
+                  network->GetSimulator()->GetConfiguration("mps_environment_cache_bytes").empty() &&
+                  network->GetSimulator()->GetConfiguration("tensor_track_peak_bond").empty(),
+              "Legacy tuning leaked across calls");
+        FreeResult(untuned);
         network->AddOptimizationSimulator(Simulators::SimulatorType::kQCSim, Simulators::SimulationType::kStabilizer);
+        Check(!tune(settings), "Legacy tuning accepted an incompatible candidate");
         Check(!(estimate ? SimpleEstimate(handle, circuit, "ZI", releaseOn) : SimpleExecute(handle, circuit, releaseOn)),
               "Legacy branch release accepted a mixed candidate list");
         network->SetOptimizeSimulator(false);
@@ -1048,6 +1068,49 @@ void TestVirtualRoutingConfiguration()
                            {"candidates", json::array{qcsimMpo}},
                            {"options", json::object{{releaseKey, true}}}};
     Check(ParseConfig(automatic).MpsFusionBranchRelease(), "Candidate list of native tensor chains rejected branch release");
+    auto tuned = automatic;
+    tuned["options"] = json::object{{"tensor_track_peak_bond", false}, {"mpo_sparse_sampling", true}};
+    Check(ParseConfig(tuned).native_options.at("mpo_sparse_sampling") == "true", "Tuning should apply to an explicit MPO candidate");
+    tuned.at("candidates").as_array().push_back(unsupportedRelease.front());
+    bool tuningRejected = false;
+    try
+    {
+        ParseConfig(tuned);
+    }
+    catch (const Error &e)
+    {
+        tuningRejected = e.code == "unsupported_capability";
+    }
+    Check(tuningRejected, "A candidate cannot silently ignore tensor tuning");
+    SimulatorConfig typed;
+    typed.mps_environment_cache_bytes = 0;
+    bool typedRejected = false;
+    try
+    {
+        typed.Validate();
+    }
+    catch (const std::invalid_argument &)
+    {
+        typedRejected = true;
+    }
+    Check(typedRejected, "C++ silently accepted an MPS setting on a statevector");
+    typed.mps_environment_cache_bytes.reset();
+    typed.native_options["tensor_track_peak_bond"] = "false";
+    Check(typed.UnsupportedTuningOption() != nullptr, "Native tuning bypassed backend checks with no typed settings");
+    typed.native_options.clear();
+    typed.simulator_type = Simulators::SimulatorType::kQCSim;
+    typed.simulation_type = Simulators::SimulationType::kMatrixProductState;
+    typed.fixed_backend = true;
+    typed.tensor_track_peak_bond = false;
+    {
+        const auto handle = CreateSimpleSimulator(2);
+        const auto network = ConfigureNetwork(handle, typed);
+        Check(network && network->GetSimulator()->GetConfiguration("tensor_track_peak_bond") == "false", "Explicit false was ignored");
+        typed.tensor_track_peak_bond.reset();
+        const auto defaults = ConfigureNetwork(handle, typed);
+        Check(defaults && defaults->GetSimulator()->GetConfiguration("tensor_track_peak_bond").empty(), "Reused handle kept an omitted setting");
+        DestroySimpleSimulator(handle);
+    }
     automatic.at("candidates").as_array().push_back(unsupportedRelease.front());
     unsupportedRelease.push_back(automatic);
     for (auto sim : unsupportedRelease)

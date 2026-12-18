@@ -51,7 +51,10 @@ set(lapacke_probe [=[
     int main() {
         std::complex<double> matrix{};
         auto data = reinterpret_cast<lapack_complex_double*>(&matrix);
-        return LAPACKE_zgesdd(LAPACK_COL_MAJOR, 'N', 0, 0, data, 1, nullptr, nullptr, 1, nullptr, 1);
+        return LAPACKE_zgesdd(LAPACK_COL_MAJOR, 'N', 0, 0, data, 1, nullptr, nullptr, 1, nullptr, 1)
+             + LAPACKE_zheevd(LAPACK_COL_MAJOR, 'N', 'U', 0, data, 1, nullptr)
+             + LAPACKE_zgeqrf(LAPACK_COL_MAJOR, 0, 0, data, 1, data)
+             + LAPACKE_zungqr(LAPACK_COL_MAJOR, 0, 0, 0, data, 1, data);
     }
 ]=])
 if(QCSIM_LAPACKE_INCLUDE_DIR)
@@ -112,7 +115,7 @@ if(lapacke_libraries)
         endif()
     endif()
 elseif(lapacke_mode STREQUAL "ON")
-    message(FATAL_ERROR "${lapacke_unavailable}A working LAPACKE_zgesdd is required. Set QCSIM_LAPACKE_ROOT or provide QCSIM_LAPACKE_INCLUDE_DIR, QCSIM_LAPACKE_LIBRARY and any required QCSIM_LAPACK_LIBRARIES.")
+    message(FATAL_ERROR "${lapacke_unavailable}LAPACKE with zgesdd, zheevd, zgeqrf and zungqr is required. Set QCSIM_LAPACKE_ROOT or provide QCSIM_LAPACKE_INCLUDE_DIR, QCSIM_LAPACKE_LIBRARY and any required QCSIM_LAPACK_LIBRARIES.")
 else()
     message(STATUS "QCSim tensor SVD: Eigen. ${lapacke_unavailable}Usable LAPACKE not found.")
 endif()

@@ -34,6 +34,13 @@ extern "C"
 #endif
         int GetGateFusionStatistics(void *sim, MaestroGateFusionStatistics *statistics);
 
+// Flush pending operations and report native MPS/MPO statistics. Returns
+// 1 on success. Unsupported simulators and errors return 0 without writing.
+#ifdef _WIN32
+    __declspec(dllexport)
+#endif
+        int MaestroGetTensorStatistics(void *sim, MaestroTensorStatistics *statistics);
+
 // Matrix buffers contain row-major, interleaved real/imaginary doubles:
 // 8, 32 or 128 doubles for a 2x2, 4x4 or 8x8 matrix. The first target is
 // the least-significant local matrix bit. Return 1 on success, 0 on error;

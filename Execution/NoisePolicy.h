@@ -167,7 +167,7 @@ inline uint64_t JoinNoiseSeed(uint64_t execution_seed, uint64_t noise_seed)
 inline constexpr size_t kMeasurementTrajectories = 100;
 
 // Whether one backend evolves the ensemble with exact Kraus channels: a
-// density matrix or MPO, which hold the mixed state, and the QCSim Pauli
+// density matrix or MPO, which hold the mixed state, and a channel-capable Pauli
 // propagator, which applies the adjoint channels to the observable instead.
 // Composite simulators still contain pure-state components and cannot
 // represent ensemble channels exactly as a single mixed state.
@@ -464,6 +464,15 @@ struct NoiseRealizationPolicy
     // The realizations are in chain order, for a tensor chain (OrdersForChain).
     Circuits::ChainOrder chain_order = Circuits::ChainOrder::kNone;
 };
+
+// A deterministic GPU Pauli propagation gives every logical realization the
+// same ensemble. Evaluate it once, drawing all requested shots from it.
+// Sampled noise, dynamic circuits and backend selection keep their own runs.
+inline bool CanReusePauliEvolution(const SimulatorConfig &config, const NoiseRealizationPolicy &policy)
+{
+    return policy.exact_channels && !policy.stochastic_noise && !policy.stochastic_execution && !HasCandidateList(config) &&
+           config.simulator_type == Simulators::SimulatorType::kGpuSim && config.simulation_type == Simulators::SimulationType::kPauliPropagator;
+}
 
 // Explicit counts keep their meaning. Auto uses one prepared mixed state only
 // when injection is deterministic; estimates must also average circuit branches.

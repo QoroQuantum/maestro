@@ -86,18 +86,18 @@ void bind_checkpoint(nb::module_ &m)
              "Each suffix routes from the saved layout using the original logical qubit indices. "
              "config.seed seeds the prefix and, absent a per-call seed, the suffix calls. prefix_noise_model, if given, "
              "is applied to the prefix once as exact channels; it must be deterministic there (a density-matrix or MPO "
-             "backend, or the QCSim Pauli propagator for noise it applies exactly by default, without coherent or "
+             "backend, or the QCSim or GPU Pauli propagator for noise it applies exactly by default, without coherent or "
              "correlated layers), otherwise ValueError is raised. The Pauli propagator samples relaxation that acts on "
              "the circuit (T1, thermal or idle noise towards unequal populations), so it refuses such a prefix.")
         .def("execute_suffix", &PrefixCheckpointedSimulator::execute_suffix, nb::arg("suffix_circuit"), nb::arg("shots") = 1024,
              nb::arg("noise_model").none() = nb::none(), nb::arg("noise_realizations") = nb::none(), nb::arg("noise_seed") = nb::none(),
              nb::arg("num_measurements") = 0, nb::arg("return_samples") = false,
-             "Sample suffix_circuit from the saved prefix state. Mixed-state backends, the QCSim Pauli propagator and the QCSim statevector, stabilizer "
+             "Sample suffix_circuit from the saved prefix state. Mixed-state backends, the QCSim or GPU Pauli propagator and the QCSim statevector, stabilizer "
              "and MPS backends sample terminal measurements from one prepared suffix state per realization; other executions restore the prefix and "
              "replay the suffix per shot, as the Pauli propagator does under counts_policy='legacy'.\n\n"
              "noise_model, and channel instructions in the suffix, are injected afresh for each of "
              "noise_realizations realizations, which share the shots between them. None selects one realization for "
-             "deterministic exact-channel noise (density-matrix and MPO backends, and the QCSim Pauli propagator for "
+             "deterministic exact-channel noise (density-matrix and MPO backends, and the QCSim or GPU Pauli propagator for "
              "noise it applies exactly by default), or 64 otherwise. "
              "An explicit positive count is honored. noise_seed (alias seed) is a "
              "32-bit seed for this call's noise and measurements. Without one, a checkpoint whose config has a "

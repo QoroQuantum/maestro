@@ -33,6 +33,11 @@ class GpuDensityMatrix
         }
     }
 
+    GpuExtensionView Extensions() const
+    {
+        return {lib, obj};
+    }
+
     int GetGpuDevice() const
     {
         return lib ? lib->DMGetGpuId(obj) : -1;

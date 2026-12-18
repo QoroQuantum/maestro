@@ -6,6 +6,15 @@
 
 namespace Simulators
 {
+// Scoped by the fusion adapter to one verified gate or emitted block.
+class IPairRoutingHints
+{
+  public:
+    virtual ~IPairRoutingHints() = default;
+    virtual bool UsesPairHints() const = 0;
+    virtual bool SetPairHint(int first, int second) = 0;
+};
+
 // Effective operator Schmidt rank of a two-qubit unitary: the participation
 // ratio (sum s^2)^2 / sum s^4 of its operator Schmidt coefficients s. It is 1
 // for a product of one-qubit gates, 2 for CX or CZ and 4 for SWAP, and it falls

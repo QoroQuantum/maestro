@@ -2748,7 +2748,7 @@ void TestPauliPropagatorExactNoise()
     Check(!replayed(nullptr, false) && !replayed(nullptr, true) && !replayed("multinomial_v1", true), "Automatic propagator checkpoints replayed their shots");
     Check(replayed("legacy", false) && replayed("legacy", true), "Legacy propagator checkpoints did not replay their shots");
 
-    // Discovery lists the method for exact noise, on the CPU backend only.
+    // Discovery lists the supported request forms even when the optional GPU plugin is absent.
     char *text = MaestroGetCapabilitiesJson();
     const auto catalog = j::parse(text).as_object();
     FreeResult(text);
@@ -2759,10 +2759,22 @@ void TestPauliPropagatorExactNoise()
         return false;
     };
     const auto &capabilities = catalog.contains("capabilities") ? catalog.at("capabilities").as_object() : catalog;
-    Check(lists(capabilities.at("noise").at("exact_configurations"), "qcsim") && !lists(capabilities.at("noise").at("exact_configurations"), "gpu") &&
-              lists(capabilities.at("noisy_fidelity").at("exact_configurations"), "qcsim") &&
-              lists(capabilities.at("noise").at("checkpoint_prefix").at("supported_configurations"), "qcsim"),
-          "Capabilities do not list the Pauli propagator for exact noise");
+    const auto advertised = [&](const char *backend) {
+        return lists(capabilities.at("noise").at("exact_configurations"), backend) &&
+               lists(capabilities.at("noisy_fidelity").at("exact_configurations"), backend) &&
+               lists(capabilities.at("noise").at("checkpoint_prefix").at("supported_configurations"), backend);
+    };
+    Check(advertised("qcsim"), "Capabilities omit exact QCSim Pauli propagation");
+#ifdef __linux__
+    Check(advertised("gpu"), "Capabilities omit exact GPU Pauli propagation");
+    const auto &requirements = capabilities.at("noise").at("gpu_plugin_requirements");
+    Check(requirements.at("statevector").at("symbols") == j::array{"StateVectorApplyKrausTrajectory"} &&
+              requirements.at("matrix_product_state").at("symbols") == j::array{"MPSApplyKrausTrajectory"} &&
+              requirements.at("pauli_propagator").at("symbols") == j::array{"PauliPropAddReset", "PauliPropAddKrausChannel"} &&
+              requirements.at("statevector").at("probe") == "MaestroSamplesQuantumChannels" &&
+              requirements.at("pauli_propagator").at("probe") == "MaestroSupportsQuantumChannels",
+          "GPU channel capabilities must name their runtime requirements");
+#endif
 }
 
 // The extended stabilizer settings through native requests and the legacy C

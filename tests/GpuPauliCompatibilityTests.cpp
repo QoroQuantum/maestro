@@ -89,6 +89,10 @@ int main(int argc, char **)
     try
     {
         CheckLoadedMaestro();
+        Check(!EvolvesExactQuantumChannels(SimulatorType::kGpuSim, SimulationType::kPauliPropagator), "legacy reset must use trajectories");
+        Check(!SamplesQuantumChannels(SimulatorType::kGpuSim, SimulationType::kStatevector) &&
+                  !SamplesQuantumChannels(SimulatorType::kGpuSim, SimulationType::kMatrixProductState),
+              "legacy plugin cannot sample native Kraus channels");
         Check(SimulatorsFactory::InitGpuLibraryWithMute(), "load fake plugin");
         auto library = SimulatorsFactory::GetGpuLibrary();
         UninitializedResults(library);

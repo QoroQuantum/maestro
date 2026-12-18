@@ -552,7 +552,10 @@ BatchEstimationResult EstimateCircuitBatch(const std::vector<CircuitPtr> &circui
         cone_workers = Utils::LimitRealizationWorkersByMemory(Utils::RealizationWorkerCount(cone_jobs.size(), max_workers), cone_bytes, budget_mb, 0, 2);
         cone_config.emplace(config);
         cone_config->simulation_type = Simulators::SimulationType::kStatevector;
-        cone_config->SetMpsFusionBranchRelease(false); // The dense worker has no tensor chain.
+        // QCSim statevector workers have no tensor chain. Keep the original
+        // typed and native settings for any rows that fall back to MPS.
+        cone_config->SetMpsFusionBranchRelease(false);
+        cone_config->ClearTuningOptions();
         cone_config->fixed_backend = true;
         cone_config->enable_causal_cone_reduction = false;
         cone_config->terminal_channel_policy = "trajectories"; // Only unitary gates reach a cone worker.

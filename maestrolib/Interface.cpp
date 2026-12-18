@@ -21,6 +21,7 @@
 
 #include "Json.h"
 
+#include <array>
 #include <memory>
 #include <mutex>
 
@@ -322,6 +323,58 @@ static bool ConfigureLegacyExtendedStabilizer(Network::INetwork<> &network, cons
         return true;
     }
     catch (const std::exception &)
+    {
+        return false;
+    }
+}
+
+// Validate the full set before changing a reusable legacy handle. An
+// explicit candidate list replaces the simulator currently on the network.
+static bool ConfigureLegacyTuning(Network::INetwork<> &network, const boost::json::value &config, bool &configured)
+{
+    try
+    {
+        const auto simulator = network.GetSimulator();
+        const auto &candidates = network.GetSimulatorsSet();
+        std::vector<std::pair<const char *, std::string>> settings;
+        std::array<const char *, std::size(Simulators::kTuningOptions)> unset;
+        size_t count = 0;
+        for (const auto &option : Simulators::kTuningOptions)
+        {
+            const auto *value = config.is_object() ? config.as_object().if_contains(option.name) : nullptr;
+            if (!value || value->is_null())
+            {
+                unset[count++] = option.name;
+                continue;
+            }
+            if (network.GetOptimizeSimulator() && !candidates.empty())
+            {
+                if (!std::all_of(candidates.begin(), candidates.end(), [&](const auto &pair) { return option.Applies(pair.first, pair.second); }))
+                    return false;
+            }
+            else if (!simulator || !option.Applies(simulator->GetType(), simulator->GetSimulationType()))
+                return false;
+            const std::string_view type(option.type);
+            if ((type == "boolean" && !value->is_bool()) || (type == "integer" && !value->is_int64() && !value->is_uint64()) ||
+                (type == "string" && !value->is_string()))
+                return false;
+            auto text = value->is_string() ? std::string(value->as_string()) : boost::json::serialize(*value);
+            option.Validate(text);
+            settings.emplace_back(option.name, std::move(text));
+        }
+        for (size_t i = 0; i < count; ++i)
+            network.RemoveConfiguration(unset[i]);
+        if (!settings.empty())
+        {
+            configured = true;
+            if (network.GetSimulator())
+                network.GetSimulator()->Clear();
+            for (const auto &[name, value] : settings)
+                network.Configure(name, value.c_str());
+        }
+        return true;
+    }
+    catch (...)
     {
         return false;
     }
@@ -804,6 +857,45 @@ extern "C"
         }
     }
 
+    int MaestroGetTensorStatistics(void *sim, MaestroTensorStatistics *statistics)
+    {
+        if (!sim || !statistics)
+            return 0;
+        try
+        {
+            const auto &state = *static_cast<Simulators::ISimulator *>(sim);
+            const auto stats = state.GetTensorStatistics();
+            const auto peak = state.GetCurrentMaxBondDimension();
+            MaestroTensorStatistics result{};
+            result.batchedGates = stats.batchedGates;
+            result.hasSquaredNorm = stats.squaredNorm.has_value();
+            result.squaredNorm = stats.squaredNorm.value_or(0.);
+            result.hasSamplingExcursion = stats.samplingExcursion.has_value();
+            result.samplingExcursion = stats.samplingExcursion.value_or(0.);
+            result.hasCacheUsageBytes = stats.cacheUsageBytes.has_value();
+            result.cacheUsageBytes = stats.cacheUsageBytes.value_or(0);
+            result.hasLastSvdAlgorithm = stats.lastSvdAlgorithm.has_value();
+            result.lastSvdAlgorithm = stats.lastSvdAlgorithm.value_or(0);
+            result.observingCuts = stats.observingCuts;
+            if (stats.observingCuts)
+            {
+                result.cuts = stats.cuts;
+                result.truncatedCuts = stats.truncatedCuts;
+                result.incompleteCuts = stats.incompleteCuts;
+                result.sumDiscardedWeight = stats.sumDiscardedWeight;
+                result.maxDiscardedWeight = stats.maxDiscardedWeight;
+            }
+            result.hasPeakBond = peak != 0;
+            result.peakBond = peak;
+            *statistics = result;
+            return 1;
+        }
+        catch (...)
+        {
+            return 0;
+        }
+    }
+
     int GetGateFusionStatistics(void *sim, MaestroGateFusionStatistics *statistics)
     {
         if (!sim || !statistics)
@@ -1042,11 +1134,17 @@ extern "C"
             network->Configure("mps_sample_measure_algorithm", mpsSample.c_str());
         }
 
-        if (!ConfigureLegacyExtendedStabilizer(*network, configJson, configured))
+        if (!ConfigureLegacyTuning(*network, configJson, configured) || !ConfigureLegacyExtendedStabilizer(*network, configJson, configured))
             return nullptr;
 
         if (configured || !network->GetSimulator())
-            network->CreateSimulator();
+        {
+            const auto current = network->GetSimulator();
+            if (current && !network->GetOptimizeSimulator())
+                network->CreateSimulator(current->GetType(), current->GetSimulationType());
+            else
+                network->CreateSimulator();
+        }
 
         // TODO: get from config the allowed simulators types and so on, if set
         auto start = std::chrono::high_resolution_clock::now();
@@ -1242,11 +1340,17 @@ extern "C"
             network->Configure("mps_sample_measure_algorithm", mpsSample.c_str());
         }
 
-        if (!ConfigureLegacyExtendedStabilizer(*network, configJson, configured))
+        if (!ConfigureLegacyTuning(*network, configJson, configured) || !ConfigureLegacyExtendedStabilizer(*network, configJson, configured))
             return nullptr;
 
         if (configured || !network->GetSimulator())
-            network->CreateSimulator();
+        {
+            const auto current = network->GetSimulator();
+            if (current && !network->GetOptimizeSimulator())
+                network->CreateSimulator(current->GetType(), current->GetSimulationType());
+            else
+                network->CreateSimulator();
+        }
 
         // Split observableStr by ';'
         std::vector<std::string> paulis;
@@ -1839,6 +1943,12 @@ extern "C"
         try
         {
             auto simulator = static_cast<Simulators::ISimulator *>(sim);
+            if (const auto *option = Simulators::FindTuningOption(key))
+            {
+                if (!option->Applies(simulator->GetType(), simulator->GetSimulationType()))
+                    return 0;
+                option->Validate(value);
+            }
             simulator->Configure(key, value);
             return 1;
         }

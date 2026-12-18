@@ -132,9 +132,14 @@ inline bool SupportsNativeChainRouting(SimulatorType type, SimulationType method
            (method == SimulationType::kMatrixProductState || method == SimulationType::kMatrixProductOperator);
 }
 
+#ifdef __linux__
+// Probe the optional channel symbols without selecting a device or creating a register.
+bool GpuPluginSupportsChannels(SimulationType method);
+#endif
+
 // Whether a backend evolves the ensemble through exact channels: an unrecorded
 // reset or a Kraus channel is then one deterministic operation, not a sampled
-// branch. A density matrix and an MPO hold the mixed state itself. The QCSim
+// branch. A density matrix and an MPO hold the mixed state itself. A channel-capable
 // Pauli propagator holds no state at all: it applies the adjoint channel to
 // the observable it propagates, which yields the same ensemble averages,
 // probabilities and samples. This is ISimulator::SupportsQuantumChannels() of
@@ -144,6 +149,10 @@ inline bool EvolvesExactQuantumChannels(SimulatorType type, SimulationType metho
 #ifndef NO_QISKIT_AER
     if (type == SimulatorType::kQiskitAer)
         return method == SimulationType::kDensityMatrix;
+#endif
+#ifdef __linux__
+    if (type == SimulatorType::kGpuSim && method == SimulationType::kPauliPropagator)
+        return GpuPluginSupportsChannels(method);
 #endif
     if (type == SimulatorType::kQCSim && method == SimulationType::kPauliPropagator)
         return true;
@@ -163,6 +172,10 @@ inline bool SamplesQuantumChannels(SimulatorType type, SimulationType method)
     if (type == SimulatorType::kQiskitAer)
         return method == SimulationType::kStatevector || method == SimulationType::kMatrixProductState;
 #endif
+#ifdef __linux__
+    if (type == SimulatorType::kGpuSim && (method == SimulationType::kStatevector || method == SimulationType::kMatrixProductState))
+        return GpuPluginSupportsChannels(method);
+#endif
     // A composite is made of statevectors of its backend, and samples where they do.
     if (type == SimulatorType::kCompositeQCSim)
         return method == SimulationType::kStatevector;
@@ -173,6 +186,31 @@ inline bool SamplesQuantumChannels(SimulatorType type, SimulationType method)
     return type == SimulatorType::kQCSim &&
            (method == SimulationType::kStatevector || method == SimulationType::kMatrixProductState || method == SimulationType::kPathIntegral);
 }
+
+struct TensorStatistics
+{
+    std::optional<double> squaredNorm, samplingExcursion;
+    std::optional<size_t> cacheUsageBytes;
+    std::optional<int> lastSvdAlgorithm;
+    bool observingCuts = false;
+    size_t batchedGates = 0;
+    size_t cuts = 0, truncatedCuts = 0, incompleteCuts = 0;
+    double sumDiscardedWeight = 0., maxDiscardedWeight = 0.;
+
+    void RecordCut(int64_t rank, int64_t retained, double discarded) noexcept
+    {
+        ++cuts;
+        if (rank < 0 || !std::isfinite(discarded))
+            ++incompleteCuts;
+        if (rank > retained)
+            ++truncatedCuts;
+        if (std::isfinite(discarded))
+        {
+            sumDiscardedWeight += discarded;
+            maxDiscardedWeight = std::max(maxDiscardedWeight, discarded);
+        }
+    }
+};
 
 class IState;
 
@@ -1484,6 +1522,11 @@ class IState
      * @return The result of the measurements
      */
     virtual std::vector<bool> MeasureNoCollapseMany() = 0;
+
+    virtual TensorStatistics GetTensorStatistics() const
+    {
+        throw std::runtime_error("Tensor statistics require a native MPS or MPO");
+    }
 
     /**
      * @brief Returns the maximum bond dimension reached.

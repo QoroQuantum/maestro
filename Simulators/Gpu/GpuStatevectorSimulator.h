@@ -1,17 +1,24 @@
 #pragma once
 #if defined(INCLUDED_BY_FACTORY) && defined(__linux__)
 #include "../Core/Factory.h"
-#include "ImmediateGpuSimulator.h"
+#include "GpuDenseSimulator.h"
 
 namespace Simulators::Private
 {
 // statevector backend. Owns exactly one native Gpu implementation.
-class GpuStatevectorSimulator : public ImmediateGpuSimulator
+class GpuStatevectorSimulator : public GpuDenseSimulator
 {
   public:
     GpuStatevectorSimulator()
     {
         configuration.SetConfiguration("method", "statevector");
+    }
+
+    GpuExtensionView DenseApi() const override
+    {
+        if (!state)
+            throw std::runtime_error("GPU dense simulator is uninitialized");
+        return state->Extensions();
     }
 
     const char *MethodName() const override
@@ -36,6 +43,12 @@ class GpuStatevectorSimulator : public ImmediateGpuSimulator
                     for (const auto &[key, value] : configuration.GetConfigMap())
                         if (key != "method")
                             Configure(key.c_str(), value.c_str());
+                    // Retain batched submission, but skip the slower FP64 tile
+                    // kernel unless the caller chose a threshold (including
+                    // -1 for the plugin default). Keep this out of the config
+                    // map so Clear + a precision change re-evaluates it.
+                    if (state->IsDoublePrecision() && !configuration.IsSet("gpu_tile_qubits") && DenseApi().Has(&GpuApi::StateVectorSetTileQubits))
+                        RequireGateSuccess(DenseApi().Call(&GpuApi::StateVectorSetTileQubits, 0), "tile size");
                     const bool res = state->Create(nrQubits);
                     if (!res)
                         throw std::runtime_error("GpuState::Initialize: Failed to create "
@@ -100,6 +113,13 @@ class GpuStatevectorSimulator : public ImmediateGpuSimulator
     {
         if (!key || !value)
             return;
+        if (std::string_view(key) == "gpu_tile_qubits")
+        {
+            configuration.SetConfiguration(key, value);
+            if (state)
+                RequireGateSuccess(DenseApi().Call(&GpuApi::StateVectorSetTileQubits, std::stoi(value)), "tile size");
+            return;
+        }
         if (std::string("gpu_device") == key)
         {
             const int device = Configuration::ParseGpuDevice(value);
@@ -188,45 +208,108 @@ class GpuStatevectorSimulator : public ImmediateGpuSimulator
 
     size_t Measure(const Types::qubits_vector &qubits) override
     {
-        if (qubits.size() > sizeof(size_t) * 8)
-            std::cerr << "Warning: The number of qubits to measure is larger than the "
-                         "number of bits in the size_t type, the outcome will be undefined"
-                      << std::endl;
-        size_t res = 0;
-        size_t mask = 1ULL;
-        DontNotify();
-        {
-            for (size_t qubit : qubits)
-            {
-                if (state->MeasureQubitCollapse(static_cast<int>(qubit)))
-                    res |= mask;
-                mask <<= 1;
-            }
-        }
-        Notify();
-        NotifyObservers(qubits);
-        return res;
+        if (qubits.size() > std::numeric_limits<size_t>::digits)
+            throw std::invalid_argument("Use MeasureMany for wide measurements");
+        const auto bits = MeasureMany(qubits);
+        size_t result = 0;
+        for (size_t i = 0; i < bits.size(); ++i)
+            result |= size_t(bits[i]) << i;
+        return result;
+    }
+
+    std::vector<bool> CollapseSites(const Types::qubits_vector &qubits)
+    {
+        return Collapse<int>(qubits,
+                             [&](auto &sites, auto &bits) { return state->MeasureQubitsCollapse(sites.data(), bits.data(), static_cast<int>(sites.size())); });
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
     {
-        std::vector<bool> res(qubits.size(), false);
-        DontNotify();
-        {
-            for (size_t i = 0; i < qubits.size(); ++i)
-                res[i] = state->MeasureQubitCollapse(static_cast<int>(qubits[i]));
-        }
-        Notify();
+        auto bits = CollapseSites(qubits);
         NotifyObservers(qubits);
-        return res;
+        return bits;
     }
 
     void ApplyReset(const Types::qubits_vector &qubits) override
     {
-        for (size_t qubit : qubits)
-            if (state->MeasureQubitCollapse(static_cast<int>(qubit)))
-                RequireGateSuccess(state->ApplyX(static_cast<int>(qubit)), "X");
+        const auto bits = CollapseSites(qubits);
+        std::unordered_set<Types::qubit_t> flipped;
+        for (size_t i = 0; i < qubits.size(); ++i)
+            if (bits[i] && flipped.insert(qubits[i]).second)
+                RequireGateSuccess(state->ApplyX(static_cast<int>(qubits[i])), "X");
         NotifyObservers(qubits);
+    }
+
+    bool SupportsLocalDensityMatrix() const override
+    {
+        return state && DenseApi().Has(&GpuApi::StateVectorLocalDensityMatrix) && SupportsLocalMapNorm();
+    }
+
+    bool SupportsLocalMapNorm() const override
+    {
+        return state && DenseApi().Has(&GpuApi::StateVectorApplyLocalMapNorm);
+    }
+
+    std::vector<int> LocalSites(const Types::qubits_vector &qubits) const
+    {
+        RequireMarginalQubits(qubits);
+        if (qubits.empty() || qubits.size() > 3)
+            throw std::invalid_argument("Local statevector queries require one to three targets");
+        return {qubits.begin(), qubits.end()};
+    }
+
+    Eigen::MatrixXcd LocalDensityMatrix(const Types::qubits_vector &qubits) override
+    {
+        const auto sites = LocalSites(qubits);
+        const auto dim = Eigen::Index{1} << sites.size();
+        Eigen::MatrixXcd density(dim, dim);
+        RequireGateSuccess(DenseApi().Call(&GpuApi::StateVectorLocalDensityMatrix, sites.size(), sites.data(), reinterpret_cast<double *>(density.data())),
+                           "local density matrix");
+        return density;
+    }
+
+    double ApplyLocalMapNorm(const Types::qubits_vector &qubits, const Eigen::MatrixXcd &matrix) override
+    {
+        const auto sites = LocalSites(qubits);
+        const auto dim = Eigen::Index{1} << sites.size();
+        if (matrix.rows() != dim || matrix.cols() != dim || !matrix.allFinite())
+            throw std::invalid_argument("Invalid GPU statevector local map");
+        double norm = 0.;
+        RequireGateSuccess(
+            DenseApi().Call(&GpuApi::StateVectorApplyLocalMapNorm, sites.size(), sites.data(), reinterpret_cast<const double *>(matrix.data()), &norm),
+            "local map");
+        NotifyObservers(qubits);
+        return norm;
+    }
+
+    bool SamplesQuantumChannels() const override
+    {
+        return state ? state->Extensions().Has(&GpuApi::StateVectorApplyKrausTrajectory)
+                     : GpuLibrary::GetInstance()->Optional().StateVectorApplyKrausTrajectory != nullptr;
+    }
+
+    void ApplyQuantumChannel(const Types::qubits_vector &targets, const QuantumChannel &channel) override
+    {
+        if (!state)
+            throw std::runtime_error("GPU channels require an initialized simulator");
+        {
+            NotificationGuard guard(*this);
+            ApplyTrajectory(state->Extensions(), &GpuApi::StateVectorApplyKrausTrajectory, targets, channel);
+        }
+        NotifyObservers(targets);
+    }
+
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (!qubits.empty() && qubits.size() <= 3 && state->Extensions().Has(&GpuApi::StateVectorLocalPopulations))
+        {
+            const std::vector<int> sites(qubits.begin(), qubits.end());
+            std::vector<double> result(size_t{1} << sites.size());
+            RequireGateSuccess(state->Extensions().Call(&GpuApi::StateVectorLocalPopulations, sites.size(), sites.data(), result.data()), "local populations");
+            return result;
+        }
+        return IState::MarginalProbabilities(qubits);
     }
 
     double Probability(Types::qubit_t outcome) override

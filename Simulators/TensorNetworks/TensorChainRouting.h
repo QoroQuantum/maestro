@@ -1,6 +1,8 @@
 #pragma once
+#include "../Fusion/MatrixOperationBatch.h"
 #include "MPSDummySimulator.h"
 #include "RoutingConfig.h"
+#include "TensorFactors.h"
 #include <cmath>
 #include <complex>
 #include <optional>
@@ -10,9 +12,68 @@ namespace Simulators::Private
 {
 // CPU and GPU adapters supply native maps and bonds; all history and planning
 // policy lives here so a boundary has identical semantics on both backends.
-template <class Backend> class TensorChainRouting : public Backend
+template <class Backend> class TensorChainRouting : public Backend, public IPairRoutingHints, public MatrixOperationBatch
 {
   protected:
+    TensorStatistics statistics;
+
+    virtual bool HasBatchApi() const = 0;
+    virtual void ApplyUnitaryBatch(const std::vector<Operation> &batch) = 0;
+
+    bool CanBatch() const final
+    {
+        return !trackPeakBond && !statistics.observingCuts && upcomingGates.empty() && !this->HasObserversOtherThan(this->gateCounterObserver.get()) &&
+               configuration.GetConfiguration("reproducible_trajectory") != "true" && HasBatchApi();
+    }
+
+    bool QueueGate(const FusionGate *original, const Types::qubits_vector &targets, const Eigen::MatrixXcd &matrix) final
+    {
+        if (!collecting)
+            return false;
+        Operation op{original ? original->Targets() : targets, original ? original->Matrix() : matrix};
+        const auto &sites = op.targets;
+        if (sites.empty() || sites.size() > 2 || !(this->NormDeviation(op.matrix) <= 1.e-13))
+        {
+            FlushBatch();
+            return false;
+        }
+        if (sites.size() == 2)
+        {
+            // Moving or relabeling a site would invalidate the map used for
+            // the next admission. Keep these operations on the scalar path.
+            const auto map = CurrentRoutingMap();
+            if (map.size() != nrQubits || std::abs(map[sites[0]] - map[sites[1]]) != 1 || PairMatrixAction(op.matrix) != MapCheck::None)
+            {
+                FlushBatch();
+                return false;
+            }
+        }
+        operations.push_back(std::move(op));
+        this->NotifyObservers(operations.back().targets);
+        return true;
+    }
+
+    void ApplyBatch(const std::vector<Operation> &batch) final
+    {
+        try
+        {
+            ApplyUnitaryBatch(batch);
+        }
+        catch (...)
+        {
+            InvalidateDummyHistory();
+            MarkAllTouched();
+            throw;
+        }
+        statistics.batchedGates += batch.size();
+        for (const auto &op : batch)
+            if (op.targets.size() == 2)
+                RecordExecutedTwoQubitGate(op.targets[0], op.targets[1], false, EffectiveSchmidtRank(op.matrix));
+    }
+
+    bool nativePairHints = false;
+    bool trackPeakBond = true;
+
     using Backend::configuration;
     using Backend::nrQubits;
     using Backend::RefreshRoutingCallback;
@@ -95,8 +156,18 @@ template <class Backend> class TensorChainRouting : public Backend
 
     void SetUpcomingGates(const std::vector<std::shared_ptr<Circuits::IOperation<double>>> &gates) override
     {
-        upcomingHasDisentangle = RoutingConfig::ContainsDisentanglingOperations(gates);
         midCircuitProjection.reset();
+        // GPU placement uses the physical cap by default. A terminal readout
+        // cannot lower the cost of a later gate, so keep that same cost model
+        // during evolution. QCSim also uses projection-only checkpoint windows
+        // to carry virtual bond estimates into a later suffix.
+        if (this->GetType() == SimulatorType::kGpuSim)
+        {
+            midCircuitProjection = RoutingConfig::ContainsMidCircuitDisentangling(gates, liveUntouched, liveSiteRank);
+            upcomingHasDisentangle = *midCircuitProjection;
+        }
+        else
+            upcomingHasDisentangle = RoutingConfig::ContainsDisentanglingOperations(gates);
         RefreshRoutingSettings(true);
         // A qubit no entangling operation has acted on is a product state, so crossing it costs no bond: the idle
         // sites of a sparse register, and ancillas before their first gate. Taken into account for circuits that
@@ -105,16 +176,23 @@ template <class Backend> class TensorChainRouting : public Backend
         // lookahead reads the ranks: with routing off the circuit is not even scanned.
         if (TracksDisentangling() && upcomingHasDisentangle && useOptimalMeetingPosition && (lookaheadDepth != 0 || IsRoutingLookaheadEnabled()))
         {
-            midCircuitProjection = RoutingConfig::ContainsMidCircuitDisentangling(gates, liveUntouched, liveSiteRank);
+            if (!midCircuitProjection)
+                midCircuitProjection = RoutingConfig::ContainsMidCircuitDisentangling(gates, liveUntouched, liveSiteRank);
             if (*midCircuitProjection)
                 StartUntouchedAsProducts();
         }
         Backend::SetUpcomingGates(gates);
     }
 
+    bool UsesPairHints() const override
+    {
+        return nativePairHints;
+    }
+
     size_t GetCurrentMaxBondDimension() const override
     {
-        return curMaxBondDim;
+        // Zero already means unavailable to the reporting layer.
+        return trackPeakBond ? curMaxBondDim : 0;
     }
 
   protected:
@@ -239,7 +317,7 @@ template <class Backend> class TensorChainRouting : public Backend
 
     // Whether the backend reports the qubits its measurements and resets collapse (RecordDisentangledQubits), so
     // that the site ranks follow the state. Only then do measurements and resets enter the routing model and
-    // switch its overflow pricing on; a backend that does not (the GPU chains) keeps the gate-only model.
+    // switch its overflow pricing on.
     virtual bool TracksDisentangling() const
     {
         return false;
@@ -408,6 +486,75 @@ template <class Backend> class TensorChainRouting : public Backend
         if (swapGatesRelabelQubits && IsExactSwapMatrix(gate, scale))
             return MapCheck::ScaledSwap;
         return MapCheck::None;
+    }
+
+    // Use the same exact tests as QCSim's pair dispatch. An effective Schmidt
+    // rank near one does not rule out a coupling that requires a real sweep.
+    MapCheck PairMatrixAction(const Eigen::MatrixXcd &matrix) const
+    {
+        const auto scalar = ScalarMatrixAction(matrix);
+        if (scalar != MapCheck::None)
+            return scalar;
+        if (QC::TensorNetworks::detail::DropSpectator(matrix, 0, nullptr) || QC::TensorNetworks::detail::DropSpectator(matrix, 1, nullptr))
+            return MapCheck::LocalProduct;
+        Eigen::MatrixXcd local[3];
+        double gain;
+        return QC::TensorNetworks::detail::ScaledLocalProduct(matrix, local, gain) ? MapCheck::LocalProduct : MapCheck::None;
+    }
+
+    // A relabeling changes logical labels without moving tensors. Bond estimates stay
+    // on the same cuts, while site ranks and reset markers follow the old label
+    // to its new logical index. Older QCSim releases cannot supply that map.
+    template <class Apply> bool RelabelMap(const std::vector<long long> &map, Apply apply)
+    {
+        if (map.size() != nrQubits)
+            throw std::invalid_argument("Initial qubit map must match the register size");
+        std::vector<size_t> logicalAtSite(nrQubits, nrQubits);
+        for (size_t q = 0; q < nrQubits; ++q)
+        {
+            const auto p = static_cast<size_t>(map[q]);
+            if (p >= nrQubits || logicalAtSite[p] != nrQubits)
+                throw std::invalid_argument("Initial qubit map must be a permutation");
+            logicalAtSite[p] = q;
+        }
+        EnsureLiveSiteRanks();
+        auto oldMap = CurrentRoutingMap();
+        if (oldMap == map)
+            return true;
+        apply();
+        if (oldMap.size() != nrQubits)
+        {
+            InvalidateDummyHistory();
+            if (std::find(liveUntouched.begin(), liveUntouched.end(), uint8_t{0}) != liveUntouched.end())
+            {
+                MarkAllTouched();
+                std::fill(liveSiteRank.begin(), liveSiteRank.end(), operatorChain ? 4. : 2.);
+            }
+            return false;
+        }
+        if (dummyHistoryValid && dummySim->getQubitsMap() != oldMap)
+            InvalidateDummyHistory();
+        // Convert the old map to each logical qubit's new index, then apply
+        // that permutation to every per-qubit field in the same swaps.
+        for (auto &p : oldMap)
+            p = static_cast<long long>(logicalAtSite[p]);
+        for (size_t q = 0; q < nrQubits; ++q)
+        {
+            while (static_cast<size_t>(oldMap[q]) != q)
+            {
+                const auto other = static_cast<size_t>(oldMap[q]);
+                std::swap(liveSiteRank[q], liveSiteRank[other]);
+                std::swap(liveUntouched[q], liveUntouched[other]);
+                ExchangeTrackedStates(q, other);
+                std::swap(oldMap[q], oldMap[other]);
+            }
+        }
+        if (dummySim)
+        {
+            dummySim->SetRoutingMap(map);
+            dummySim->SetCurrentSiteRanks(liveSiteRank);
+        }
+        return true;
     }
 
     void RecordTwoQubitMatrix(Types::qubit_t q0, Types::qubit_t q1, const Eigen::Matrix4cd &gate, MapCheck action)

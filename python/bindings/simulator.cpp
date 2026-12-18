@@ -23,6 +23,11 @@ static Eigen::Matrix<std::complex<double>, Dimension, Dimension> PythonGateMatri
 
 void bind_simulator(nb::module_ &m)
 {
+    const auto configure = [](Simulators::ISimulator &sim, const char *key, const char *value) {
+        if (const auto *option = Simulators::FindTuningOption(key); option && !option->Applies(sim.GetType(), sim.GetSimulationType()))
+            throw std::invalid_argument(std::string("Option is unsupported by selected backend/method: ") + key);
+        sim.Configure(key, value);
+    };
     nb::class_<Simulators::GateFusionStatistics>(m, "GateFusionStatistics")
         .def_ro("submittedGates", &Simulators::GateFusionStatistics::submittedGates)
         .def_ro("backendGates", &Simulators::GateFusionStatistics::backendGates)
@@ -72,8 +77,8 @@ void bind_simulator(nb::module_ &m)
         .def("Initialize", &Simulators::ISimulator::Initialize)
         .def("ResetSimulator", &Simulators::ISimulator::Reset)
         .def("Reset", &Simulators::ISimulator::Reset)
-        .def("ConfigureSimulator", &Simulators::ISimulator::Configure, "key"_a, "value"_a)
-        .def("Configure", &Simulators::ISimulator::Configure, "key"_a, "value"_a)
+        .def("ConfigureSimulator", configure, "key"_a, "value"_a)
+        .def("Configure", configure, "key"_a, "value"_a)
         .def("GetConfiguration", &Simulators::ISimulator::GetConfiguration, "key"_a)
         .def("AllocateQubits", &Simulators::ISimulator::AllocateQubits, "num_qubits"_a)
         .def("GetNumberOfQubits", &Simulators::ISimulator::GetNumberOfQubits)
@@ -198,6 +203,31 @@ void bind_simulator(nb::module_ &m)
              nb::call_guard<nb::gil_scoped_release>())
         .def("apply_operator", &Simulators::ISimulator::ApplyOperator, "qubits"_a, "matrix"_a, "normalize"_a = false)
         .def("move_at_beginning_of_chain", &Simulators::ISimulator::MoveAtBeginningOfChain, "qubits"_a)
+        .def("tensor_statistics",
+             [](const Simulators::ISimulator &sim) {
+                 const auto stats = sim.GetTensorStatistics();
+                 nb::dict result;
+                 result["batched_gates"] = stats.batchedGates;
+                 if (const auto peak = sim.GetCurrentMaxBondDimension())
+                     result["peak_bond"] = peak;
+                 if (stats.squaredNorm)
+                     result["squared_norm"] = *stats.squaredNorm;
+                 if (stats.samplingExcursion)
+                     result["sampling_excursion"] = *stats.samplingExcursion;
+                 if (stats.cacheUsageBytes)
+                     result["cache_usage_bytes"] = *stats.cacheUsageBytes;
+                 if (stats.lastSvdAlgorithm)
+                     result["last_svd_algorithm"] = *stats.lastSvdAlgorithm;
+                 if (stats.observingCuts)
+                 {
+                     result["cuts"] = stats.cuts;
+                     result["truncated_cuts"] = stats.truncatedCuts;
+                     result["incomplete_cuts"] = stats.incompleteCuts;
+                     result["sum_discarded_weight"] = stats.sumDiscardedWeight;
+                     result["max_discarded_weight"] = stats.maxDiscardedWeight;
+                 }
+                 return result;
+             })
         .def("density_matrix_trace", &Simulators::ISimulator::DensityMatrixTrace)
         .def("density_matrix_purity", &Simulators::ISimulator::DensityMatrixPurity)
         .def("density_matrix_trace_of_square", &Simulators::ISimulator::DensityMatrixTraceOfSquare)

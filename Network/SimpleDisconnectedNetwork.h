@@ -1464,6 +1464,14 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
             configuration.SetConfiguration(key, value);
             return;
         }
+        if (const auto *option = Simulators::FindTuningOption(key))
+        {
+            option->Validate(value);
+            if (simulator && option->Applies(simulator->GetType(), simulator->GetSimulationType()))
+                simulator->Configure(key, value);
+            configuration.SetConfiguration(key, value);
+            return;
+        }
         configuration.SetConfiguration(key, value);
 
         if (simulator)
@@ -1486,6 +1494,16 @@ template <typename Time = Types::time_type, class Controller = SimpleController<
         {
             static const std::string option = Simulators::RoutingConfig::kFusionBranchRelease;
             if (!configuration.GetConfigMap().count(option) && (!simulator || !simulator->GetExplicitConfigMap().count(option)))
+                return;
+        }
+
+        // Reused handles reset every omitted tuning option. The network can
+        // hold options for other candidates, but only an applicable option
+        // can also have been set directly on this simulator.
+        if (const auto *option = Simulators::FindTuningOption(key))
+        {
+            if (!configuration.GetConfigMap().count(key) &&
+                (!simulator || !option->Applies(simulator->GetType(), simulator->GetSimulationType()) || !simulator->GetExplicitConfigMap().count(key)))
                 return;
         }
 

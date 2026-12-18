@@ -35,6 +35,8 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     void Initialize() override
     {
+        statistics = {};
+        ResetLiveSiteRanks();
         normDeviation = 0.;
         normSaved = false; // the chain is replaced, and its save with it
         RefreshRoutingSettings();
@@ -116,6 +118,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             curMaxBondDim = 1;
         }
         upcomingGateIndex = 0;
+        ResetLiveSiteRanks();
         ResetDummySimulator();
     }
 
@@ -123,9 +126,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
     {
         if (mps)
         {
-            mps->SetInitialQubitsMap(initialMap);
-            EnsureDummySimulator(initialMap.size());
-            dummySim->SetInitialQubitsMap(initialMap);
+            RelabelMap(initialMap, [&] { RequireGateSuccess(mps->SetInitialQubitsMap(initialMap), "initial qubit map"); });
         }
     }
 
@@ -177,6 +178,8 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             if (!applied)
                 throw std::runtime_error(std::string("GPU library cannot apply ") + key + "; an updated GPU plugin may be required");
             configuration.SetConfiguration(key, value);
+            if (mps)
+                ConfigureSplits(mps->Extensions(), true);
             return;
         }
         if (std::string("method") == key)
@@ -199,6 +202,39 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
         }
         if (!configuration.WasApplied(key, value))
             configuration.SetConfiguration(key, value);
+        if (mps)
+        {
+            const auto api = mps->Extensions();
+            const std::string_view setting(key);
+            if (setting == "tensor_pair_routing")
+            {
+                const int mode = RoutingConfig::PairMode(value);
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetPairRoutingMode, mode), key);
+                nativePairHints = mode == 2 && api.Has(&GpuApi::MPSSetPairRoutingLookahead);
+            }
+            else if (setting == "tensor_track_peak_bond")
+            {
+                trackPeakBond = RoutingConfig::ParseFlag(value);
+                mps->InstallBondSummary(trackPeakBond ? &GpuTensorChainSimulator::BondSummaryCallback : nullptr,
+                                        trackPeakBond ? &GpuTensorChainSimulator::BondDimCallback : nullptr);
+            }
+            else if (setting == "jacobi_svd_limit" || setting == "mps_use_gram_split")
+                ConfigureSplits(api, true);
+            else if (setting == "keep_nonzero_singular_values")
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetKeepNonzeroSingularValues, RoutingConfig::ParseFlag(value)), key);
+            else if (setting == "tensor_cut_statistics")
+            {
+                const bool enabled = RoutingConfig::ParseFlag(value);
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetCutObserver, &statistics, enabled ? &CutCallback : nullptr), key);
+                statistics.observingCuts = enabled;
+            }
+            else if (setting == "mps_environment_cache_bytes")
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetEnvironmentCacheBytes, std::stoull(value)), key);
+            else if (setting == "mps_prefix_sampling")
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetUsePrefixSampling, RoutingConfig::ParseFlag(value)), key);
+            else if (setting == "mps_shot_major_sampling")
+                RequireGateSuccess(api.Call(&GpuApi::MPSSetShotMajorSampling, RoutingConfig::ParseFlag(value)), key);
+        }
         RefreshRoutingSettings();
         if (std::string("seed") == key)
         {
@@ -307,47 +343,40 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     size_t Measure(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
-        if (qubits.size() > sizeof(size_t) * 8)
-            std::cerr << "Warning: The number of qubits to measure is larger than the "
-                         "number of bits in the size_t type, the outcome will be undefined"
-                      << std::endl;
-        size_t res = 0;
-        size_t mask = 1ULL;
-        DontNotify();
-        {
-            for (size_t qubit : qubits)
-            {
-                if (mps->Measure(static_cast<unsigned int>(qubit)))
-                    res |= mask;
-                mask <<= 1;
-            }
-        }
-        Notify();
-        NotifyObservers(qubits);
-        return res;
+        if (qubits.size() > std::numeric_limits<size_t>::digits)
+            throw std::invalid_argument("Use MeasureMany for wide measurements");
+        const auto bits = MeasureMany(qubits);
+        size_t result = 0;
+        for (size_t i = 0; i < bits.size(); ++i)
+            result |= size_t(bits[i]) << i;
+        return result;
+    }
+
+    std::vector<bool> CollapseSites(const Types::qubits_vector &qubits)
+    {
+        return Collapse<unsigned int>(qubits, [&](auto &sites, auto &bits) {
+            if (sites.size() == 1 && mps->Extensions().Has(&GpuApi::MPSMeasureChecked))
+                return bool(mps->Extensions().Call(&GpuApi::MPSMeasureChecked, sites.front(), bits.data()));
+            return mps->MeasureQubits(sites.size(), sites.data(), bits.data());
+        });
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
-        std::vector<bool> res(qubits.size(), false);
-        DontNotify();
-        {
-            for (size_t i = 0; i < qubits.size(); ++i)
-                res[i] = mps->Measure(static_cast<unsigned int>(qubits[i]));
-        }
-        Notify();
+        auto bits = CollapseSites(qubits);
+        RecordDisentangledQubits(qubits);
         NotifyObservers(qubits);
-        return res;
+        return bits;
     }
 
     void ApplyReset(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
-        for (size_t qubit : qubits)
-            if (mps->Measure(static_cast<unsigned int>(qubit)))
-                RequireGateSuccess(mps->ApplyX(static_cast<unsigned int>(qubit)), "X");
+        const auto bits = CollapseSites(qubits);
+        std::unordered_set<Types::qubit_t> flipped;
+        for (size_t i = 0; i < qubits.size(); ++i)
+            if (bits[i] && flipped.insert(qubits[i]).second)
+                RequireGateSuccess(mps->ApplyX(static_cast<unsigned int>(qubits[i])), "X");
+        RecordDisentangledQubits(qubits);
         NotifyObservers(qubits);
     }
 
@@ -438,6 +467,77 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     // The chain stays normalized, at any width: unitary gates, measurements, channels and truncation keep its norm,
     // and a generic gate whose matrix moves it is applied so that it is restored (ApplyKeepingNorm).
+    bool HasBatchApi() const override
+    {
+        return mps && mps->Extensions().Has(&GpuApi::MPSApplyUnitaries);
+    }
+
+    void ApplyUnitaryBatch(const std::vector<Operation> &batch) override
+    {
+        SubmitUnitaries(mps->Extensions(), batch);
+        for (const auto &op : batch)
+            normDeviation += NormDeviation(op.matrix);
+        if (normDeviation > kNormDeviationTolerance)
+        {
+            RequireGateSuccess(Renormalize(*mps), "batch gauge repair");
+            normDeviation = 0.;
+        }
+    }
+
+    bool SetPairHint(int first, int second) override
+    {
+        return mps && mps->Extensions().Call(&GpuApi::MPSSetPairRoutingLookahead, first, second);
+    }
+
+    TensorStatistics GetTensorStatistics() const override
+    {
+        if (!mps)
+            throw std::runtime_error("Tensor statistics require an initialized simulator");
+        auto result = statistics;
+        const auto api = mps->Extensions();
+        if (GpuLibrary::GetInstance()->GetFunction("MPSGetLastSvdAlgo"))
+            result.lastSvdAlgorithm = mps->GetLastSvdAlgo();
+        if (api.Has(&GpuApi::MPSSquaredNorm))
+            result.squaredNorm = api.Call(&GpuApi::MPSSquaredNorm);
+        return result;
+    }
+
+    bool SamplesQuantumChannels() const override
+    {
+        return mps ? mps->Extensions().Has(&GpuApi::MPSApplyKrausTrajectory) : GpuLibrary::GetInstance()->Optional().MPSApplyKrausTrajectory != nullptr;
+    }
+
+    void ApplyQuantumChannel(const Types::qubits_vector &targets, const QuantumChannel &channel) override
+    {
+        if (!mps)
+            throw std::runtime_error("GPU channels require an initialized simulator");
+        InvalidateDummyHistory();
+        try
+        {
+            NotificationGuard guard(*this);
+            ApplyTrajectory(mps->Extensions(), &GpuApi::MPSApplyKrausTrajectory, targets, channel);
+        }
+        catch (...)
+        {
+            InvalidateDummyHistory();
+            throw;
+        }
+        InvalidateDummyHistory();
+        NotifyObservers(targets);
+    }
+
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (qubits.size() == 1 && mps->Extensions().Has(&GpuApi::MPSQubitDensityMatrix))
+        {
+            double density[8];
+            RequireGateSuccess(mps->Extensions().Call(&GpuApi::MPSQubitDensityMatrix, qubits.front(), density), "local density");
+            return {density[0], density[6]};
+        }
+        return IState::MarginalProbabilities(qubits);
+    }
+
     double TotalProbability() override
     {
         RequireQubits(GetNumberOfQubits());
@@ -508,14 +608,29 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             }
             if (qubits.empty() || shots == 0)
                 return {};
-            std::sort(selected.begin(), selected.end());
-            selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
-            const auto counts = mps->SampleHistogram(shots, std::move(selected));
+            const bool ordered = mps->Extensions().Has(&GpuApi::MPSSampleOrdered);
+            if (!ordered)
+            {
+                std::sort(selected.begin(), selected.end());
+                selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
+            }
+            auto counts = mps->SampleHistogram(shots, std::move(selected));
             // Current plugins sample without moving sites. Check the map for
             // plugins that implement selected sampling by reordering the chain.
             ValidateDummyHistoryMap();
-            const auto positions = SampleBitPositions(qubits);
             std::unordered_map<std::vector<bool>, Types::qubit_t> result;
+            if (ordered)
+            {
+                result.reserve(counts.size());
+                while (!counts.empty())
+                {
+                    auto node = counts.extract(counts.begin());
+                    result.emplace(std::move(node.key()), node.mapped());
+                }
+                NotifyObservers(qubits);
+                return result;
+            }
+            const auto positions = SampleBitPositions(qubits);
             for (const auto &entry : counts)
             {
                 std::vector<bool> bits(qubits.size());
@@ -610,7 +725,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
     {
         const Eigen::Matrix2cd inputFirst = gate.transpose();
         ApplyKeepingNorm(
-            gate,
+            gate, {static_cast<int>(qubit)},
             [&](GpuLibMPSSim &chain) {
                 return chain.ApplyOneQubitMatrix(static_cast<unsigned int>(qubit), reinterpret_cast<const double *>(inputFirst.data()));
             },
@@ -626,31 +741,35 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             return chain.ApplyTwoQubitMatrix(static_cast<unsigned int>(qubit0), static_cast<unsigned int>(qubit1),
                                              reinterpret_cast<const double *>(inputFirst.data()));
         };
-        ApplyKeepingNorm(gate, apply2,
+        ApplyKeepingNorm(gate, {static_cast<int>(qubit0), static_cast<int>(qubit1)}, apply2,
                          "GpuSimulator::ApplyGenericTwoQubitGate: Failed to apply the generic two-qubit gate on the matrix product state simulator.",
                          [&](GpuLibMPSSim &trial) { return apply2(trial) && Renormalize(trial); });
         RecordGpuTwoQubitMatrix(qubit0, qubit1, gate);
         NotifyObservers({qubit0, qubit1});
     }
 
-    // Applies a generic gate so that the chain stays normalized and in canonical form (see IState::NormDeviation).
-    // A matrix that does not keep the norm leaves the Schmidt values of the chain stale, not only a weight, and the
-    // library went on sampling and reading one qubit from them; its two-qubit updates renormalize the chain at the
-    // bond they split only. Rebuilding the form repairs both. The deviations add up, so that many matrices each
-    // close to unitary are repaired too, once their sum passes the tolerance.
-    //
-    // A matrix can leave nothing of the state, and the library only finds that out on the chain it has changed: one
-    // that could (it is singular, or within twelve digits of it) is tried on a copy of the chain first (`leaves`),
-    // and refused there with the chain as it was. A matrix that is safely invertible leaves a state whatever it
-    // meets, and is not tried.
-    template <class Matrix, class Apply, class Leaves> void ApplyKeepingNorm(const Matrix &gate, const Apply &apply, const char *failure, const Leaves &leaves)
+    // Only legacy plugins need a clone to check singular filters and a
+    // canonicalization sweep afterwards. Accumulate rounding drift separately.
+    template <class Matrix, class Apply, class Leaves>
+    void ApplyKeepingNorm(const Matrix &gate, std::initializer_list<int> sites, const Apply &apply, const char *failure, const Leaves &leaves)
     {
         static constexpr char noState[] = "The matrix of the generic gate leaves no state: a matrix product state cannot hold a state of zero norm";
         const double deviation = NormDeviation(gate);
+        const auto api = mps->Extensions();
+        if (api.Has(&GpuApi::MPSApplyOperatorAndNormalize) && !(deviation <= kNormDeviationTolerance))
+        {
+            // Column major, unlike the legacy gate entry points. The plugin
+            // checks the selected branch and commits it atomically.
+            if (!api.Call(&GpuApi::MPSApplyOperatorAndNormalize, static_cast<int>(sites.size()), sites.begin(), reinterpret_cast<const double *>(gate.data())))
+                throw std::runtime_error(noState);
+            InvalidateDummyHistory();
+            normDeviation = 0.;
+            return;
+        }
         // Rebuilding the form needs a library that exports it; an older one does not. That is found out here, before
         // the chain changes: such a library refuses a matrix that is not unitary, and applies the others as it
         // always did, their rounding left where it falls.
-        const bool canRebuild = nrQubits == 1 || mps->CanReCanonicalize();
+        const bool canRebuild = nrQubits == 1 || api.Has(&GpuApi::MPSRepairGauge) || mps->CanReCanonicalize();
         if (!canRebuild)
         {
             if (deviation > kNormDeviationTolerance)
@@ -726,6 +845,8 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
     // site has no bond to rebuild: it is scaled by its own weight, that of its two basis states.
     bool Renormalize(GpuLibMPSSim &chain) const
     {
+        if (chain.Extensions().Has(&GpuApi::MPSRepairGauge))
+            return chain.Extensions().Call(&GpuApi::MPSRepairGauge);
         if (nrQubits > 1)
             return chain.ReCanonicalize();
         const std::vector<double> both = chain.AllProbabilities();
@@ -997,6 +1118,8 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
         cloned->growthFactorGate = growthFactorGate;
         cloned->growthFactorSwap = growthFactorSwap;
         cloned->configuration = configuration;
+        cloned->nativePairHints = nativePairHints;
+        cloned->trackPeakBond = trackPeakBond;
         if (mps)
         {
             cloned->mps = mps->Clone();
@@ -1004,6 +1127,9 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             cloned->RegisterObserver(cloned->gateCounterObserver);
             cloned->curMaxBondDim = curMaxBondDim;
             cloned->mps->SetCallbackContext(static_cast<GpuTensorChainSimulator *>(cloned.get()));
+            cloned->statistics = statistics;
+            if (statistics.observingCuts)
+                RequireGateSuccess(cloned->mps->Extensions().Call(&GpuApi::MPSSetCutObserver, &cloned->statistics, &CutCallback), "clone cut observer");
         }
         cloned->RefreshRoutingSettings();
         CopyRoutingHistoryTo(*cloned);

@@ -28,7 +28,7 @@ class PrefixCheckpoint
     // suffix shot starts with that quantum state and its classical results.
     // prefix_noise, when it has noise, is injected into the prefix as exact
     // channels: it evolves only once, so it must be deterministic there (a
-    // density-matrix/MPO backend, or the QCSim Pauli propagator for noise it
+    // density-matrix/MPO backend, or a channel-capable Pauli propagator for noise it
     // applies exactly by default, without coherent or correlated layers);
     // otherwise std::invalid_argument is thrown.
     MAESTRO_TRANSFORM_API PrefixCheckpoint(const RecordCircuitPtr &prefix, int num_qubits, const SimulatorConfig &config = SimulatorConfig{},
@@ -38,7 +38,7 @@ class PrefixCheckpoint
     PrefixCheckpoint &operator=(const PrefixCheckpoint &) = delete;
 
     // Sample suffix from the saved state. Terminal measurements on mixed-state
-    // backends, the QCSim Pauli propagator and QCSim statevector/stabilizer/MPS
+    // backends, a channel-capable Pauli propagator and QCSim statevector/stabilizer/MPS
     // backends reuse one prepared suffix state per realization. QCSim path
     // integral and extended stabilizer also preserve the saved state for
     // counts and rows. Pure-state suffixes with resets replay

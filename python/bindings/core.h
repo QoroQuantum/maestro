@@ -11,8 +11,11 @@
 // Shared tail of the noisy execute docstrings (functions and methods).
 #define MAESTRO_NOISY_EXECUTE_DOC                                                                                                                              \
     "\n\nnoise_realizations=None selects one realization for deterministic exact channels (density matrix, "                                                   \
-    "MPO, and the QCSim Pauli propagator for the noise it applies exactly by default) and "                                                                    \
-    "64 otherwise. An explicit positive count is honored, capped to shots. "                                                                                   \
+    "MPO and eligible QCSim or GPU Pauli propagation), and 64 otherwise. A positive request schedules "                                                        \
+    "shared realizations up to shots. When the backend draws the noise during each execution, such as "                                                        \
+    "T1 damping on current GPU statevector and MPS, each shot gets its own trajectory regardless of "                                                          \
+    "the request. Check noise_realizations for the effective count and noise_realizations_requested "                                                          \
+    "for the original request. Both seeds contribute to channel draws. "                                                                                       \
     "noise_seed (also accepted as seed) is an unsigned 32-bit integer. It seeds noise injection and, "                                                         \
     "unless config.seed is set, measurement and readout. return_samples=True returns 'samples', a "                                                            \
     "(shots, clbits) uint8 array of shot records, instead of 'counts'. Results report 'sampling_strategy' "                                                    \

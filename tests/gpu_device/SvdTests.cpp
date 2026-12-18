@@ -86,6 +86,11 @@ template <class Backend> void CheckSplits(const std::shared_ptr<GpuLibrary> &lib
             Backend backend(lib);
             backend.SetDataType(precision);
             backend.SetMaxExtent(8);
+            // Exercise explicit cuTensorNet selection. The automatic path
+            // also has an in-house Jacobi kernel on recent plugins.
+            const auto limit = std::is_same_v<Backend, GpuLibMPSSim> ? &GpuApi::MPSSetJacobiSvdLimit : &GpuApi::MPOSetJacobiSvdLimit;
+            if (backend.Extensions().Has(limit))
+                Require(backend.Extensions().Call(limit, 0), "failed to disable automatic Jacobi kernel");
             Select(backend, algorithm);
             Require(backend.Create(4), "SVD backend creation failed");
             Require(backend.GetLastSvdAlgo() == -1, "split reported before first gate");
@@ -189,6 +194,9 @@ int main(int argc, char **argv)
                     "--config-only requires the legacy mock GPU plugin");
             // The legacy mock has no P/R API: existing use must remain valid, while
             // explicitly requesting a missing SVD API fails without a null call.
+            const auto &optional = lib->Optional();
+            Require(!optional.MPSSetUseGramSplit && !optional.MPOApplySuperoperator && !optional.StateVectorApplyMatrices && !optional.PauliPropAddKrausChannel,
+                    "legacy plugin advertised modern APIs");
             GpuDeviceContext context(lib);
             void *obj = context->CreateStateVector();
             Require(obj != nullptr, "mock state creation failed");

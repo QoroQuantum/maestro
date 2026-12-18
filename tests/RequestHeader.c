@@ -14,6 +14,10 @@ static int accepted(char *value)
 int maestro_request_c_header_test(void)
 {
     MaestroGateFusionStatistics statistics = {0, 0, 0};
+    MaestroTensorStatistics tensor = {0};
+    tensor.batchedGates = 17;
+    if (MaestroGetTensorStatistics(0, &tensor) || tensor.batchedGates != 17 || MaestroGetTensorStatistics(0, 0))
+        return 0;
     if (GetGateFusionMaxQubits(0) || IsGateFusionEnabled(0) || GetGateFusionStatistics(0, &statistics) || ApplyGenericOneQubitGate(0, 0, 0) ||
         ApplyGenericTwoQubitGate(0, 0, 1, 0) || ApplyGenericThreeQubitGate(0, 0, 1, 2, 0))
         return 0;

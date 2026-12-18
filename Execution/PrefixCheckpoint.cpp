@@ -53,12 +53,12 @@ PrefixCheckpoint::PrefixCheckpoint(const RecordCircuitPtr &given, int num_qubits
         // A backend that applies channels exactly and still samples is the
         // Pauli propagator with relaxation and no truncation threshold (InjectsExactChannels).
         if (!policy.exact_channels && UsesExactQuantumChannels(config_))
-            throw std::invalid_argument("Prefix noise must be deterministic: the QCSim Pauli propagator samples relaxation that acts on the "
+            throw std::invalid_argument("Prefix noise must be deterministic: a channel-capable Pauli propagator samples relaxation that acts on the "
                                         "prefix (T1, thermal or idle noise towards unequal populations) without a truncation threshold, which a prefix "
                                         "evolved once cannot be; set pp_coefficient_threshold, or pp_max_pauli_weight below the "
                                         "circuit's width, to apply it exactly");
         if (!policy.exact_channels || policy.stochastic_noise)
-            throw std::invalid_argument("Prefix noise must be deterministic: exact channels on a density-matrix or MPO backend or on the QCSim "
+            throw std::invalid_argument("Prefix noise must be deterministic: exact channels on a density-matrix or MPO backend or on a channel-capable "
                                         "Pauli propagator, without coherent or correlated noise");
         std::optional<uint64_t> seed = 0; // no sampled layer reads it
         auto rng = MakeNoiseRng(config_, seed);
@@ -300,7 +300,8 @@ ShotRecords PrefixCheckpoint::ExecuteSuffix(const RecordCircuitPtr &given, size_
         extended = true;
     else
     {
-        const size_t batches = std::min(shots, policy.realizations);
+        const size_t scheduled = std::min(shots, policy.realizations);
+        const size_t batches = CanReusePauliEvolution(config_, policy) ? 1 : scheduled;
         const size_t base_batch = shots / batches;
         const size_t leftover = shots % batches;
         size_t workers = RealizationWorkers(batches, reuse_heads ? 4 : 2);
@@ -380,8 +381,8 @@ ShotRecords PrefixCheckpoint::ExecuteSuffix(const RecordCircuitPtr &given, size_
             for (const auto &[bits, count] : local.counts)
                 combined[bits] += count;
         }
-        records.realizations = batches;
-        records.policy.realizations = batches;
+        records.realizations = scheduled;
+        records.policy.realizations = scheduled;
     }
     records.time_taken = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     records.max_bond_dimension = max_bond_dim_;

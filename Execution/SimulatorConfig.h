@@ -6,6 +6,7 @@
 #pragma once
 #include "../Network/Configuration.h"
 #include "../Simulators/Core/RandomSeed.h"
+#include "../Simulators/Core/TuningOptions.h"
 #include "../Utils/SystemMemory.h"
 #include "../Utils/Threads/RealizationWorkers.h"
 #include "../maestrolib/Interface.h"
@@ -21,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -39,6 +41,12 @@ inline const std::vector<std::string> &TruncationModes()
 inline const std::vector<std::string> &Precisions()
 {
     static const std::vector<std::string> values{"single", "double"};
+    return values;
+}
+
+inline const std::vector<std::string> &PairRoutingModes()
+{
+    static const std::vector<std::string> values{"minimum_bond", "bond_cost", "cap_aware"};
     return values;
 }
 
@@ -148,6 +156,18 @@ struct SimulatorConfig
     std::optional<std::string> mpo_kraus_completeness_check = std::nullopt;
     bool mpo_restore_trace_after_truncation = false;
     bool mpo_hermitize_after_truncation = false;
+    std::optional<bool> keep_nonzero_singular_values;
+    std::optional<bool> tensor_cut_statistics;
+    std::optional<bool> mps_use_gram_split;
+    std::optional<uint64_t> mps_environment_cache_bytes;
+    std::optional<bool> mpo_sparse_sampling;
+    std::optional<bool> mps_prefix_sampling;
+    std::optional<bool> mps_shot_major_sampling;
+    std::optional<int> jacobi_svd_limit;
+    std::optional<int> gpu_tile_qubits;
+    std::optional<std::string> tensor_pair_routing;
+    std::optional<bool> tensor_track_peak_bond;
+    std::optional<bool> mps_stage_independent_gates;
     // GPU SVD solver per backend: "gesvd", "gesvdj", "gesvdp" or "gesvdr"; unset
     // keeps the GPU library's default.
     std::optional<std::string> mps_svd_solver = std::nullopt;
@@ -272,6 +292,35 @@ struct SimulatorConfig
         return std::find(optimization_candidates.begin(), optimization_candidates.end(), std::pair{type, method}) != optimization_candidates.end();
     }
 
+    template <class Visitor> void VisitTuningOptions(Visitor visit) const
+    {
+        ForEachTuningOption(*this, visit);
+    }
+
+    void ClearTuningOptions()
+    {
+        ForEachTuningOption(*this, [&](const char *key, auto &setting) {
+            setting.reset();
+            native_options.erase(key);
+        });
+    }
+
+    const char *UnsupportedTuningOption() const
+    {
+        const char *unsupported = nullptr;
+        VisitTuningOptions([&](const char *key, const auto &setting) {
+            if (unsupported || (!setting && (native_options.empty() || !native_options.count(key))))
+                return;
+            const auto *option = Simulators::FindTuningOption(key);
+            if (!option || (fixed_backend || optimization_candidates.empty()
+                                ? !option->Applies(simulator_type, simulation_type)
+                                : !std::all_of(optimization_candidates.begin(), optimization_candidates.end(),
+                                               [&](const auto &candidate) { return option->Applies(candidate.first, candidate.second); })))
+                unsupported = key;
+        });
+        return unsupported;
+    }
+
     // Throws std::invalid_argument for an unsupported combination or value.
     void Validate() const
     {
@@ -324,6 +373,16 @@ struct SimulatorConfig
         RequireOneOf(mps_sampling, MpsSamplingModes(), "mps_sampling");
         RequireOneOf(mps_routing_strategy, MpsRoutingStrategies(), "mps_routing_strategy");
         RequireOneOf(mpo_kraus_completeness_check, KrausCompletenessChecks(), "mpo_kraus_completeness_check");
+        if (const auto *name = UnsupportedTuningOption())
+            throw std::invalid_argument(std::string("Option is unsupported by selected backend/method: ") + name);
+        for (const auto &[name, value] : native_options)
+            if (const auto *option = Simulators::FindTuningOption(name))
+                option->Validate(value);
+        if (gpu_tile_qubits && *gpu_tile_qubits < -1)
+            throw std::invalid_argument("gpu_tile_qubits must be at least -1");
+        if (jacobi_svd_limit && (*jacobi_svd_limit < -1 || *jacobi_svd_limit > 256))
+            throw std::invalid_argument("jacobi_svd_limit must be -1 to 256");
+        RequireOneOf(tensor_pair_routing, PairRoutingModes(), "tensor_pair_routing");
         RequireOneOf(mps_svd_solver, SvdSolvers(), "mps_svd_solver");
         RequireOneOf(mpo_svd_solver, SvdSolvers(), "mpo_svd_solver");
         RequireOneOf(tensor_network_svd_solver, SvdSolvers(), "tensor_network_svd_solver");
@@ -348,6 +407,22 @@ struct SimulatorConfig
     }
 
   private:
+    template <class Config, class Visitor> static void ForEachTuningOption(Config &config, Visitor visit)
+    {
+        visit("keep_nonzero_singular_values", config.keep_nonzero_singular_values);
+        visit("tensor_pair_routing", config.tensor_pair_routing);
+        visit("tensor_track_peak_bond", config.tensor_track_peak_bond);
+        visit("mps_stage_independent_gates", config.mps_stage_independent_gates);
+        visit("tensor_cut_statistics", config.tensor_cut_statistics);
+        visit("mps_use_gram_split", config.mps_use_gram_split);
+        visit("mps_environment_cache_bytes", config.mps_environment_cache_bytes);
+        visit("mpo_sparse_sampling", config.mpo_sparse_sampling);
+        visit("mps_prefix_sampling", config.mps_prefix_sampling);
+        visit("mps_shot_major_sampling", config.mps_shot_major_sampling);
+        visit("gpu_tile_qubits", config.gpu_tile_qubits);
+        visit("jacobi_svd_limit", config.jacobi_svd_limit);
+    }
+
     // The settings of the two extended stabilizers, as typed fields and as
     // native keys: the range of each value, by the functions the simulators
     // use, and which backend a setting belongs to.
@@ -659,7 +734,7 @@ inline bool RunsRealizationWorkerBackends(const SimulatorConfig &config)
 }
 
 // Whether every backend a request may run evolves an ensemble: a density
-// matrix or MPO, or the QCSim Pauli propagator, whose observable passes
+// matrix or MPO, or a channel-capable Pauli propagator, whose observable passes
 // through the adjoint channels. Planning may then treat resets and channels
 // outside the observable support as maps that cancel. A candidate list
 // replaces the requested pair, and selection may run any of its entries.
@@ -900,6 +975,20 @@ inline std::shared_ptr<Network::INetwork<double>> ConfigureNetwork(unsigned long
         return nullptr;
 
     network->Configure("gate_fusion", !config.gate_fusion ? "auto" : *config.gate_fusion ? "true" : "false");
+    config.VisitTuningOptions([&](const char *key, const auto &value) {
+        using Value = typename std::decay_t<decltype(value)>::value_type;
+        if (!value)
+        {
+            if (config.native_options.empty() || !config.native_options.count(key))
+                network->RemoveConfiguration(key);
+        }
+        else if constexpr (std::is_same_v<Value, bool>)
+            network->Configure(key, *value ? "true" : "false");
+        else if constexpr (std::is_same_v<Value, std::string>)
+            network->Configure(key, value->c_str());
+        else
+            network->Configure(key, std::to_string(*value).c_str());
+    });
     if (!config.native_options.count(Simulators::RoutingConfig::kFusionBranchRelease))
         network->RemoveConfiguration(Simulators::RoutingConfig::kFusionBranchRelease);
     network->SetOptimizeSimulator(!config.fixed_backend);

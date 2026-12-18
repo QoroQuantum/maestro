@@ -4,6 +4,7 @@
 #include "NativeTestSuites.h"
 #include <algorithm>
 #include <boost/json.hpp>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -406,6 +407,14 @@ void TestBatchEstimateRequests(const j::object &capabilities)
     Near(Real(rows[1].at(1)), 0.);
     Check(result.at("backend") == "cpu_batched" && Real(result.at("batched_jobs")) < Real(result.at("batched_terms")), "Batch estimate did not reuse cones");
     Check(result.at("seed") == 3, "Missing batch estimate seed");
+
+    auto tuned = batch;
+    tuned["simulator"] = j::object{{"backend", "qcsim"},
+                                   {"method", "matrix_product_state"},
+                                   {"options", j::object{{"tensor_track_peak_bond", false}, {"mps_environment_cache_bytes", 0}}}};
+    const auto tensor = Call(tuned);
+    Check(tensor.at("backend") == "cpu_batched" && tensor.at("expectation_values") == result.at("expectation_values"),
+          "Tensor tuning changed the dense cone results");
 
     auto sweep = batch;
     sweep.erase("circuits");
@@ -1051,6 +1060,34 @@ void TestGlobalPhaseQueries()
     checkPhase(Call(request).at("inner_product"), -1.);
 }
 
+static void TestGpuTuningBounds(const j::object &caps)
+{
+    const auto &backends = caps.at("backends").as_array();
+    const bool hasGpu = std::any_of(backends.begin(), backends.end(), [](const auto &backend) { return backend.at("name") == "gpu"; });
+    const auto &options = caps.at("options").as_array();
+    const auto check = [&](const char *name, const char *method, int64_t maximum) {
+        const auto option = std::find_if(options.begin(), options.end(), [&](const auto &entry) { return entry.at("name") == name; });
+        Check(option != options.end(), "Missing GPU tuning option");
+        Check(option->at("minimum") == -1 && option->at("maximum") == maximum, "Incorrect GPU tuning bounds");
+
+        // The catalog lists all options, but validation requires a compiled backend.
+        if (!hasGpu)
+            return;
+
+        auto request = Request("execute", 1, "measure q -> c;", method);
+        auto &simulator = request.at("simulator").as_object();
+        simulator["backend"] = "gpu";
+        const int64_t values[] = {-2, -1, 0, maximum, maximum + 1};
+        for (const auto value : values)
+        {
+            simulator["options"] = j::object{{name, value}};
+            Call(request, value >= -1 && value <= maximum, true);
+        }
+    };
+    check("gpu_tile_qubits", "statevector", INT_MAX);
+    check("jacobi_svd_limit", "matrix_product_state", 256);
+}
+
 int RunMaestroRequestTests()
 try
 {
@@ -1066,6 +1103,7 @@ try
     Check(capabilities != nullptr, "Missing capabilities");
     auto caps = j::parse(capabilities).as_object();
     FreeResult(capabilities);
+    TestGpuTuningBounds(caps);
     TestBatchEstimateRequests(caps);
     Check(caps.at("build").at("version").is_string(), "Missing build version");
     Check(caps.at("build").at("source_revision").is_string(), "Missing build revision");

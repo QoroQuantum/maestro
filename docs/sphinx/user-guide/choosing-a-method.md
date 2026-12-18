@@ -343,10 +343,17 @@ These options only affect the GPU backend. See {doc}`/getting-started/gpu-access
 
 For GPU MPS, MPO and tensor-network simulations, `mps_svd_solver`,
 `mpo_svd_solver` and `tensor_network_svd_solver` select the cuSOLVER SVD
-algorithm: `"gesvd"` (QR-based, the plugin's default), `"gesvdj"` (Jacobi, good
-for small to medium bond dimensions), `"gesvdp"` (polar decomposition) or
-`"gesvdr"` (randomized, for fixed-rank truncation; tensor networks fall back to
-GESVD). `None` leaves the choice to the installed plugin.
+algorithm. Select `"gesvd"` for QR-based SVD, `"gesvdj"` for Jacobi,
+`"gesvdp"` for polar decomposition or `"gesvdr"` for randomized fixed-rank
+truncation. Tensor networks fall back to GESVD for the last choice.
+
+`None` leaves selection to the installed plugin. Current GPU MPS and MPO
+plugins can use an internal Jacobi kernel for small blocks. The
+`jacobi_svd_limit` setting controls its maximum size. Explicit `"gesvd"`
+disables both this kernel and automatic Gram splits. Check
+`simulator.tensor_statistics()["last_svd_algorithm"]` for the actual solver
+after a split. Values 0 through 3 identify GESVD, J, P and R, 4 identifies
+internal Jacobi, and 5 identifies a guarded Gram split.
 
 ```python
 # Not executed in the docs build: requires GPU access.

@@ -66,6 +66,26 @@ def test_per_circuit_seed_count_is_validated(count, seeds):
         maestro.batch_estimate([source] * count, ["Z"] if count else [], seeds=seeds)
 
 
+@pytest.mark.parametrize("name,value", [
+    ("keep_nonzero_singular_values", True),
+    ("tensor_pair_routing", "bond_cost"),
+    ("tensor_track_peak_bond", False),
+    ("mps_stage_independent_gates", True),
+    ("tensor_cut_statistics", False),
+    ("mps_use_gram_split", True),
+    ("mps_environment_cache_bytes", 0),
+])
+def test_mps_tuning_stays_on_mps_when_batch_uses_dense_cones(name, value):
+    circuit = 'OPENQASM 2.0; include "qelib1.inc"; qreg q[6]; ry(0.2) q[0]; ry(0.3) q[1]; cx q[0],q[1]; ry(0.7) q[5];'
+    config = maestro.SimulatorConfig(simulation_type=maestro.SimulationType.MatrixProductState, **{name: value})
+    result = maestro.batch_estimate([circuit], ["ZZIIII"], config)
+    assert result["backend"] == "cpu_batched" and result["batched_jobs"] == 1
+    assert result["expectation_values"][0] == pytest.approx([math.cos(0.3)])
+    assert getattr(config, name) == value
+    whole = maestro.batch_estimate([circuit], ["ZZIIII"], config, execution_mode="whole")
+    assert whole["expectation_values"][0] == pytest.approx(result["expectation_values"][0])
+
+
 def test_matches_simple_estimate_per_circuit():
     n = 10
     circuits = [qaoa_ring(n, 0.7, 0.9), qaoa_ring(n, 0.2, 1.3)]

@@ -23,6 +23,7 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
 
     void Initialize() override
     {
+        statistics = {};
         InvalidateBoundedRouting(true);
         RefreshRoutingSettings();
         InvalidateDummyHistory();
@@ -38,7 +39,7 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
                 // Keep Maestro's local bond-cost policy when lookahead supplies no meeting position.
                 mpoSimulator->SetUseBondCostRouting(true);
                 const double threshold = std::stod(GetConfiguration("matrix_product_state_truncation_threshold"));
-                mpoSimulator->setLimitEntanglement(threshold);
+                SetCutoff(*mpoSimulator, threshold);
                 cutoffEnabled = threshold > 0.;
                 bondLimitEnabled = false;
                 ForgetTruncationHistory();
@@ -176,12 +177,39 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         }
         if (mpoSimulator)
         {
-            if (Configuration::CanonicalKey(key) == "matrix_product_state_truncation_threshold")
+            const std::string_view setting(key);
+            const bool enabled = std::string_view(value) == "true" || std::string_view(value) == "1";
+            if (setting == "tensor_pair_routing")
+            {
+                const int mode = RoutingConfig::PairMode(value);
+                mpoSimulator->SetPairRoutingMode(mode);
+                nativePairHints = mode == 2;
+            }
+            else if (setting == "tensor_track_peak_bond")
+            {
+                trackPeakBond = enabled;
+                mpoSimulator->SetBondDimensionSummaryCallback(enabled ? bondDimensionCallback : nullptr);
+            }
+            else if (setting == "keep_nonzero_singular_values")
+                mpoSimulator->setKeepNonzeroSingularValues(enabled);
+            else if (setting == "tensor_cut_statistics")
+            {
+                statistics.observingCuts = enabled;
+                QC::TensorNetworks::TensorCutObserver observer;
+                if (enabled)
+                    observer = [this](const QC::TensorNetworks::TensorCut &cut) {
+                        statistics.RecordCut(cut.numericalRank, cut.retainedRank, cut.discardedWeight);
+                    };
+                mpoSimulator->setCutObserver(std::move(observer));
+            }
+            else if (setting == "mpo_sparse_sampling")
+                mpoSimulator->setSparseSampling(enabled);
+            else if (Configuration::CanonicalKey(key) == "matrix_product_state_truncation_threshold")
             {
                 const double threshold = configuration.GetConfigurationAsDouble(key);
                 if (threshold >= 0.)
                 {
-                    mpoSimulator->setLimitEntanglement(threshold);
+                    SetCutoff(*mpoSimulator, threshold);
                     cutoffEnabled = threshold > 0.;
                 }
             }
@@ -365,6 +393,7 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
      */
     void ApplySuperoperator(const Types::qubits_vector &targets, const Eigen::MatrixXcd &superoperator) override
     {
+        FlushBatch();
         if (targets.empty() || targets.size() > 2 || (targets.size() == 2 && targets[0] == targets[1]))
             throw std::invalid_argument("A superoperator acts on one or two distinct qubits");
         const Eigen::Index dimension = Eigen::Index{1} << (2 * targets.size());
@@ -628,6 +657,51 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         }
         else
             throw std::runtime_error("Canonicalization is only available for QCSim MPS and MPO");
+    }
+
+    bool HasBatchApi() const override
+    {
+        return mpoSimulator && !pendingDeflate.count;
+    }
+
+    void ApplyUnitaryBatch(const std::vector<Operation> &batch) override
+    {
+        if (std::any_of(batch.begin(), batch.end(), [](const auto &op) { return op.targets.size() == 2; }))
+            NotePossibleTruncation();
+        mpoSimulator->ApplyGates(BatchGates(batch));
+    }
+
+    bool SetPairHint(int first, int second) override
+    {
+        return mpoSimulator && mpoSimulator->SetPairRoutingLookahead(first, second);
+    }
+
+    TensorStatistics GetTensorStatistics() const override
+    {
+        if (!mpoSimulator)
+            throw std::runtime_error("Tensor statistics require an initialized simulator");
+        auto result = statistics;
+        result.samplingExcursion = mpoSimulator->getLastSamplingExcursion();
+        return result;
+    }
+
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (qubits.size() == 1)
+        {
+            const auto site = static_cast<Eigen::Index>(qubits.front());
+            return {mpoSimulator->GetProbability(site, true), mpoSimulator->GetProbability(site, false)};
+        }
+        if (!qubits.empty() && qubits.size() <= 3)
+        {
+            const auto density = PartialTrace(qubits);
+            std::vector<double> result(density.rows());
+            for (Eigen::Index i = 0; i < density.rows(); ++i)
+                result[i] = density(i, i).real();
+            return result;
+        }
+        return IState::MarginalProbabilities(qubits);
     }
 
     double Probability(Types::qubit_t outcome) override
@@ -1025,6 +1099,7 @@ class QCSimMPOSimulator : public QCSimTensorChainSimulator
         cloned->growthFactorSwap = growthFactorSwap;
         if (mpoSimulator)
         {
+            cloned->statistics = statistics;
             cloned->mpoSimulator = mpoSimulator->Clone();
             cloned->curMaxBondDim = curMaxBondDim;
             cloned->gateCounterObserver = std::make_shared<GateCounterObserver>(cloned->upcomingGateIndex);

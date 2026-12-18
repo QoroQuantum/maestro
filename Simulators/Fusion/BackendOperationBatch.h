@@ -1,5 +1,12 @@
 #pragma once
+#include "../../Types.h"
+#include <Eigen/Core>
 #include <cstddef>
+
+namespace Simulators
+{
+struct FusionGate;
+}
 
 namespace Simulators::Private
 {
@@ -11,6 +18,13 @@ class BackendOperationBatch
     virtual ~BackendOperationBatch() = default;
     virtual void FlushBatch() = 0;
     virtual void DiscardBatch() = 0;
+
+    // Matrix-oriented backends can accept named gates before dispatch into
+    // individual entry points. Other backends collect inside those calls.
+    virtual bool QueueGate(const FusionGate *, const Types::qubits_vector &, const Eigen::MatrixXcd &)
+    {
+        return false;
+    }
 
     template <class Emit> static void Submit(BackendOperationBatch *batch, Emit emit)
     {

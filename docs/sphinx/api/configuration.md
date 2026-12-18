@@ -24,6 +24,18 @@ print(config.simulation_type, config.max_bond_dimension, config.seed)
 ```
 
 The constructor takes every option by keyword only.
+
+Set the backend and method before assigning tensor or tile tuning options.
+Each explicit tuning value, including `False` and `0`, must apply to the
+selected method or to every explicit automatic candidate. Clear an option
+with `None` before changing to an incompatible method. A rejected setter
+leaves the configuration unchanged.
+
+For an incremental QCSim or GPU MPS or MPO simulator, call
+`simulator.tensor_statistics()` to read `batched_gates`, available method
+diagnostics and the historical `peak_bond`. Disabling peak tracking omits
+that field. Enable `tensor_cut_statistics` to include cut counts and
+discarded weights.
 {ref}`py_key_options` lists the handful most people set.
 
 On Anderson impurity chain sweeps, `mps_fusion_branch_release=True` allows
@@ -56,9 +68,21 @@ peak bond dimension on the circuit and gate encoding you intend to run.
 | `disable_optimized_swapping` | `bool` | `False` | Turn off swap-cost and initial qubit-map optimization |
 | `lookahead_depth` | `int` | `-1` | Swap optimization lookahead depth; `-1` uses the default |
 | `mps_routing_strategy` | `str` or `None` | `None` | CPU MPS/MPO routing: `"legacy"` (default) or opt-in `"combined"`. An explicit lookahead overrides it. |
-| `mps_routing_virtual_bonds` | `bool` or `None` | `None` | Opt into bounded virtual-bond routing on QCSim and GPU MPS and MPO; off by default |
+| `mps_routing_virtual_bonds` | `bool` or `None` | `None` | Override automatic virtual-bond routing for QCSim and GPU MPS and MPO. GPU lookahead uses the physical cap for circuits with only terminal readout. |
 | `mps_routing_truncation_weight` | `float` or `None` | `None` | Non-negative overflow penalty relative to capped runtime cost. Default 1; 0 charges runtime alone. |
 | `mps_sampling` | `str` | `"probabilities"` | MPS shot sampling: `"probabilities"` samples without collapsing the state, `"apply_measure"` measures and restores it per shot |
+| `keep_nonzero_singular_values` | `bool` or `None` | `None` | Keep nonzero singular values when selecting numerical rank on native MPS and MPO. Caps and cutoffs still apply. |
+| `tensor_cut_statistics` | `bool` or `None` | `None` | Collect aggregate split statistics on native MPS and MPO. This can disable optimized splits. |
+| `mps_use_gram_split` | `bool` or `None` | `None` | Allow guarded Gram splits at saturated MPS bonds. GPU requires FP64 and automatic solver selection. |
+| `mps_environment_cache_bytes` | `int` or `None` | `None` | Native MPS environment cache budget in bytes. Zero disables persistent checkpoints. |
+| `mpo_sparse_sampling` | `bool` or `None` | `None` | Allow QCSim to choose sparse MPO sampling. |
+| `mps_prefix_sampling` | `bool` or `None` | `None` | Use shared-prefix sampling on GPU MPS. |
+| `mps_shot_major_sampling` | `bool` or `None` | `None` | Generate GPU MPS sampling draws in shot-major order. |
+| `jacobi_svd_limit` | `int` or `None` | `None` | GPU MPS and MPO Jacobi size limit from -1 to 256. Use -1 for automatic selection or 0 to disable. |
+| `gpu_tile_qubits` | `int` or `None` | `None` | GPU statevector and density matrix tile threshold. None disables tiling for double-precision statevector and uses plugin defaults elsewhere. Use -1 for the plugin default, 0 to disable, or a positive minimum register width. |
+| `tensor_pair_routing` | `str` or `None` | `None` | Native pair routing policy. Choose minimum_bond, bond_cost or cap_aware. Maestro meeting callbacks retain priority. |
+| `tensor_track_peak_bond` | `bool` or `None` | `None` | Track the historical peak bond on native MPS and MPO. Disabling tracking omits the peak report and allows callback-free execution. |
+| `mps_stage_independent_gates` | `bool` or `None` | `None` | Stage independent adjacent pairs on QCSim MPS when gate fusion is enabled and peak tracking is disabled. |
 | `mps_svd_solver`, `mpo_svd_solver`, `tensor_network_svd_solver` | `str` or `None` | `None` | GPU SVD solver: `"gesvd"`, `"gesvdj"`, `"gesvdp"` or `"gesvdr"`; see {ref}`py_mps_gpu_svd` (GPU access only) |
 | `mpo_kraus_completeness_check` | `str` or `None` | `None` | MPO handling of incomplete Kraus sets: `"ignore"`, `"warn"` or `"strict"` |
 | `mpo_restore_trace_after_truncation`, `mpo_hermitize_after_truncation` | `bool` | `False` | Renormalize the MPO (CPU or GPU) after each truncation |
@@ -90,7 +114,7 @@ peak bond dimension on the circuit and gate encoding you intend to run.
 | `trajectory_policy` | `str` or `None` | `None` | QCSim dynamic circuits: `"shot_v1"` schedules individual shots with streams independent of worker count; `"block_v1"` schedules fixed logical blocks. Supported statevector, density-matrix, path-integral, stabilizer, extended-stabilizer, MPS and MPO trajectories default to `"shot_v1"`. Terminal sampling is unaffected. |
 | `trajectory_max_memory_mb` | `int` or `None` | `None` | Soft budget in MiB for concurrent trajectory work (QCSim, and the CPU Qiskit Aer statevector and MPS): dense, stabilizer and bounded MPS/MPO trajectory shots, parallel noise realizations (executions, Monte Carlo estimates and fidelities), and checkpoint suffixes. `None` uses 1024, or half the machine's memory on the Aer statevector and MPS, which Aer itself fills with parallel shots. An Aer MPS without a bond limit has no known size: with a budget set its shots run on one worker, without one they are not limited. At least one worker always runs. |
 | `counts_policy` | `str` | `"auto"` | Eligible adaptive terminal counts, reference frames and direct trajectories are available with or without a seed. The same request, seed and configuration reproduce its histogram within one Maestro version; sequences may change between versions. `"legacy"` selects the ordinary executor, `"frame_v1"` selects eligible frame sampling, and `"multinomial_v1"` selects adaptive terminal count sampling. |
-| `terminal_channel_policy` | `str` | `"auto"` | On QCSim and Aer statevectors, including composites, average eligible final channels for Pauli estimates and sample eligible final population transitions for counts or shot rows. Use `"trajectories"` to draw the channel branches explicitly. |
+| `terminal_channel_policy` | `str` | `"auto"` | On QCSim, Aer and current GPU statevectors, including CPU composites, average eligible final channels for Pauli estimates and sample eligible final population transitions for counts or shot rows. Use `"trajectories"` to draw the channel branches explicitly. |
 | `max_simulators` | `int` or `None` | `None` | Maximum concurrent simulators, from 1 to 1024. `None` keeps the default; memory budgets may lower it. |
 
 ```{code-cell} python

@@ -37,6 +37,11 @@ class GpuMPO
         }
     }
 
+    GpuExtensionView Extensions() const
+    {
+        return {lib, obj};
+    }
+
     int GetGpuDevice() const
     {
         return lib ? lib->MPOGetGpuId(obj) : -1;
@@ -549,9 +554,20 @@ class GpuMPO
         using Map = std::unordered_map<std::vector<bool>, int64_t>;
         auto deleter = [this](Map *map) { lib->MPOFreeMapForSample(map); };
         std::unique_ptr<Map, decltype(deleter)> map(static_cast<Map *>(lib->MPOGetMapForSample()), deleter);
-        if (!map || !lib->MPOSampleHistogram(obj, shots, qubits.size(), qubits.data(), map.get()))
+        const bool ordered = Extensions().Has(&GpuApi::MPOSampleOrdered);
+        if (!map || !(ordered ? Extensions().Call(&GpuApi::MPOSampleOrdered, shots, qubits.size(), qubits.data(), map.get())
+                              : lib->MPOSampleHistogram(obj, shots, qubits.size(), qubits.data(), map.get())))
             throw std::runtime_error("GPU MPO histogram sampling failed");
-        return *map;
+        size_t total = 0;
+        for (const auto &entry : *map)
+        {
+            if (entry.first.size() != qubits.size() || entry.second < 0 || static_cast<size_t>(entry.second) > shots - total)
+                throw std::runtime_error("GPU returned invalid sample counts");
+            total += static_cast<size_t>(entry.second);
+        }
+        if (total != shots)
+            throw std::runtime_error("GPU returned incomplete sample counts");
+        return std::move(*map);
     }
 
     void SaveState()

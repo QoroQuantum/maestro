@@ -23,6 +23,8 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
 
     void Initialize() override
     {
+        statistics = {};
+        ResetLiveSiteRanks();
         RefreshRoutingSettings();
         InvalidateDummyHistory();
         ClearSavedRoutingState();
@@ -176,6 +178,7 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             curMaxBondDim = 1;
         }
         upcomingGateIndex = 0;
+        ResetLiveSiteRanks();
         ResetDummySimulator();
     }
 
@@ -183,9 +186,7 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
     {
         if (mpo)
         {
-            mpo->SetInitialQubitsMap(initialMap);
-            EnsureDummySimulator(initialMap.size());
-            dummySim->SetInitialQubitsMap(initialMap);
+            RelabelMap(initialMap, [&] { RequireGateSuccess(mpo->SetInitialQubitsMap(initialMap), "initial qubit map"); });
         }
     }
 
@@ -237,6 +238,8 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             if (!applied)
                 throw std::runtime_error(std::string("GPU library cannot apply ") + key + "; an updated GPU plugin may be required");
             configuration.SetConfiguration(key, value);
+            if (mpo)
+                ConfigureSplits(mpo->Extensions(), false);
             return;
         }
         if (std::string("method") == key)
@@ -259,6 +262,33 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
         }
         if (!configuration.WasApplied(key, value))
             configuration.SetConfiguration(key, value);
+        if (mpo)
+        {
+            const auto api = mpo->Extensions();
+            const std::string_view setting(key);
+            if (setting == "tensor_pair_routing")
+            {
+                const int mode = RoutingConfig::PairMode(value);
+                RequireGateSuccess(api.Call(&GpuApi::MPOSetPairRoutingMode, mode), key);
+                nativePairHints = mode == 2 && api.Has(&GpuApi::MPOSetPairRoutingLookahead);
+            }
+            else if (setting == "tensor_track_peak_bond")
+            {
+                trackPeakBond = RoutingConfig::ParseFlag(value);
+                mpo->InstallBondSummary(trackPeakBond ? &GpuTensorChainSimulator::BondSummaryCallback : nullptr,
+                                        trackPeakBond ? &GpuTensorChainSimulator::BondDimCallback : nullptr);
+            }
+            else if (setting == "jacobi_svd_limit" || setting == "mps_use_gram_split")
+                ConfigureSplits(api, false);
+            else if (setting == "keep_nonzero_singular_values")
+                RequireGateSuccess(api.Call(&GpuApi::MPOSetKeepNonzeroSingularValues, RoutingConfig::ParseFlag(value)), key);
+            else if (setting == "tensor_cut_statistics")
+            {
+                const bool enabled = RoutingConfig::ParseFlag(value);
+                RequireGateSuccess(api.Call(&GpuApi::MPOSetCutObserver, &statistics, enabled ? &CutCallback : nullptr), key);
+                statistics.observingCuts = enabled;
+            }
+        }
         RefreshRoutingSettings();
         if (std::string("seed") == key)
         {
@@ -396,52 +426,38 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
 
     size_t Measure(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
-        if (mpo && qubits.size() > sizeof(size_t) * 8)
-            throw std::invalid_argument("Use MeasureMany for more than 64 measured qubits");
-        if (qubits.size() > sizeof(size_t) * 8)
-            std::cerr << "Warning: The number of qubits to measure is larger than the "
-                         "number of bits in the size_t type, the outcome will be undefined"
-                      << std::endl;
-        size_t res = 0;
-        size_t mask = 1ULL;
-        DontNotify();
-        {
-            for (size_t qubit : qubits)
-            {
-                if (mpo->Measure(static_cast<unsigned int>(qubit)))
-                    res |= mask;
-                mask <<= 1;
-            }
-        }
-        Notify();
-        NotifyObservers(qubits);
-        return res;
+        if (qubits.size() > std::numeric_limits<size_t>::digits)
+            throw std::invalid_argument("Use MeasureMany for wide measurements");
+        const auto bits = MeasureMany(qubits);
+        size_t result = 0;
+        for (size_t i = 0; i < bits.size(); ++i)
+            result |= size_t(bits[i]) << i;
+        return result;
+    }
+
+    std::vector<bool> CollapseSites(const Types::qubits_vector &qubits)
+    {
+        // On short chains the checked single-site call stages the projection
+        // during the trace. Bulk subset sampling needs a separate GPU pass.
+        // Keep the cheaper full-register replacement and larger-chain sweeps.
+        constexpr size_t sequentialSubsetLimit = 6;
+        return Collapse<int>(
+            qubits, [&](auto &sites, auto &bits) { return mpo->MeasureQubits(sites, bits); }, nrQubits <= sequentialSubsetLimit);
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
-        std::vector<bool> res(qubits.size(), false);
-        DontNotify();
-        {
-            for (size_t i = 0; i < qubits.size(); ++i)
-                res[i] = mpo->Measure(static_cast<unsigned int>(qubits[i]));
-        }
-        Notify();
+        auto bits = CollapseSites(qubits);
+        RecordDisentangledQubits(qubits);
         NotifyObservers(qubits);
-        return res;
+        return bits;
     }
 
     void ApplyReset(const Types::qubits_vector &qubits) override
     {
-        InvalidateDummyHistory();
-        DontNotify();
-        {
-            for (size_t qubit : qubits)
-                mpo->ApplyReset(static_cast<int>(qubit));
-        }
-        Notify();
+        for (auto qubit : qubits)
+            mpo->ApplyReset(static_cast<int>(qubit));
+        RecordDisentangledQubits(qubits);
         NotifyObservers(qubits);
     }
 
@@ -450,38 +466,36 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
         return true;
     }
 
+    bool SupportsSuperoperators() const override
+    {
+        return mpo && mpo->Extensions().Has(&GpuApi::MPOApplySuperoperator);
+    }
+
+    void ApplySuperoperator(const Types::qubits_vector &targets, const Eigen::MatrixXcd &matrix) override
+    {
+        FlushBatch();
+        const auto sites = ChannelSites(targets, targets.size());
+        const Eigen::Index dimension = 1 << (2 * sites.size());
+        if (matrix.rows() != dimension || matrix.cols() != dimension || !matrix.allFinite())
+            throw std::invalid_argument("Invalid local superoperator");
+        if (!SupportsSuperoperators())
+            throw std::runtime_error("GPU superoperators require an initialized backend and an updated plugin");
+        InvalidateDummyHistory();
+        RequireGateSuccess(mpo->Extensions().Call(&GpuApi::MPOApplySuperoperator, sites.size(), sites.data(), reinterpret_cast<const double *>(matrix.data())),
+                           "superoperator");
+        InvalidateDummyHistory();
+        NotifyObservers(targets);
+    }
+
     void ApplyQuantumChannel(const Types::qubits_vector &targets, const QuantumChannel &channel) override
     {
         if (!mpo)
-            throw std::runtime_error("GPU quantum channels require an initialized density matrix or "
-                                     "matrix product operator");
-        if (targets.size() != channel.GetNumberOfQubits() || targets.empty() || targets.size() > 2)
-            throw std::invalid_argument("GPU density matrices and matrix product operators support one- "
-                                        "and two-qubit local channels");
-        std::vector<int> gpuTargets;
-        gpuTargets.reserve(targets.size());
-        for (auto target : targets)
-        {
-            if (target >= nrQubits || std::find(gpuTargets.begin(), gpuTargets.end(), target) != gpuTargets.end())
-                throw std::invalid_argument("Invalid GPU quantum-channel target");
-            gpuTargets.push_back(static_cast<int>(target));
-        }
+            throw std::runtime_error("GPU quantum channels require an initialized backend");
+        const auto sites = ChannelSites(targets, channel.GetNumberOfQubits());
         const auto &kraus = channel.GetKrausOperators();
-        std::vector<double> interleaved;
-        interleaved.reserve(kraus.size() * kraus.front().size() * 2);
-        for (const auto &op : kraus)
-            for (Eigen::Index i = 0; i < op.size(); ++i)
-            {
-                interleaved.push_back(op.data()[i].real());
-                interleaved.push_back(op.data()[i].imag());
-            }
-        // Native channel/operator application can invoke routing before it
-        // finishes; discard old estimates both before and after that call.
+        const auto data = PackKraus(kraus);
         InvalidateDummyHistory();
-        const bool applied = mpo->ApplyKraus(gpuTargets, kraus.size(), interleaved.data());
-        if (!applied)
-            throw std::runtime_error("GPU density-matrix/matrix-product-operator channel application "
-                                     "failed");
+        RequireGateSuccess(mpo->ApplyKraus(sites, kraus.size(), data.data()), "quantum channel");
         InvalidateDummyHistory();
         NotifyObservers(targets);
     }
@@ -663,6 +677,48 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             throw std::runtime_error("Canonicalization is only available for GPU MPS and MPO");
     }
 
+    bool HasBatchApi() const override
+    {
+        return mpo && mpo->Extensions().Has(&GpuApi::MPOApplyUnitaries);
+    }
+
+    void ApplyUnitaryBatch(const std::vector<Operation> &batch) override
+    {
+        SubmitUnitaries(mpo->Extensions(), batch);
+    }
+
+    bool SetPairHint(int first, int second) override
+    {
+        return mpo && mpo->Extensions().Call(&GpuApi::MPOSetPairRoutingLookahead, first, second);
+    }
+
+    TensorStatistics GetTensorStatistics() const override
+    {
+        if (!mpo)
+            throw std::runtime_error("Tensor statistics require an initialized simulator");
+        auto result = statistics;
+        const auto api = mpo->Extensions();
+        if (GpuLibrary::GetInstance()->GetFunction("MPOGetLastSvdAlgo"))
+            result.lastSvdAlgorithm = mpo->GetLastSvdAlgo();
+        if (api.Has(&GpuApi::MPOGetLastSamplingExcursion))
+            result.samplingExcursion = api.Call(&GpuApi::MPOGetLastSamplingExcursion);
+        return result;
+    }
+
+    std::vector<double> MarginalProbabilities(const Types::qubits_vector &qubits) override
+    {
+        RequireMarginalQubits(qubits);
+        if (!qubits.empty() && qubits.size() <= 3)
+        {
+            const auto density = PartialTrace(qubits);
+            std::vector<double> result(density.rows());
+            for (Eigen::Index i = 0; i < density.rows(); ++i)
+                result[i] = density(i, i).real();
+            return result;
+        }
+        return IState::MarginalProbabilities(qubits);
+    }
+
     double Probability(Types::qubit_t outcome) override
     {
         RequireBasisState(outcome);
@@ -744,14 +800,29 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             }
             if (qubits.empty() || shots == 0)
                 return {};
-            std::sort(selected.begin(), selected.end());
-            selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
-            const auto counts = mpo->SampleHistogram(shots, std::move(selected));
+            const bool ordered = mpo->Extensions().Has(&GpuApi::MPOSampleOrdered);
+            if (!ordered)
+            {
+                std::sort(selected.begin(), selected.end());
+                selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
+            }
+            auto counts = mpo->SampleHistogram(shots, std::move(selected));
             // Current plugins sample without moving sites. Check the map for
             // plugins that implement selected sampling by reordering the chain.
             ValidateDummyHistoryMap();
-            const auto positions = SampleBitPositions(qubits);
             std::unordered_map<std::vector<bool>, Types::qubit_t> result;
+            if (ordered)
+            {
+                result.reserve(counts.size());
+                while (!counts.empty())
+                {
+                    auto node = counts.extract(counts.begin());
+                    result.emplace(std::move(node.key()), node.mapped());
+                }
+                NotifyObservers(qubits);
+                return result;
+            }
+            const auto positions = SampleBitPositions(qubits);
             for (const auto &entry : counts)
             {
                 std::vector<bool> bits(qubits.size());
@@ -1135,6 +1206,8 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
         cloned->growthFactorGate = growthFactorGate;
         cloned->growthFactorSwap = growthFactorSwap;
         cloned->configuration = configuration;
+        cloned->nativePairHints = nativePairHints;
+        cloned->trackPeakBond = trackPeakBond;
         if (mpo)
         {
             cloned->mpo = mpo->Clone();
@@ -1145,6 +1218,9 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             cloned->RegisterObserver(cloned->gateCounterObserver);
             cloned->curMaxBondDim = curMaxBondDim;
             cloned->mpo->SetCallbackContext(static_cast<GpuTensorChainSimulator *>(cloned.get()));
+            cloned->statistics = statistics;
+            if (statistics.observingCuts)
+                RequireGateSuccess(cloned->mpo->Extensions().Call(&GpuApi::MPOSetCutObserver, &cloned->statistics, &CutCallback), "clone cut observer");
         }
         cloned->RefreshRoutingSettings();
         CopyRoutingHistoryTo(*cloned);

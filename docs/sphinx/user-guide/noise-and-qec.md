@@ -50,9 +50,23 @@ for more physical detail:
 
 N is the effective `noise_realizations`. Its default, `None`, selects one
 realization for deterministic density-matrix/MPO evolution, and for Pauli-type
-noise on the QCSim Pauli propagator (see {ref}`py_noise_cptp`). Sampled noise
-uses 64 realizations for execution and 100 for estimation/fidelity. An explicit
-positive count is honored (execution caps it at `shots`). Noisy estimates also
+noise on the QCSim or current GPU Pauli propagator (see {ref}`py_noise_cptp`). Sampled noise
+normally uses 64 realizations for execution and 100 for estimation/fidelity.
+A positive count sets the number of shared realizations up to `shots`.
+On the GPU Pauli propagator, identical deterministic exact-channel realizations
+share one evaluation. The result still reports the scheduled count. All shots
+sample the ensemble using the same stream as a single realization, so seeded
+counts and rows can differ from previous versions. Sampled disturbances and
+mid-circuit branching keep their separate batches.
+
+When all the noise can be drawn as the circuit runs and a channel needs the
+quantum state, every shot has its own trajectory. For example, with T1 damping
+on a current GPU statevector or MPS plugin, 2,000 shots and
+`noise_realizations=64` give `noise_realizations_requested=64` and
+`noise_realizations=2000`. Depolarizing noise alone can still share 64 draws.
+See {ref}`py_exec_channel_backends` for exceptions and seed handling.
+
+Noisy estimates also
 compute an ideal baseline. {doc}`/examples/noise-modes` compares the analytical
 and Monte Carlo modes on one circuit.
 
@@ -212,11 +226,11 @@ print(thermal.has_thermal_relaxation())
 T2 must satisfy `T2 ≤ 2·T1`:
 
 - `DensityMatrix` and `MatrixProductOperator` apply the exact thermal channel.
-- Channel-sampling pure-state backends (QCSim/Aer `Statevector` and
+- Channel-sampling pure-state backends (QCSim, Aer and current GPU `Statevector` and
   `MatrixProductState`, QCSim `PathIntegral`) sample it faithfully per shot,
   preserving `T1 < T2 ≤ 2·T1` (see {ref}`py_noise_sampled_channels`).
 - Remaining pure-state methods (`Stabilizer`, `ExtendedStabilizer`,
-  `TensorNetwork`, GPU, QuEST) use gates and resets only: exact for `T2 ≤ T1`,
+  `TensorNetwork`, QuEST) use gates and resets only: exact for `T2 ≤ T1`,
   and clamped to `T2 = T1` with a `RuntimeWarning` for `T1 < T2 ≤ 2·T1`.
 
 (py_noise_cptp)=
@@ -252,7 +266,7 @@ from a pure-dephasing time. Set `fixed_backend=True` when benchmarking DM or
 MPO on Clifford circuits so Maestro does not auto-switch to a reference-frame
 sampler.
 
-QCSim's `PauliPropagator` can also evaluate exact channels in the Heisenberg
+The QCSim or current GPU `PauliPropagator` can also evaluate exact channels in the Heisenberg
 picture without building a density matrix; see {ref}`py_exec_pauli_prop_noise`.
 
 (py_noise_sampled_channels)=
@@ -275,13 +289,17 @@ for method in ["Statevector", "MatrixProductState", "PathIntegral"]:
     print(method, result["noise_evaluation"], result["noise_realizations"], sorted(result["counts"].items()))
 ```
 
+GPU statevectors and MPS also sample Kraus trajectories with a current
+plugin. The simulator seed controls branch selection independently of readout.
+Check `SamplesQuantumChannels()` on the simulator when using older plugins.
+
 Other pure-state methods (`Stabilizer`, `ExtendedStabilizer`, `TensorNetwork`,
-GPU, QuEST) only draw state-independent channels, approximate `set_t1` by a
+QuEST) only draw state-independent channels, approximate `set_t1` by a
 reset with probability `gamma` and `T2 > T1` by `T2 = T1`, and raise
 `ValueError` for generalized amplitude damping, correlated phase flips and
 general Kraus channels.
 
-On QCSim and Aer statevectors, the default `terminal_channel_policy="auto"`
+On QCSim, Aer and current GPU statevectors, the default `terminal_channel_policy="auto"`
 analytically averages eligible final channel layers for Pauli estimates and
 samples terminal counts from one prepared state; pass
 `SimulatorConfig(terminal_channel_policy="trajectories")` to draw every terminal

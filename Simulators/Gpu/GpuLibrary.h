@@ -71,6 +71,68 @@ class GpuLibrary : public Utils::Library
         MATRIX_COLUMN_MAJOR = 1
     };
 
+    // Optional entry points are resolved once, independently of the required
+    // plugin ABI. A missing symbol must never disable unrelated backends.
+    struct Extensions
+    {
+        using CutCallback = void (*)(void *, int32_t, int64_t, int64_t, int64_t, int64_t, double, double, double);
+        int (*MPSApplyOperatorAndNormalize)(void *, int, const int *, const double *) = nullptr;
+        int (*DMApplySuperoperator)(void *, int, const int *, const double *) = nullptr;
+        int (*MPOApplySuperoperator)(void *, int, const int *, const double *) = nullptr;
+        int (*DMApplyUnitary)(void *, int, const int *, const double *) = nullptr;
+        int (*StateVectorApplyKrausTrajectory)(void *, int, const int *, int, const double *, double, int *) = nullptr;
+        int (*MPSApplyKrausTrajectory)(void *, int, const int *, int, const double *, double, int *) = nullptr;
+        int (*StateVectorLocalDensityMatrix)(void *, int, const int *, double *) = nullptr;
+        int (*StateVectorLocalPopulations)(void *, int, const int *, double *) = nullptr;
+        int (*StateVectorApplyLocalMapNorm)(void *, int, const int *, const double *, double *) = nullptr;
+        int (*MPSRepairGauge)(void *) = nullptr;
+        int (*MPSQubitDensityMatrix)(void *, unsigned int, double *) = nullptr;
+        double (*MPSSquaredNorm)(void *) = nullptr;
+        double (*MPOGetLastSamplingExcursion)(void *) = nullptr;
+        int (*MPSMeasureChecked)(void *, unsigned int, int *) = nullptr;
+        int (*MPSSampleOrdered)(void *, long, long, const unsigned int *, void *) = nullptr;
+        int (*MPOSampleOrdered)(void *, long, long, const unsigned int *, void *) = nullptr;
+        int (*MPSSetUsePrefixSampling)(void *, int) = nullptr;
+        int (*MPSSetShotMajorSampling)(void *, int) = nullptr;
+        int (*MPSSetUseGramSplit)(void *, int) = nullptr;
+        int (*MPSSetEnvironmentCacheBytes)(void *, uint64_t) = nullptr;
+        int (*MPSSetJacobiSvdLimit)(void *, int) = nullptr;
+        int (*MPSSetKeepNonzeroSingularValues)(void *, int) = nullptr;
+        int (*MPSSetPairRoutingMode)(void *, int) = nullptr;
+        int (*MPSSetPairRoutingLookahead)(void *, int, int) = nullptr;
+        int (*MPSSetCutObserver)(void *, void *, CutCallback) = nullptr;
+        int (*MPOSetJacobiSvdLimit)(void *, int) = nullptr;
+        int (*MPOSetKeepNonzeroSingularValues)(void *, int) = nullptr;
+        int (*MPOSetPairRoutingMode)(void *, int) = nullptr;
+        int (*MPOSetPairRoutingLookahead)(void *, int, int) = nullptr;
+        int (*MPOSetCutObserver)(void *, void *, CutCallback) = nullptr;
+        int (*StateVectorApplyMatrices)(void *, int, const int *, const int *, const double *) = nullptr;
+        int (*MPSApplyUnitaries)(void *, int, const int *, const int *, const double *) = nullptr;
+        int (*MPOApplyUnitaries)(void *, int, const int *, const int *, const double *) = nullptr;
+        int (*MPSApplyTwoQubitMatrices)(void *, int, const unsigned int *, const double *) = nullptr;
+        int (*DMApplyOperations)(void *, int, const int *, const int *, const int *, const double *) = nullptr;
+        int (*StateVectorSetTileQubits)(void *, int) = nullptr;
+        int (*DMSetTileQubits)(void *, int) = nullptr;
+        int (*PauliPropAddCorrelatedPauliNoise)(void *, int, int, const double *) = nullptr;
+        int (*PauliPropAddKrausChannel)(void *, int, const int *, int, const double *) = nullptr;
+        int (*PauliPropAddReset)(void *, int, int) = nullptr;
+        int (*PauliPropApplyCH)(void *, int, int) = nullptr;
+        int (*PauliPropApplyCSX)(void *, int, int) = nullptr;
+        int (*PauliPropApplyCSXDG)(void *, int, int) = nullptr;
+        int (*PauliPropSubsetProbability)(void *, int, const int *, unsigned long long, double *) = nullptr;
+        int (*PauliPropApplyU)(void *, int, double, double, double, double) = nullptr;
+        int (*PauliPropApplyCU)(void *, int, int, double, double, double, double) = nullptr;
+        int (*PauliPropApplyCP)(void *, int, int, double) = nullptr;
+        int (*PauliPropApplyCRX)(void *, int, int, double) = nullptr;
+        int (*PauliPropApplyCRY)(void *, int, int, double) = nullptr;
+        int (*PauliPropApplyCRZ)(void *, int, int, double) = nullptr;
+    };
+
+    const Extensions &Optional() const noexcept
+    {
+        return extensions;
+    }
+
     static std::shared_ptr<GpuLibrary> GetInstance()
     {
         static const auto instance = std::shared_ptr<GpuLibrary>(new GpuLibrary());
@@ -163,10 +225,66 @@ class GpuLibrary : public Utils::Library
         LOAD_TENSOR_QUERY(PauliPropMeasureQubitChecked);
         LOAD_TENSOR_QUERY(PauliPropExpectationValues);
 #undef LOAD_TENSOR_QUERY
+#define LOAD_EXTENSION(name) extensions.name = reinterpret_cast<decltype(extensions.name)>(GetFunction(#name))
+        LOAD_EXTENSION(MPSApplyOperatorAndNormalize);
+        LOAD_EXTENSION(DMApplySuperoperator);
+        LOAD_EXTENSION(MPOApplySuperoperator);
+        LOAD_EXTENSION(DMApplyUnitary);
+        LOAD_EXTENSION(StateVectorApplyKrausTrajectory);
+        LOAD_EXTENSION(MPSApplyKrausTrajectory);
+        LOAD_EXTENSION(StateVectorLocalDensityMatrix);
+        LOAD_EXTENSION(StateVectorLocalPopulations);
+        LOAD_EXTENSION(StateVectorApplyLocalMapNorm);
+        LOAD_EXTENSION(MPSRepairGauge);
+        LOAD_EXTENSION(MPSQubitDensityMatrix);
+        LOAD_EXTENSION(MPSSquaredNorm);
+        LOAD_EXTENSION(MPOGetLastSamplingExcursion);
+        LOAD_EXTENSION(MPSMeasureChecked);
+        LOAD_EXTENSION(MPSSampleOrdered);
+        LOAD_EXTENSION(MPOSampleOrdered);
+        LOAD_EXTENSION(MPSSetUsePrefixSampling);
+        LOAD_EXTENSION(MPSSetShotMajorSampling);
+        LOAD_EXTENSION(MPSSetUseGramSplit);
+        LOAD_EXTENSION(MPSSetEnvironmentCacheBytes);
+        LOAD_EXTENSION(MPSSetJacobiSvdLimit);
+        LOAD_EXTENSION(MPSSetKeepNonzeroSingularValues);
+        LOAD_EXTENSION(MPSSetPairRoutingMode);
+        LOAD_EXTENSION(MPSSetPairRoutingLookahead);
+        LOAD_EXTENSION(MPSSetCutObserver);
+        LOAD_EXTENSION(MPOSetJacobiSvdLimit);
+        LOAD_EXTENSION(MPOSetKeepNonzeroSingularValues);
+        LOAD_EXTENSION(MPOSetPairRoutingMode);
+        LOAD_EXTENSION(MPOSetPairRoutingLookahead);
+        LOAD_EXTENSION(MPOSetCutObserver);
+        LOAD_EXTENSION(StateVectorApplyMatrices);
+        LOAD_EXTENSION(MPSApplyUnitaries);
+        LOAD_EXTENSION(MPOApplyUnitaries);
+        LOAD_EXTENSION(MPSApplyTwoQubitMatrices);
+        LOAD_EXTENSION(DMApplyOperations);
+        LOAD_EXTENSION(StateVectorSetTileQubits);
+        LOAD_EXTENSION(DMSetTileQubits);
+        LOAD_EXTENSION(PauliPropAddCorrelatedPauliNoise);
+        LOAD_EXTENSION(PauliPropAddKrausChannel);
+        LOAD_EXTENSION(PauliPropAddReset);
+        LOAD_EXTENSION(PauliPropApplyCH);
+        LOAD_EXTENSION(PauliPropApplyCSX);
+        LOAD_EXTENSION(PauliPropApplyCSXDG);
+        LOAD_EXTENSION(PauliPropSubsetProbability);
+        LOAD_EXTENSION(PauliPropApplyU);
+        LOAD_EXTENSION(PauliPropApplyCU);
+        LOAD_EXTENSION(PauliPropApplyCP);
+        LOAD_EXTENSION(PauliPropApplyCRX);
+        LOAD_EXTENSION(PauliPropApplyCRY);
+        LOAD_EXTENSION(PauliPropApplyCRZ);
+#undef LOAD_EXTENSION
 
         return true;
     }
 
+  private:
+    Extensions extensions;
+
+  public:
     bool MPSSwapRelabels() const
     {
         return fMPSSwapRelabels && fMPSSwapRelabels() == 1;

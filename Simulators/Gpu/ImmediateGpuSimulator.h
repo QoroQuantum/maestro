@@ -11,6 +11,7 @@
 #include <limits>
 #include <random>
 #include <sstream>
+#include <unordered_set>
 #include <utility>
 
 namespace Simulators::Private
@@ -23,6 +24,177 @@ class ImmediateGpuSimulator : public ISimulator
     virtual const char *MethodName() const = 0;
 
   protected:
+    class NotificationGuard
+    {
+      public:
+        explicit NotificationGuard(ImmediateGpuSimulator &state) : state(state), enabled(state.NotificationsEnabled())
+        {
+            state.DontNotify();
+        }
+
+        ~NotificationGuard()
+        {
+            if (enabled)
+                state.Notify();
+            else
+                state.DontNotify();
+        }
+
+      private:
+        ImmediateGpuSimulator &state;
+        bool enabled;
+    };
+
+    // Submit each logical qubit once. Repeated positions refer to the
+    // same outcome, and written order requests keep their sequential draws.
+    template <class Index, class Measure> std::vector<bool> Collapse(const Types::qubits_vector &qubits, Measure measure, bool sequentialSubset = false) const
+    {
+        auto checked = [&](Types::qubit_t q) {
+            if (q >= nrQubits || q > std::numeric_limits<int>::max())
+                throw std::out_of_range("GPU measurement qubit is out of range");
+            return static_cast<Index>(q);
+        };
+        if (qubits.size() == 1)
+        {
+            std::vector<Index> site{checked(qubits.front())};
+            std::vector<int> bit(1);
+            RequireGateSuccess(measure(site, bit), "measurement");
+            return {bit.front() != 0};
+        }
+        std::vector<Index> sites;
+        std::unordered_map<Types::qubit_t, size_t> positions;
+        for (auto q : qubits)
+        {
+            if (positions.emplace(q, sites.size()).second)
+                sites.push_back(checked(q));
+        }
+        std::vector<int> bits(sites.size());
+        if (sites.size() > 1 && ((sequentialSubset && sites.size() < nrQubits) || UsesWrittenMeasurementOrder(GetConfigMap())))
+        {
+            std::vector<Index> site(1);
+            std::vector<int> bit(1);
+            for (size_t i = 0; i < sites.size(); ++i)
+            {
+                site.front() = sites[i];
+                RequireGateSuccess(measure(site, bit), "measurement");
+                bits[i] = bit[0];
+            }
+        }
+        else if (!sites.empty())
+            RequireGateSuccess(measure(sites, bits), "measurement");
+        std::vector<bool> result;
+        result.reserve(qubits.size());
+        for (auto q : qubits)
+            result.push_back(bits[positions.at(q)] != 0);
+        return result;
+    }
+
+    std::vector<int> ChannelSites(const Types::qubits_vector &targets, size_t width) const
+    {
+        if (targets.size() != width || width == 0 || width > 2 || (width == 2 && targets[0] == targets[1]))
+            throw std::invalid_argument("GPU channels require one or two distinct targets matching the channel width");
+        for (auto q : targets)
+            if (q >= nrQubits || q > std::numeric_limits<int>::max())
+                throw std::invalid_argument("Invalid GPU quantum-channel target");
+        return {targets.begin(), targets.end()};
+    }
+
+    static std::vector<double> PackKraus(const QuantumChannel::KrausOperators &kraus)
+    {
+        std::vector<double> data;
+        for (const auto &matrix : kraus)
+        {
+            const auto *first = reinterpret_cast<const double *>(matrix.data());
+            data.insert(data.end(), first, first + 2 * matrix.size());
+        }
+        return data;
+    }
+
+    // Draw once per source factor on the dedicated channel stream. Keeping
+    // the original Kraus sets also preserves the unraveling of composed noise.
+    void ApplyTrajectory(GpuExtensionView api, decltype(GpuApi::MPSApplyKrausTrajectory) GpuApi::*entry, const Types::qubits_vector &targets,
+                         const QuantumChannel &channel)
+    {
+        const auto sites = ChannelSites(targets, channel.GetNumberOfQubits());
+        if (!api.Has(entry))
+            throw std::runtime_error("Sampled GPU channels require an updated GPU plugin");
+        for (const auto &factor : channel.GetFactors())
+        {
+            int local[2] = {sites[factor.qubits[0]], 0};
+            int width = static_cast<int>(factor.qubits.size());
+            if (width == 2)
+                local[1] = sites[factor.qubits[1]];
+            double draw = ChannelUniform();
+            if (factor.IsStateIndependent())
+            {
+                size_t selected = 0;
+                double cumulative = 0.;
+                for (size_t i = 0; i < factor.probabilities.size(); ++i)
+                    if (factor.probabilities[i] > 0.)
+                    {
+                        selected = i;
+                        cumulative += factor.probabilities[i];
+                        if (draw < cumulative)
+                            break;
+                    }
+                if (factor.kind == QuantumChannel::FactorKind::kPauli)
+                {
+                    for (int i = 0; i < width; ++i)
+                        switch ((selected >> (2 * i)) & 3)
+                        {
+                        case 1:
+                            ApplyX(local[i]);
+                            break;
+                        case 2:
+                            ApplyY(local[i]);
+                            break;
+                        case 3:
+                            ApplyZ(local[i]);
+                            break;
+                        }
+                }
+                else
+                {
+                    const auto &unitary = factor.operators[selected];
+                    if (QuantumChannel::IsMultipleOfIdentity(unitary) && unitary(0, 0) == 1.)
+                        continue;
+                    if (width == 1)
+                        ApplyGenericOneQubitGate(local[0], unitary);
+                    else
+                        ApplyGenericTwoQubitGate(local[0], local[1], unitary);
+                }
+                continue;
+            }
+
+            QuantumChannel::KrausOperators reduced;
+            const auto *operators = &factor.operators;
+            QuantumChannel::ThermalMixture mixture;
+            size_t position;
+            if (width == 2 && QuantumChannel::LocalOperators(*operators, position, reduced))
+            {
+                local[0] = local[position];
+                width = 1;
+                operators = &reduced;
+            }
+            else if (factor.kind == QuantumChannel::FactorKind::kThermal && QuantumChannel::MixtureOf(factor.thermal, mixture))
+            {
+                if (draw < mixture.identity)
+                    continue;
+                if (draw < mixture.identity + mixture.phaseFlip || mixture.reset == 0.)
+                {
+                    ApplyZ(local[0]);
+                    continue;
+                }
+                draw = std::min((draw - mixture.identity - mixture.phaseFlip) / mixture.reset, std::nextafter(1., 0.));
+                reduced = QuantumChannel::ResetOperators(factor.thermal.excitedStatePopulation);
+                operators = &reduced;
+            }
+            const auto data = PackKraus(*operators);
+            int selected = -1;
+            RequireGateSuccess(api.Call(entry, width, local, operators->size(), data.data(), draw, &selected), "Kraus trajectory");
+        }
+    }
+
     void RequireGateSuccess(bool applied, const char *gate) const
     {
         if (!applied)

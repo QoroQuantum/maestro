@@ -99,6 +99,18 @@ const char *const kConfigFields[] = {
     "terminal_channel_policy",
     "measurement_order",
     "optimize_circuit",
+    "keep_nonzero_singular_values",
+    "tensor_cut_statistics",
+    "mps_use_gram_split",
+    "mps_environment_cache_bytes",
+    "mpo_sparse_sampling",
+    "mps_prefix_sampling",
+    "mps_shot_major_sampling",
+    "jacobi_svd_limit",
+    "gpu_tile_qubits",
+    "tensor_pair_routing",
+    "tensor_track_peak_bond",
+    "mps_stage_independent_gates",
 };
 
 void bind_config(nb::module_ &m)
@@ -155,7 +167,11 @@ void bind_config(nb::module_ &m)
            std::optional<double> mps_routing_truncation_weight, std::optional<std::string> mps_routing_strategy, std::optional<size_t> min_cluster_qubits,
            std::optional<double> observable_error_tolerance, bool enable_sampling_reduction, bool allow_reset_marginalization, std::string counts_policy,
            bool fixed_backend, std::vector<std::pair<Simulators::SimulatorType, Simulators::SimulationType>> optimization_candidates,
-           std::string terminal_channel_policy, std::string measurement_order, bool optimize_circuit, bool mps_fusion_branch_release) {
+           std::string terminal_channel_policy, std::string measurement_order, bool optimize_circuit, bool mps_fusion_branch_release,
+           std::optional<bool> keep_nonzero_singular_values, std::optional<bool> tensor_cut_statistics, std::optional<bool> mps_use_gram_split,
+           std::optional<uint64_t> mps_environment_cache_bytes, std::optional<bool> mpo_sparse_sampling, std::optional<bool> mps_prefix_sampling,
+           std::optional<bool> mps_shot_major_sampling, std::optional<int> jacobi_svd_limit, std::optional<int> gpu_tile_qubits,
+           std::optional<std::string> tensor_pair_routing, std::optional<bool> tensor_track_peak_bond, std::optional<bool> mps_stage_independent_gates) {
             SimulatorConfig config;
             config.simulator_type = simulator_type;
             config.simulation_type = simulation_type;
@@ -194,6 +210,18 @@ void bind_config(nb::module_ &m)
             config.extended_stabilizer_norm_estimation_samples = extended_stabilizer_norm_estimation_samples;
             config.extended_stabilizer_norm_estimation_repetitions = extended_stabilizer_norm_estimation_repetitions;
             config.gate_fusion = gate_fusion;
+            config.keep_nonzero_singular_values = keep_nonzero_singular_values;
+            config.tensor_cut_statistics = tensor_cut_statistics;
+            config.mps_use_gram_split = mps_use_gram_split;
+            config.mps_environment_cache_bytes = mps_environment_cache_bytes;
+            config.mpo_sparse_sampling = mpo_sparse_sampling;
+            config.mps_prefix_sampling = mps_prefix_sampling;
+            config.mps_shot_major_sampling = mps_shot_major_sampling;
+            config.jacobi_svd_limit = jacobi_svd_limit;
+            config.gpu_tile_qubits = gpu_tile_qubits;
+            config.tensor_pair_routing = tensor_pair_routing;
+            config.tensor_track_peak_bond = tensor_track_peak_bond;
+            config.mps_stage_independent_gates = mps_stage_independent_gates;
             config.SetMpsFusionBranchRelease(mps_fusion_branch_release);
             config.enable_causal_cone_reduction = enable_causal_cone_reduction;
             config.enable_observable_clustering = enable_observable_clustering;
@@ -238,7 +266,13 @@ void bind_config(nb::module_ &m)
         "allow_reset_marginalization"_a = defaults.allow_reset_marginalization, "counts_policy"_a = defaults.counts_policy,
         "fixed_backend"_a = defaults.fixed_backend, "optimization_candidates"_a = defaults.optimization_candidates,
         "terminal_channel_policy"_a = defaults.terminal_channel_policy, "measurement_order"_a = "auto",
-        "optimize_circuit"_a.noconvert() = defaults.optimize_circuit, "mps_fusion_branch_release"_a.noconvert() = false);
+        "optimize_circuit"_a.noconvert() = defaults.optimize_circuit, "mps_fusion_branch_release"_a.noconvert() = false,
+        "keep_nonzero_singular_values"_a.noconvert() = nb::none(), "tensor_cut_statistics"_a.noconvert() = nb::none(),
+        "mps_use_gram_split"_a.noconvert() = nb::none(), "mps_environment_cache_bytes"_a.noconvert() = nb::none(),
+        "mpo_sparse_sampling"_a.noconvert() = nb::none(), "mps_prefix_sampling"_a.noconvert() = nb::none(),
+        "mps_shot_major_sampling"_a.noconvert() = nb::none(), "jacobi_svd_limit"_a.noconvert() = nb::none(), "gpu_tile_qubits"_a.noconvert() = nb::none(),
+        "tensor_pair_routing"_a.noconvert() = nb::none(), "tensor_track_peak_bond"_a.noconvert() = nb::none(),
+        "mps_stage_independent_gates"_a.noconvert() = nb::none());
 
     config_class.def_prop_rw(
         "mps_fusion_branch_release", &SimulatorConfig::MpsFusionBranchRelease,
@@ -365,6 +399,30 @@ void bind_config(nb::module_ &m)
                     "the state; 'apply_measure' measures, collapses and restores it for "
                     "every shot. Both draw from the same distribution, but consume the "
                     "random stream differently, so one seed gives different counts.");
+    BindConfigField<false>(config_class, "keep_nonzero_singular_values", &SimulatorConfig::keep_nonzero_singular_values,
+                           "Keep nonzero singular values when selecting numerical rank on native MPS and MPO. Caps and cutoffs still apply.");
+    BindConfigField<false>(config_class, "tensor_cut_statistics", &SimulatorConfig::tensor_cut_statistics,
+                           "Collect aggregate split statistics on native MPS and MPO. This can disable optimized splits.");
+    BindConfigField<false>(config_class, "mps_use_gram_split", &SimulatorConfig::mps_use_gram_split,
+                           "Allow guarded Gram splits at saturated MPS bonds. GPU requires FP64 and automatic solver selection.");
+    BindConfigField<false>(config_class, "mps_environment_cache_bytes", &SimulatorConfig::mps_environment_cache_bytes,
+                           "Native MPS environment cache budget in bytes. Zero disables persistent checkpoints.");
+    BindConfigField<false>(config_class, "mpo_sparse_sampling", &SimulatorConfig::mpo_sparse_sampling, "Allow QCSim to choose sparse MPO sampling.");
+    BindConfigField<false>(config_class, "mps_prefix_sampling", &SimulatorConfig::mps_prefix_sampling, "Use shared-prefix sampling on GPU MPS.");
+    BindConfigField<false>(config_class, "mps_shot_major_sampling", &SimulatorConfig::mps_shot_major_sampling,
+                           "Generate GPU MPS sampling draws in shot-major order.");
+    BindConfigField<false>(config_class, "jacobi_svd_limit", &SimulatorConfig::jacobi_svd_limit,
+                           "GPU MPS and MPO Jacobi size limit from -1 to 256. Use -1 for automatic selection or 0 to disable.");
+    BindConfigField<false>(config_class, "gpu_tile_qubits", &SimulatorConfig::gpu_tile_qubits,
+                           "GPU statevector and density matrix tile threshold. None disables tiling for double-precision statevector and uses plugin defaults "
+                           "elsewhere. Use -1 for the plugin default, 0 to disable, or a positive minimum register width.");
+    BindConfigField<false>(config_class, "tensor_pair_routing", &SimulatorConfig::tensor_pair_routing,
+                           "Native pair routing policy. Choose minimum_bond, bond_cost or cap_aware. Maestro meeting callbacks retain priority.");
+    BindConfigField<false>(
+        config_class, "tensor_track_peak_bond", &SimulatorConfig::tensor_track_peak_bond,
+        "Track the historical peak bond on native MPS and MPO. Disabling tracking omits the peak report and allows callback-free execution.");
+    BindConfigField<false>(config_class, "mps_stage_independent_gates", &SimulatorConfig::mps_stage_independent_gates,
+                           "Stage independent adjacent pairs on QCSim MPS when gate fusion is enabled and peak tracking is disabled.");
     BindConfigField(config_class, "mps_svd_solver", &SimulatorConfig::mps_svd_solver,
                     "GPU SVD solver for MPS truncation: 'gesvd', 'gesvdj' (Jacobi), "
                     "'gesvdp' (polar) or 'gesvdr' (randomised). None keeps the GPU "

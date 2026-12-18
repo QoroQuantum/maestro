@@ -62,7 +62,7 @@ or `Simulator.Configure("sampling_policy", ...)`:
 (py_exec_channel_backends)=
 ## Sampled-channel mechanics per backend
 
-This applies to channel-sampling pure-state backends: QCSim and Qiskit Aer
+These rules apply to QCSim, Qiskit Aer and current GPU
 `Statevector` and `MatrixProductState`, QCSim `PathIntegral`, and
 `CompositeQCSim` / `CompositeQiskitAer`, across execute/estimate functions,
 `noisy_fidelity`, checkpoint suffixes, and native requests.
@@ -74,6 +74,12 @@ This applies to channel-sampling pure-state backends: QCSim and Qiskit Aer
   together determine channel branches. Noise layers drawn per realization
   (coherent signs, OU and 1/f disturbances) keep the realization schedule: each
   realization holds the channels, and its shots draw branches from both seeds.
+- A current GPU plugin can reuse one prepared circuit for independent
+  statevector and MPS trajectories. The shared setup preserves the separate
+  branch draws. Requesting fewer realizations does not select the older
+  reset approximation for T1. Repeat a seeded run with the same build,
+  plugin, configuration and measurement order to replay it. A different
+  draw order can change individual bitstrings across builds.
 - **State-independent vs state-dependent draws:** Pauli/depolarizing channels,
   unitary mixtures, and thermal relaxation with T2 ≤ T1 are drawn without
   reading the state. Thermal relaxation with T2 > T1, amplitude damping,
@@ -83,8 +89,8 @@ This applies to channel-sampling pure-state backends: QCSim and Qiskit Aer
   has `QuantumChannel.is_deterministic == True`. Circuits containing only such
   channels evolve once for all shots.
 - **Terminal channel optimization (`terminal_channel_policy`):** Under the
-  default `terminal_channel_policy="auto"` on QCSim and Aer statevectors
-  (including composites):
+  default `terminal_channel_policy="auto"` on QCSim, Aer and current GPU statevectors
+  (including CPU composites):
   - *Expectation values:* Maestro applies the adjoint of eligible final channels
     to each Pauli observable and evaluates the resulting Pauli sum on the
     preceding state (e.g., final T1 decay with probability `p` maps ⟨Z⟩ to
@@ -124,10 +130,11 @@ This applies to channel-sampling pure-state backends: QCSim and Qiskit Aer
   chain keeps bond environments explicitly instead of sweeping back to canonical
   form, so channels cost a few matrix products and 2-qubit gates truncate as in
   canonical form. A non-unitary generic gate applied via a low-level handle
-  leaves the chain normalized, raising `RuntimeError` if the surviving weight is
-  indistinguishable from zero (about `2e-28` relative in double precision and
-  `6e-11` in single on QCSim; on Aer below 16× the per-update dropped Schmidt
-  weight, `1.6e-15` by default or `1.4e-14` for off-basis 2-qubit matrices).
+  leaves the chain normalized. Maestro rejects zero-weight outcomes. A small
+  population can still be resolved when the projection is well conditioned.
+- **GPU `MatrixProductState` and `Statevector`** use a separate random stream
+  for channel branches. Current GPU MPS plugins apply and normalize a local
+  filter in one call. Gauge repair preserves the retained bond dimensions.
 - **MPS/MPO chain-order scheduling:** When every 2-qubit gate and channel acts
   on neighboring qubits (or on a non-cyclic 1D line of device qubits, starting
   at 12 qubits for MPS and 6 for MPO), QCSim MPS and MPO schedule operations to
@@ -145,8 +152,10 @@ This applies to channel-sampling pure-state backends: QCSim and Qiskit Aer
 (py_exec_pauli_prop_noise)=
 ## Exact noisy channels on `PauliPropagator`
 
-QCSim's `PauliPropagator` applies the adjoint of each channel directly to the
-propagated observable in one pass:
+The QCSim or current GPU `PauliPropagator` applies the adjoint of each channel directly to the
+propagated observable. Maestro checks for both reset and Kraus support in the
+GPU plugin before treating resets as deterministic. Older plugins still measure
+and conditionally flip the qubit.
 
 - **Pauli-type noise** (Pauli, depolarizing, dephasing, phase damping,
   correlated phase flips) is diagonal in the Pauli basis and only scales terms,

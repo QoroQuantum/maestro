@@ -21,6 +21,7 @@
 
 #include "../Interfaces/State.h"
 #include "../TensorNetworks/RoutingConfig.h"
+#include "TuningOptions.h"
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -291,7 +292,9 @@ class Configuration
             SetConfiguration("matrix_product_state_truncation_threshold", value);
             return;
         }
-        if (key == RoutingConfig::kStrategy)
+        if (const auto *option = FindTuningOption(key))
+            option->Validate(value);
+        else if (key == RoutingConfig::kStrategy)
             RoutingConfig::ParseStrategy(value);
         else if (key == kMeasurementOrderOption)
             IsWrittenMeasurementOrder(value);
@@ -458,6 +461,11 @@ class Configuration
         {
             if (key == "gate_fusion" && simulator->GetType() != SimulatorType::kQCSim && simulator->GetType() != SimulatorType::kCompositeQCSim &&
                 !IsGpuSimulator(simulator->GetType()))
+                continue;
+
+            // A network may still own a different simulator while switching
+            // to a validated candidate. Only replay settings it can apply.
+            if (const auto *option = FindTuningOption(key); option && !option->Applies(simulator->GetType(), simulator->GetSimulationType()))
                 continue;
 
             // Networks retain GPU placement when an optimizer selects a CPU backend.

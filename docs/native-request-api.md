@@ -125,7 +125,7 @@ The following array illustrates the native instructions and options.
 ```
 
 Kraus matrices are flat row-major arrays with real or complex entries, on one or
-two targets. A mixed-state backend and the QCSim `pauli_propagator` apply a
+two targets. A mixed-state backend and the QCSim or current GPU `pauli_propagator` apply a
 channel instruction (`kraus`, `pauli_channel`, `channel`) exactly. The QCSim
 `path_integral` method and supported `statevector` and `matrix_product_state`
 methods sample it from their state, one branch each time the
@@ -206,7 +206,7 @@ on its suffix measurements only.
 has `4**len(qubits)` entries summing to one; base-4 digit `k` of an index selects
 I, X, Y or Z on `qubits[k]`, so one qubit is `[pI, pX, pY, pZ]` and two are
 `II, XI, YI, ZI, IX, XX, ... ZZ`. Density-matrix and MPO methods apply it exactly,
-and so does the QCSim `pauli_propagator`, which scales the Pauli terms of the
+and so does the QCSim or current GPU `pauli_propagator`, which scales the Pauli terms of the
 observable it propagates. The channel-sampling statevector and MPS backends and
 QCSim `path_integral` draw one Pauli each time the circuit runs. The other pure-state methods sample one Pauli
 per noise realization: the request needs a `noise` block with trajectory
@@ -251,7 +251,7 @@ they cannot override the simulator or specify their own launch profiles.
 | `density_matrix_overlap` | `other_circuit` | `Tr(rho sigma)` of two mixed-state preparations, as `overlap` |
 | `fidelity_with_statevector` | `target_statevector` | `<psi|rho|psi> / Tr(rho)` against a normalized pure target, as `fidelity` |
 | `mirror_fidelity` | optional `observables` | Fidelity of the preparation followed by its inverse; with observables, their expectations on that mirror state |
-| `noisy_fidelity` | `noise` (any mode but `analytical`) | Ideal-versus-noisy fidelity `<psi|rho|psi>` across realizations; exact on DM/MPO, and on the QCSim `pauli_propagator` up to 24 qubits |
+| `noisy_fidelity` | `noise` (any mode but `analytical`) | Ideal-versus-noisy fidelity `<psi|rho|psi>` across realizations; exact on DM/MPO, and on the QCSim (up to 24 qubits) and current GPU `pauli_propagator` |
 | `incremental_evolve` | `step_circuit`, ordered `steps`, `observables` | Prepare once, advance to each step, observe without reset |
 | `checkpoint_batch` | `suffixes`, `execution.shots` | Save the prefix, restore for each suffix/shot; noise applies to suffixes, and with `noise.prefix` to the prefix too |
 | `batch` | `requests` | Independent native requests in one worker; validate all members first |
@@ -352,9 +352,9 @@ When the evolution can draw a branch, `execution_metadata` reports
 `false`, `0`, and `"deterministic"`, respectively.
 The evolution takes explicit channel instructions and rejects a top-level noise model.
 
-`noisy_prob` accepts circuit channels and a noise model. QCSim and Aer statevector
-and MPS, their composite statevectors, and QCSim path integral average basis probabilities
-over independent trajectories (100 by default). Density matrices, MPOs, and the QCSim
+`noisy_prob` accepts circuit channels and a noise model. QCSim, Aer and current GPU statevector
+and MPS, QCSim and Aer composite statevectors, and QCSim path integral average basis probabilities
+over independent trajectories (100 by default). Density matrices, MPOs, and the QCSim or GPU
 Pauli propagator apply ensemble channels directly. Coherent disorder still needs
 independent realizations. `noise.evaluation` selects automatic, exact, or trajectory
 evaluation using the same spellings as `estimate`.
@@ -377,7 +377,11 @@ The same calculation is available in C++ as `MaestroExecution::NoisyStateProbabi
 from `Execution/NoisyEstimation.h`. On a live simulator, `ISimulator::ApplyQuantumChannel`
 and the C ABI's `MaestroApplyKrausChannel` use the backend's channel semantics.
 `MaestroSamplesQuantumChannels` identifies trajectory backends and
-`MaestroSupportsQuantumChannels` identifies ensemble backends.
+`MaestroSupportsQuantumChannels` identifies ensemble backends. On GPU these
+runtime capabilities depend on the loaded plugin. Current GPU Pauli propagators
+record adjoint one- and two-site channels and unrecorded resets directly.
+Their subset probabilities use the requested qubit order, with the first
+qubit as the low bit. Truncation settings can still approximate observables.
 
 Each `checkpoint_batch` suffix shot starts with the saved quantum state and
 the classical bits written by measurements that ran in the prefix. An end
@@ -389,7 +393,7 @@ these bits without changing the checkpoint for any other suffix or shot.
 Other state queries remove terminal measurements and reject mid-circuit measurements.
 With a top-level noise model they default to a single exact realization.
 For `state_probability` and `probabilities`, automatic evaluation selects exact channels
-on ensemble backends, including relaxation on the QCSim Pauli propagator.
+on ensemble backends, including relaxation on the QCSim or GPU Pauli propagator.
 On a fixed channel-sampling backend, set both `noise.evaluation: "trajectories"` and
 `noise.realizations: 1` to read one externally noisy state using `state_probability`,
 `probabilities`, `amplitudes`, `statevector`, or a supported `diagnostics` query.
@@ -481,6 +485,55 @@ methods also support `trim` and `recanonicalize`. An MPS reports no diagnostics
 by default. With explicit sampled channels, the QCSim MPS
 `operator_expectation` reads one trajectory and reports
 `execution_metadata.stochastic_execution` when it draws a branch.
+
+### Tensor settings and statistics across APIs
+
+Python and C++ `SimulatorConfig`, native `simulator.options`, the legacy
+`SimpleExecute` and `SimpleEstimate` JSON configuration, and the low-level
+`ConfigureSimulator` string setter accept the same tensor and tile option
+names. Use JSON booleans and integers in requests and the corresponding
+text in string setters. A value of zero or false is explicit. With automatic
+selection every candidate must support each specified tuning option.
+Leave a setting unset to restore its default on a reused execution handle.
+
+Use the `tensor_statistics` diagnostic on QCSim or GPU MPS and MPO.
+After incremental operations, read the same values with
+`simulator.tensor_statistics()` in Python, `GetTensorStatistics()` in C++
+or `MaestroGetTensorStatistics(sim, &stats)` in C. The C function takes a
+`MaestroTensorStatistics` output and returns 1 for success. Check its
+`has*` flags and `observingCuts` before using optional fields. Python and
+JSON omit unavailable fields. The historical peak appears as `peak_bond`
+when available, corresponding to C++ `GetCurrentMaxBondDimension()` and
+the C fields `hasPeakBond` and `peakBond`.
+
+Depending on backend support it returns `squared_norm` (raw MPS contraction),
+`cache_usage_bytes` (QCSim MPS), `sampling_excursion` (MPO) and
+`last_svd_algorithm` (GPU, -1 before a split, 0 to 3 for GESVD, J, P and R,
+4 for Jacobi and 5 for Gram). Explicit GESVD disables automatic Jacobi and
+Gram selection. Leave the solver unset to use plugin defaults.
+
+For GPU statevector and density matrix, `gpu_tile_qubits` controls the minimum
+register width for tiled execution. Omitting it disables tiles on double-precision
+statevectors and keeps the plugin default elsewhere. Set `-1` to select the
+plugin default explicitly or `0` to disable tiles. Gate batching remains enabled
+when eligible. An explicit setting requires a plugin with the matching setter.
+
+The `batched_gates` counter reports gates submitted in ordered tensor batches.
+To allow batching, enable gate fusion and set `tensor_track_peak_bond` to false.
+This omits the historical peak report. The low-level
+`GetCurrentMaxBondDimension()` returns zero to mean unavailable while tracking
+is off. For QCSim MPS also enable
+`mps_stage_independent_gates`. Routing windows, cut observers, reproducible
+trajectories and external immediate-backend observers keep scalar execution.
+Nonadjacent gates and swaps finish the current batch before they run.
+
+Set `tensor_cut_statistics` to collect `cuts`, `truncated_cuts` (known rank
+above retained rank), `incomplete_cuts`, `sum_discarded_weight` and
+`max_discarded_weight`. These summarize executed splits since initialization,
+including routing. Partial solvers can omit rank or weight. The sum uses
+available fractions and does not estimate circuit infidelity. Collection
+can disable optimized splits and staging. Python simulator handles expose
+the same report through `tensor_statistics()`.
 
 ## Batched Pauli expectations
 
@@ -588,10 +641,22 @@ these gates in source order and rejects `true`.
 | `trajectory_policy` | `trajectory_policy` | `block_v1` or `shot_v1` (default) | QCSim statevector, density matrix, path integral; opt-in for stabilizer, extended stabilizer, MPS and MPO |
 | `trajectory_max_memory_mb` | `trajectory_max_memory_mb` | positive_integer | QCSim statevector, density matrix, stabilizer, MPS and MPO; Qiskit Aer statevector and MPS |
 | `counts_policy` | `` | `auto` (default), `legacy`, `frame_v1` or `multinomial_v1` | all (specialized samplers run on QCSim) |
-| `terminal_channel_policy` | `` | `auto` (default) or `trajectories` | QCSim and Aer statevectors, including composite statevectors |
+| `terminal_channel_policy` | `` | `auto` (default) or `trajectories` | QCSim, Aer and current GPU statevectors, including CPU composite statevectors |
 | `mpo_kraus_completeness_check` | `matrix_product_operator_kraus_completeness_check` | string | mpo |
 | `mpo_restore_trace_after_truncation` | `matrix_product_operator_restore_trace_after_truncation` | boolean | mpo |
 | `mpo_hermitize_after_truncation` | `matrix_product_operator_hermitize_after_truncation` | boolean | mpo |
+| `keep_nonzero_singular_values` | `keep_nonzero_singular_values` | boolean | native_routing |
+| `tensor_cut_statistics` | `tensor_cut_statistics` | boolean | native_routing |
+| `mps_use_gram_split` | `mps_use_gram_split` | boolean | native_mps |
+| `mps_environment_cache_bytes` | `mps_environment_cache_bytes` | integer | native_mps |
+| `mpo_sparse_sampling` | `mpo_sparse_sampling` | boolean | cpu_mpo |
+| `mps_prefix_sampling` | `mps_prefix_sampling` | boolean | gpu_mps |
+| `mps_shot_major_sampling` | `mps_shot_major_sampling` | boolean | gpu_mps |
+| `jacobi_svd_limit` | `jacobi_svd_limit` | integer | gpu_chain |
+| `gpu_tile_qubits` | `gpu_tile_qubits` | integer | gpu_dense |
+| `tensor_pair_routing` | `tensor_pair_routing` | string | native_routing |
+| `tensor_track_peak_bond` | `tensor_track_peak_bond` | boolean | native_routing |
+| `mps_stage_independent_gates` | `mps_stage_independent_gates` | boolean | cpu_mps |
 | `mps_svd_solver` | `` | string | gpu_mps |
 | `mpo_svd_solver` | `` | string | gpu_mpo |
 | `tensor_network_svd_solver` | `` | string | gpu_tn |
@@ -764,7 +829,7 @@ for every approximate method; disable optimization when making such comparisons.
 
 `evaluation:"auto"` uses exact channels on density-matrix/MPO methods and sampled
 realizations on pure-state methods. `exact` requires a mixed-state method or the
-QCSim `pauli_propagator`; `trajectories` runs sampled realizations.
+QCSim or current GPU `pauli_propagator`. The `trajectories` option runs sampled realizations.
 
 On channel-sampling `statevector`, `matrix_product_state` and QCSim `path_integral` those are trajectories of the
 channels themselves. A realization draws what needs no state (Pauli and
@@ -801,7 +866,7 @@ on different qubits commute, so the circuit is the same; on
 `matrix_product_state` a seeded trajectory depends on that order. Circuits that
 need routing run as listed, and the layout and swap planning are unaffected.
 
-The QCSim `pauli_propagator` holds no density matrix. It applies the adjoint of
+The QCSim or current GPU `pauli_propagator` holds no density matrix. It applies the adjoint of
 each channel to the observable it propagates, so one execution gives the exact
 ensemble average, probabilities and samples, and an unrecorded reset is a
 deterministic operation. It holds no amplitudes either: `amplitudes`,
@@ -857,7 +922,7 @@ circuits draw such relaxation (a gate, or for idle noise a positive delay, on th
 qubit; a zero duration is the identity and is not clamped). Execution emits one
 warning listing the affected qubits to stderr, which the local server retains in
 task logs; validation alone does not emit it. Exact density-matrix/MPO execution keeps
-the calibrated T2, as does `evaluation:"exact"` on the QCSim `pauli_propagator`. Unphysical `T2 > 2*T1`, and channels
+the calibrated T2, as does `evaluation:"exact"` on the QCSim or current GPU `pauli_propagator`. Unphysical `T2 > 2*T1`, and channels
 that need the state on a method that neither holds nor samples them, remain errors.
 
 An explicit simulator seed (`execution.seed` or `simulator.options.seed`,
@@ -884,7 +949,7 @@ seed through their communicator; validation alone does not generate a seed or
 require MPI initialization.
 `noise.prefix: true` (`checkpoint_batch` only) also applies the noise to the saved
 prefix, once, as exact channels; it requires deterministic exact evaluation
-(`density_matrix`, `matrix_product_operator` or the QCSim `pauli_propagator`,
+(`density_matrix`, `matrix_product_operator` or the QCSim or current GPU `pauli_propagator`,
 without coherent or correlated noise; relaxation on the `pauli_propagator` needs
 `evaluation:"exact"`) and reports `noise_scope: "prefix_and_suffix"` instead of
 `"suffix_only_ideal_prefix"`. The prefix draws from its own generator, so the
@@ -896,16 +961,23 @@ exact-channel evolution. Sampled noise or residual coherent/OU/1/f disturbances
 use 64 for execution and 100 for estimation/fidelity. Explicit positive counts
 are honored. `noise.requested_realizations`, `realizations_policy`,
 `stochastic_noise`, and `stochastic_execution` distinguish the request from the
-work performed; finite disturbance sampling is reported even with exact channels.
-Execute divides
-its total shots between realizations; estimator standard errors describe variation
-between realizations, not hardware shot error. Multi-shot reuse stays within each
-injected realization. Injected Pauli/coherent errors remain fixed for that
+work performed. Finite disturbance sampling is reported even with exact channels.
+
+For deterministic exact channels on the GPU Pauli propagator, `noise.realizations`
+reports the logical schedule. Maestro evaluates identical realizations together.
+All shots still draw their own measurement and readout outcomes. For these runs
+an explicit count now uses the same sampling stream as one realization, so seeded
+results can differ from earlier versions. Sampled disturbances and recorded
+mid-circuit branches retain separate batches.
+
+Execute divides its total shots between realizations. Estimator standard errors
+describe variation between realizations. Multi-shot reuse stays within each
+distinct injected realization. Injected Pauli/coherent errors remain fixed for that
 realization. Measurement outcomes and readout flips remain per-shot operations;
 DM/MPO resets are deterministic channels and run once when no recorded
 measurement branch intervenes. Exact channels evolve the density matrix/MPO before
 sampling, including fixed CPU MPO and eligible checkpoint suffixes. Terminal
-checkpoint suffixes are also sampled from one prepared state on the QCSim
+checkpoint suffixes are also sampled from one prepared state on the QCSim or current GPU
 `pauli_propagator`, resets included (it replays every shot under `counts_policy:
 "legacy"`), and on QCSim statevector, stabilizer and MPS backends; a suffix reset on
 those pure-state backends still runs per shot, since the saved state may be entangled. Each checkpoint result reports its
@@ -929,7 +1001,7 @@ estimate with one explicit realization returns `null` standard errors rather tha
 claiming zero uncertainty; `noisy_fidelity` with one sampled realization likewise
 returns a `null` `standard_error`. Distributed-GPU estimates follow the same rules.
 
-On QCSim and Aer statevectors, including their composite variants, Maestro
+On QCSim, Aer and current GPU statevectors, including CPU composite variants, Maestro
 can average a final channel exactly on each incoming trajectory. A channel
 can be final on its qubits even when gates on other qubits follow it.
 Estimates that use this optimization report `execution_metadata.terminal_channels_averaged`.
@@ -1095,7 +1167,7 @@ optimization; the local count sampler checks its cost for each batch.
 `auto` (the default) uses noisy-Clifford reference frames for eligible requests
 that the ordinary executor could itself run on the stabilizer simulator, with or without a seed.
 Requests can also use adaptive histograms on supported backends. `legacy` selects
-the ordinary executor explicitly. On the QCSim `pauli_propagator`, `checkpoint_batch`
+the ordinary executor explicitly. On the QCSim or current GPU `pauli_propagator`, `checkpoint_batch`
 suffixes sample their terminal measurements from the saved prefix; `legacy`
 replays every shot there instead (readout errors are then drawn shot by shot).
 It does not guarantee output from older releases. `frame_v1` requests frames, including for
@@ -1409,6 +1481,12 @@ lists its modes and configurations, including the exact mixed-state ones.
 `automatic_selection` states the rules for `candidates`, and `sampling_strategies`
 the `sampling_strategy` values results may report.
 
+Discovery does not load the GPU library. For GPU methods listed under
+`noise.gpu_plugin_requirements`, channel support depends on the named
+plugin `symbols`. Check the listed C `probe` on a simulator handle or use
+`SamplesQuantumChannels()` or `SupportsQuantumChannels()` in Python or C++.
+Request validation checks the installed plugin before selecting those paths.
+
 `diagnostics` lists names and `supported_configurations` backend/method pairs.
 Each option also lists `supported_configurations`, and where applicable `enum`,
 `minimum` and `maximum`. Conditional `exceptions` override general bounds (MPO
@@ -1509,24 +1587,30 @@ committing the label exchange and restores unit trace. On the GPU, MPS
 renormalization resets the estimates to native bond dimensions. The GPU
 MPO backend rejects `2 × SWAP` under its default Kraus completeness check.
 
-`mps_routing_virtual_bonds` defaults to `false`. Setting it to `true` enables
+`mps_routing_virtual_bonds` defaults to automatic selection. Setting it to `true` enables
 bounded estimates above the physical bond cap for initial layout and lookahead
 routing. It does not change the simulator's physical bond limit. Online history
 requires optimized swapping, positive lookahead, and room above the physical cap.
 The virtual limit is at most four times that cap and never exceeds the exact
 central-cut rank. This allows two additional rank doublings without tying the
 heuristic's strength to register size.
-On the QCSim chains, a circuit that holds measurements or resets uses these
-estimates without the option, and its routing model lowers the bond estimates
-at the measured and reset qubits. `mps_routing_virtual_bonds=false` or
-`mps_routing_legacy_cap=true` turns this off. When the circuit measures or
+On QCSim chains, a circuit with measurements or resets uses these estimates
+automatically. The routing model lowers bond estimates at the measured and
+reset qubits. When the circuit measures or
 resets before its end, qubits that no entangling operation has acted on yet
 (idle sites of a sparse register, ancillas before their first gate) are routed
 as the product states they are, and a searched MPS layout replaces index order
-only at a predicted gain of 2 or more. GPU routing does not model measurements
-and resets. A GPU chain applies a controlled gate without routing when its
-control is an isolated computational-basis state; the estimates recorded so
-far carry over such a gate unchanged.
+only at a predicted gain of 2 or more.
+
+On GPU chains, automatic initial placement uses the physical cap. Lookahead
+enables virtual bonds when a measurement or a reset of a potentially entangled
+site precedes another multi-site operation. Terminal readout alone leaves
+the physical cost model in place. A GPU chain can apply a controlled gate
+without routing when its control is an isolated computational-basis state.
+The estimates carry over that gate unchanged.
+
+On both backends, `mps_routing_virtual_bonds=false` or
+`mps_routing_legacy_cap=true` disables automatic virtual bonds.
 
 For an estimated dimension `d` and physical cap `c`, the routing score is
 `min(d,c)^3 * (1 + weight * max(0,d/c - 1))`. The first term models capped
