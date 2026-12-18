@@ -134,7 +134,12 @@ inline json::object OptionCapability(const Option &option)
         result["default"] = "auto";
     if (name == "optimize_circuit")
         result["default"] = true;
-    if (type == "integer" || type == "nonnegative")
+    if (name == "gpu_tile_qubits" || name == "jacobi_svd_limit")
+    {
+        result["minimum"] = -1;
+        result["maximum"] = name == "jacobi_svd_limit" ? 256 : INT_MAX;
+    }
+    else if (type == "integer" || type == "nonnegative")
         result["minimum"] = 0;
     else if (type == "positive_integer")
         result["minimum"] = 1;

@@ -4,6 +4,7 @@
 #include "NativeTestSuites.h"
 #include <algorithm>
 #include <boost/json.hpp>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -1059,6 +1060,28 @@ void TestGlobalPhaseQueries()
     checkPhase(Call(request).at("inner_product"), -1.);
 }
 
+static void TestGpuTuningBounds(const j::object &caps)
+{
+    const auto &options = caps.at("options").as_array();
+    const auto check = [&](const char *name, const char *method, int64_t maximum) {
+        const auto option = std::find_if(options.begin(), options.end(), [&](const auto &entry) { return entry.at("name") == name; });
+        Check(option != options.end(), "Missing GPU tuning option");
+        Check(option->at("minimum") == -1 && option->at("maximum") == maximum, "Incorrect GPU tuning bounds");
+
+        auto request = Request("execute", 1, "measure q -> c;", method);
+        auto &simulator = request.at("simulator").as_object();
+        simulator["backend"] = "gpu";
+        const int64_t values[] = {-2, -1, 0, maximum, maximum + 1};
+        for (const auto value : values)
+        {
+            simulator["options"] = j::object{{name, value}};
+            Call(request, value >= -1 && value <= maximum, true);
+        }
+    };
+    check("gpu_tile_qubits", "statevector", INT_MAX);
+    check("jacobi_svd_limit", "matrix_product_state", 256);
+}
+
 int RunMaestroRequestTests()
 try
 {
@@ -1074,6 +1097,7 @@ try
     Check(capabilities != nullptr, "Missing capabilities");
     auto caps = j::parse(capabilities).as_object();
     FreeResult(capabilities);
+    TestGpuTuningBounds(caps);
     TestBatchEstimateRequests(caps);
     Check(caps.at("build").at("version").is_string(), "Missing build version");
     Check(caps.at("build").at("source_revision").is_string(), "Missing build revision");
