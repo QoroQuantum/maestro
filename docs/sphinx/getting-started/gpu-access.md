@@ -77,31 +77,40 @@ macOS or Windows; on Windows, use WSL2 with Ubuntu.
 | OS | Linux on x86-64, Ubuntu 22.04 or newer recommended, or WSL2 |
 | GPU | NVIDIA, Ampere (A100) or newer recommended; 8 GB of memory at minimum, 40 GB or more for large circuits |
 | Driver and CUDA Toolkit | Compatible with CUDA 13.0 or newer; check with `nvidia-smi` |
-| cuQuantum | 26.01 |
+| cuTENSOR | 2.9.0 |
+| cuQuantum SDK | 26.12.0, including cuPauliProp 0.6.0 |
 
-The easiest way to get cuQuantum is Conda:
+Use the native libraries matched to your GPU bundle. The current build uses
+cuPauliProp 0.6.0, which changed the binary interface while keeping the same
+library name. If you have an older bundle, follow its installation guide.
+
+On Ubuntu, install [cuTENSOR](https://developer.nvidia.com/cutensor-2-9-0-download-archive)
+before [cuQuantum](https://developer.nvidia.com/cuQuantum-downloads). With CUDA 13,
+enable both repositories and install `cutensor-cuda-13` and `cuquantum-cuda-13`.
+Alternatively, install both libraries in a dedicated Conda environment.
 
 ```bash
 conda create -n maestro_env python=3.11 -y
 conda activate maestro_env
-conda install -c conda-forge cuquantum openmpi -y
+conda install -c conda-forge -c nvidia cuda-version=13.0 cuquantum=26.12.0.14 cutensor=2.9.0.5
 pip install qoro-maestro
 ```
 
-The GPU release bundle, `maestro-gpu-simulators-linux-x64-v*`, contains the
-plugin, `libmaestro_gpu_simulators.so`, and a `setup_gpu.sh` script that
-automates these steps. Copy the library next to Conda's other libraries, point
-the environment at CUDA and cuQuantum, and set the licence key Qoro gave you:
+The release bundle's `setup_gpu.sh` automates the Conda installation. To finish
+manually, run `ldd --version` and choose the matching plugin from the bundle.
+Use `glibc-2.35` on Ubuntu 22.04 and 24.04, or `glibc-2.28` on systems with
+glibc 2.28–2.34. Set the licence key Qoro gave you.
 
 ```bash
-cp libmaestro_gpu_simulators.so $CONDA_PREFIX/lib/
-export CUQUANTUM_ROOT=$CONDA_PREFIX
-export CUDA_HOME=/usr/local/cuda-13.0
-export LD_LIBRARY_PATH=$CUDA_HOME/lib64:$CONDA_PREFIX/lib:$LD_LIBRARY_PATH
+cp glibc-2.35/libmaestro_gpu_simulators.so "$CONDA_PREFIX/lib/"
+export CUQUANTUM_ROOT="$CONDA_PREFIX" CUTENSOR_ROOT="$CONDA_PREFIX"
+export CUDA_HOME=/usr/local/cuda
+export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:$CUDA_HOME/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export MAESTRO_LICENSE_KEY="XXXX-XXXX-XXXX-XXXX"
 ```
 
-Add the `export` lines to `~/.bashrc` to keep them across sessions. Maestro
+Set these variables after activating the Conda environment so its libraries
+take precedence over other SDK installations. Maestro
 activates the licence when it loads the plugin. The first activation needs an
 internet connection, and the licence is then cached on that machine. By default,
 it keeps working offline for 30 days before it needs a brief online check.
