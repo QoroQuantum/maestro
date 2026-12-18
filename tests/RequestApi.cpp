@@ -1062,11 +1062,17 @@ void TestGlobalPhaseQueries()
 
 static void TestGpuTuningBounds(const j::object &caps)
 {
+    const auto &backends = caps.at("backends").as_array();
+    const bool hasGpu = std::any_of(backends.begin(), backends.end(), [](const auto &backend) { return backend.at("name") == "gpu"; });
     const auto &options = caps.at("options").as_array();
     const auto check = [&](const char *name, const char *method, int64_t maximum) {
         const auto option = std::find_if(options.begin(), options.end(), [&](const auto &entry) { return entry.at("name") == name; });
         Check(option != options.end(), "Missing GPU tuning option");
         Check(option->at("minimum") == -1 && option->at("maximum") == maximum, "Incorrect GPU tuning bounds");
+
+        // The catalog lists all options, but validation requires a compiled backend.
+        if (!hasGpu)
+            return;
 
         auto request = Request("execute", 1, "measure q -> c;", method);
         auto &simulator = request.at("simulator").as_object();
