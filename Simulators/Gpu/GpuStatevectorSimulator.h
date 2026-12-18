@@ -219,9 +219,8 @@ class GpuStatevectorSimulator : public GpuDenseSimulator
 
     std::vector<bool> CollapseSites(const Types::qubits_vector &qubits)
     {
-        return Collapse<int>(qubits, [&](auto &sites, auto &bits) {
-            return state->MeasureQubitsCollapse(sites.data(), bits.data(), static_cast<int>(sites.size()));
-        });
+        return Collapse<int>(qubits,
+                             [&](auto &sites, auto &bits) { return state->MeasureQubitsCollapse(sites.data(), bits.data(), static_cast<int>(sites.size())); });
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
@@ -264,8 +263,8 @@ class GpuStatevectorSimulator : public GpuDenseSimulator
         const auto sites = LocalSites(qubits);
         const auto dim = Eigen::Index{1} << sites.size();
         Eigen::MatrixXcd density(dim, dim);
-        RequireGateSuccess(DenseApi().Call(&GpuApi::StateVectorLocalDensityMatrix, sites.size(), sites.data(),
-                                           reinterpret_cast<double *>(density.data())), "local density matrix");
+        RequireGateSuccess(DenseApi().Call(&GpuApi::StateVectorLocalDensityMatrix, sites.size(), sites.data(), reinterpret_cast<double *>(density.data())),
+                           "local density matrix");
         return density;
     }
 
@@ -276,8 +275,9 @@ class GpuStatevectorSimulator : public GpuDenseSimulator
         if (matrix.rows() != dim || matrix.cols() != dim || !matrix.allFinite())
             throw std::invalid_argument("Invalid GPU statevector local map");
         double norm = 0.;
-        RequireGateSuccess(DenseApi().Call(&GpuApi::StateVectorApplyLocalMapNorm, sites.size(), sites.data(),
-                                           reinterpret_cast<const double *>(matrix.data()), &norm), "local map");
+        RequireGateSuccess(
+            DenseApi().Call(&GpuApi::StateVectorApplyLocalMapNorm, sites.size(), sites.data(), reinterpret_cast<const double *>(matrix.data()), &norm),
+            "local map");
         NotifyObservers(qubits);
         return norm;
     }

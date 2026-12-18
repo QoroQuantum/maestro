@@ -225,9 +225,7 @@ class GpuTensorNetworkSimulator : public ImmediateGpuSimulator
 
     std::vector<bool> CollapseSites(const Types::qubits_vector &qubits)
     {
-        return Collapse<unsigned int>(qubits, [&](auto &sites, auto &bits) {
-            return tn->MeasureQubits(sites.size(), sites.data(), bits.data());
-        });
+        return Collapse<unsigned int>(qubits, [&](auto &sites, auto &bits) { return tn->MeasureQubits(sites.size(), sites.data(), bits.data()); });
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override

@@ -203,30 +203,31 @@ void bind_simulator(nb::module_ &m)
              nb::call_guard<nb::gil_scoped_release>())
         .def("apply_operator", &Simulators::ISimulator::ApplyOperator, "qubits"_a, "matrix"_a, "normalize"_a = false)
         .def("move_at_beginning_of_chain", &Simulators::ISimulator::MoveAtBeginningOfChain, "qubits"_a)
-        .def("tensor_statistics", [](const Simulators::ISimulator &sim) {
-            const auto stats = sim.GetTensorStatistics();
-            nb::dict result;
-            result["batched_gates"] = stats.batchedGates;
-            if (const auto peak = sim.GetCurrentMaxBondDimension())
-                result["peak_bond"] = peak;
-            if (stats.squaredNorm)
-                result["squared_norm"] = *stats.squaredNorm;
-            if (stats.samplingExcursion)
-                result["sampling_excursion"] = *stats.samplingExcursion;
-            if (stats.cacheUsageBytes)
-                result["cache_usage_bytes"] = *stats.cacheUsageBytes;
-            if (stats.lastSvdAlgorithm)
-                result["last_svd_algorithm"] = *stats.lastSvdAlgorithm;
-            if (stats.observingCuts)
-            {
-                result["cuts"] = stats.cuts;
-                result["truncated_cuts"] = stats.truncatedCuts;
-                result["incomplete_cuts"] = stats.incompleteCuts;
-                result["sum_discarded_weight"] = stats.sumDiscardedWeight;
-                result["max_discarded_weight"] = stats.maxDiscardedWeight;
-            }
-            return result;
-        })
+        .def("tensor_statistics",
+             [](const Simulators::ISimulator &sim) {
+                 const auto stats = sim.GetTensorStatistics();
+                 nb::dict result;
+                 result["batched_gates"] = stats.batchedGates;
+                 if (const auto peak = sim.GetCurrentMaxBondDimension())
+                     result["peak_bond"] = peak;
+                 if (stats.squaredNorm)
+                     result["squared_norm"] = *stats.squaredNorm;
+                 if (stats.samplingExcursion)
+                     result["sampling_excursion"] = *stats.samplingExcursion;
+                 if (stats.cacheUsageBytes)
+                     result["cache_usage_bytes"] = *stats.cacheUsageBytes;
+                 if (stats.lastSvdAlgorithm)
+                     result["last_svd_algorithm"] = *stats.lastSvdAlgorithm;
+                 if (stats.observingCuts)
+                 {
+                     result["cuts"] = stats.cuts;
+                     result["truncated_cuts"] = stats.truncatedCuts;
+                     result["incomplete_cuts"] = stats.incompleteCuts;
+                     result["sum_discarded_weight"] = stats.sumDiscardedWeight;
+                     result["max_discarded_weight"] = stats.maxDiscardedWeight;
+                 }
+                 return result;
+             })
         .def("density_matrix_trace", &Simulators::ISimulator::DensityMatrixTrace)
         .def("density_matrix_purity", &Simulators::ISimulator::DensityMatrixPurity)
         .def("density_matrix_trace_of_square", &Simulators::ISimulator::DensityMatrixTraceOfSquare)

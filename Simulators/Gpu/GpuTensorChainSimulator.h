@@ -54,8 +54,9 @@ class GpuTensorChainSimulator : public TensorChainRouting<ImmediateGpuSimulator>
             RequireGateSuccess(api.Call(&GpuApi::MPSApplyTwoQubitMatrices, batch.size(), targets.data(), data.data()), "parallel MPS pairs");
         }
         else
-            RequireGateSuccess(api.Call(operatorChain ? &GpuApi::MPOApplyUnitaries : &GpuApi::MPSApplyUnitaries,
-                                        batch.size(), widths.data(), sites.data(), data.data()), "tensor unitary batch");
+            RequireGateSuccess(
+                api.Call(operatorChain ? &GpuApi::MPOApplyUnitaries : &GpuApi::MPSApplyUnitaries, batch.size(), widths.data(), sites.data(), data.data()),
+                "tensor unitary batch");
     }
 
     static void CutCallback(void *context, int32_t, int64_t, int64_t, int64_t rank, int64_t retained, double discarded, double, double) noexcept

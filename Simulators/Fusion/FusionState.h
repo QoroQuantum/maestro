@@ -19,8 +19,8 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
   public:
     explicit FusionState(std::shared_ptr<ISimulator> immediate)
         : immediate_(std::move(immediate)), batch_(dynamic_cast<BackendOperationBatch *>(immediate_.get())),
-          pairHints_(dynamic_cast<IPairRoutingHints *>(immediate_.get())),
-          localPairPolicy_(dynamic_cast<const ILocalFusionPairPolicy *>(immediate_.get())), cache_(3)
+          pairHints_(dynamic_cast<IPairRoutingHints *>(immediate_.get())), localPairPolicy_(dynamic_cast<const ILocalFusionPairPolicy *>(immediate_.get())),
+          cache_(3)
     {
         const auto seed = immediate_->GetConfiguration("sampling_seed");
         if (!seed.empty())
@@ -2053,6 +2053,7 @@ class FusionState : public ISimulator, public ICompletedFusionWindow
     struct PairHint
     {
         IPairRoutingHints *owner = nullptr;
+
         ~PairHint()
         {
             if (owner)

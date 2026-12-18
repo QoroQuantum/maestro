@@ -16,7 +16,9 @@ using GpuApi = GpuLibrary::Extensions;
 class GpuExtensionView
 {
   public:
-    GpuExtensionView(const GpuDeviceContext &lib, void *obj) : api(lib->Optional()), obj(obj) {}
+    GpuExtensionView(const GpuDeviceContext &lib, void *obj) : api(lib->Optional()), obj(obj)
+    {
+    }
 
     template <class Fn> bool Has(Fn GpuApi::*entry) const
     {

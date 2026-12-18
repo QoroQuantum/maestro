@@ -61,7 +61,8 @@ class GpuDenseSimulator : public ImmediateGpuSimulator, public MatrixOperationBa
         const auto api = DenseApi();
         const int count = static_cast<int>(batch.size());
         RequireGateSuccess(density ? api.Call(&GpuApi::DMApplyOperations, count, kinds.data(), widths.data(), sites.data(), data.data())
-                                   : api.Call(&GpuApi::StateVectorApplyMatrices, count, widths.data(), sites.data(), data.data()), "operation batch");
+                                   : api.Call(&GpuApi::StateVectorApplyMatrices, count, widths.data(), sites.data(), data.data()),
+                           "operation batch");
     }
 };
 } // namespace Simulators::Private

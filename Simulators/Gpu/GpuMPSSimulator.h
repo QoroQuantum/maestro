@@ -216,7 +216,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
             {
                 trackPeakBond = RoutingConfig::ParseFlag(value);
                 mps->InstallBondSummary(trackPeakBond ? &GpuTensorChainSimulator::BondSummaryCallback : nullptr,
-                                         trackPeakBond ? &GpuTensorChainSimulator::BondDimCallback : nullptr);
+                                        trackPeakBond ? &GpuTensorChainSimulator::BondDimCallback : nullptr);
             }
             else if (setting == "jacobi_svd_limit" || setting == "mps_use_gram_split")
                 ConfigureSplits(api, true);
@@ -504,8 +504,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     bool SamplesQuantumChannels() const override
     {
-        return mps ? mps->Extensions().Has(&GpuApi::MPSApplyKrausTrajectory)
-                     : GpuLibrary::GetInstance()->Optional().MPSApplyKrausTrajectory != nullptr;
+        return mps ? mps->Extensions().Has(&GpuApi::MPSApplyKrausTrajectory) : GpuLibrary::GetInstance()->Optional().MPSApplyKrausTrajectory != nullptr;
     }
 
     void ApplyQuantumChannel(const Types::qubits_vector &targets, const QuantumChannel &channel) override
@@ -751,8 +750,8 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
 
     // Only legacy plugins need a clone to check singular filters and a
     // canonicalization sweep afterwards. Accumulate rounding drift separately.
-    template <class Matrix, class Apply, class Leaves> void ApplyKeepingNorm(const Matrix &gate, std::initializer_list<int> sites,
-                                                                                  const Apply &apply, const char *failure, const Leaves &leaves)
+    template <class Matrix, class Apply, class Leaves>
+    void ApplyKeepingNorm(const Matrix &gate, std::initializer_list<int> sites, const Apply &apply, const char *failure, const Leaves &leaves)
     {
         static constexpr char noState[] = "The matrix of the generic gate leaves no state: a matrix product state cannot hold a state of zero norm";
         const double deviation = NormDeviation(gate);
@@ -761,8 +760,7 @@ class GpuMPSSimulator : public GpuTensorChainSimulator, public ILocalFusionPairP
         {
             // Column major, unlike the legacy gate entry points. The plugin
             // checks the selected branch and commits it atomically.
-            if (!api.Call(&GpuApi::MPSApplyOperatorAndNormalize, static_cast<int>(sites.size()), sites.begin(),
-                          reinterpret_cast<const double *>(gate.data())))
+            if (!api.Call(&GpuApi::MPSApplyOperatorAndNormalize, static_cast<int>(sites.size()), sites.begin(), reinterpret_cast<const double *>(gate.data())))
                 throw std::runtime_error(noState);
             InvalidateDummyHistory();
             normDeviation = 0.;

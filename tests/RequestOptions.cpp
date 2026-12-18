@@ -917,9 +917,7 @@ void TestFusionPublicInterfaces()
         char *supported = estimate ? SimpleEstimate(handle, circuit, "ZI", releaseOn) : SimpleExecute(handle, circuit, releaseOn);
         Check(supported != nullptr, "Legacy tensor-chain candidate rejected branch release");
         FreeResult(supported);
-        auto tune = [&](const char *options) {
-            return estimate ? SimpleEstimate(handle, circuit, "ZI", options) : SimpleExecute(handle, circuit, options);
-        };
+        auto tune = [&](const char *options) { return estimate ? SimpleEstimate(handle, circuit, "ZI", options) : SimpleExecute(handle, circuit, options); };
         const char *settings = R"({"tensor_cut_statistics":true,"mps_environment_cache_bytes":0,"tensor_pair_routing":"bond_cost"})";
         char *tuned = tune(settings);
         Check(tuned != nullptr, "Legacy tuning rejected an MPS candidate");

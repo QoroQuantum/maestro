@@ -688,7 +688,8 @@ void CheckChannels(const CircuitPtr &circuit, const SimulatorConfig &config, con
         const auto channel = std::static_pointer_cast<Circuits::QuantumChannelOperation<>>(op);
         Supported(noise::has_sampled_form(channel->GetChannel()),
                   "Channel instructions that need the state (amplitude damping, relaxation with T2 > T1, Kraus maps) require density_matrix, "
-                  "MPO or a channel-capable pauli_propagator, with exact evaluation, or statevector, matrix_product_state or QCSim path_integral, which sample them in "
+                  "MPO or a channel-capable pauli_propagator, with exact evaluation, or statevector, matrix_product_state or QCSim path_integral, which sample "
+                  "them in "
                   "execute, estimate, noisy_fidelity, checkpoint suffixes and queries of one state; other backends sample only channels whose "
                   "branches need no state");
         Supported(sampled, "Channel instructions on this backend require a noise block with trajectory evaluation; "

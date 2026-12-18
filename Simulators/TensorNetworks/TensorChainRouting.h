@@ -1,6 +1,6 @@
 #pragma once
-#include "MPSDummySimulator.h"
 #include "../Fusion/MatrixOperationBatch.h"
+#include "MPSDummySimulator.h"
 #include "RoutingConfig.h"
 #include "TensorFactors.h"
 #include <cmath>

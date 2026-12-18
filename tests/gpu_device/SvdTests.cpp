@@ -195,8 +195,8 @@ int main(int argc, char **argv)
             // The legacy mock has no P/R API: existing use must remain valid, while
             // explicitly requesting a missing SVD API fails without a null call.
             const auto &optional = lib->Optional();
-            Require(!optional.MPSSetUseGramSplit && !optional.MPOApplySuperoperator && !optional.StateVectorApplyMatrices &&
-                        !optional.PauliPropAddKrausChannel, "legacy plugin advertised modern APIs");
+            Require(!optional.MPSSetUseGramSplit && !optional.MPOApplySuperoperator && !optional.StateVectorApplyMatrices && !optional.PauliPropAddKrausChannel,
+                    "legacy plugin advertised modern APIs");
             GpuDeviceContext context(lib);
             void *obj = context->CreateStateVector();
             Require(obj != nullptr, "mock state creation failed");

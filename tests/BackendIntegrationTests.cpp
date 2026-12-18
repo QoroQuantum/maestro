@@ -178,8 +178,7 @@ void MixedChannels(SimulatorType backend)
             Eigen::Matrix4cd flip = Eigen::Matrix4cd::Identity();
             flip.col(1).swap(flip.col(3));
             sim->ApplySuperoperator({2, 0}, QuantumChannel({flip}).Superoperator());
-            Check(std::abs(sim->Probability(5) - .375) < 1.e-5 && std::abs(sim->Probability(0) - .625) < 1.e-5,
-                  "mixed channel order or fusion");
+            Check(std::abs(sim->Probability(5) - .375) < 1.e-5 && std::abs(sim->Probability(0) - .625) < 1.e-5, "mixed channel order or fusion");
             bool rejected = false;
             try
             {

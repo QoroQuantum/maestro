@@ -276,7 +276,7 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
             {
                 trackPeakBond = RoutingConfig::ParseFlag(value);
                 mpo->InstallBondSummary(trackPeakBond ? &GpuTensorChainSimulator::BondSummaryCallback : nullptr,
-                                         trackPeakBond ? &GpuTensorChainSimulator::BondDimCallback : nullptr);
+                                        trackPeakBond ? &GpuTensorChainSimulator::BondDimCallback : nullptr);
             }
             else if (setting == "jacobi_svd_limit" || setting == "mps_use_gram_split")
                 ConfigureSplits(api, false);
@@ -441,7 +441,8 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
         // during the trace. Bulk subset sampling needs a separate GPU pass.
         // Keep the cheaper full-register replacement and larger-chain sweeps.
         constexpr size_t sequentialSubsetLimit = 6;
-        return Collapse<int>(qubits, [&](auto &sites, auto &bits) { return mpo->MeasureQubits(sites, bits); }, nrQubits <= sequentialSubsetLimit);
+        return Collapse<int>(
+            qubits, [&](auto &sites, auto &bits) { return mpo->MeasureQubits(sites, bits); }, nrQubits <= sequentialSubsetLimit);
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
@@ -480,8 +481,8 @@ class GpuMPOSimulator : public GpuTensorChainSimulator
         if (!SupportsSuperoperators())
             throw std::runtime_error("GPU superoperators require an initialized backend and an updated plugin");
         InvalidateDummyHistory();
-        RequireGateSuccess(mpo->Extensions().Call(&GpuApi::MPOApplySuperoperator, sites.size(), sites.data(),
-                                                       reinterpret_cast<const double *>(matrix.data())), "superoperator");
+        RequireGateSuccess(mpo->Extensions().Call(&GpuApi::MPOApplySuperoperator, sites.size(), sites.data(), reinterpret_cast<const double *>(matrix.data())),
+                           "superoperator");
         InvalidateDummyHistory();
         NotifyObservers(targets);
     }

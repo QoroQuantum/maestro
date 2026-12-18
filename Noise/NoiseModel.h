@@ -2307,10 +2307,11 @@ inline void append_sampled_channel_(std::shared_ptr<Circuits::Circuit<double>> &
     }
 
     if (!has_sampled_form(channel))
-        throw std::invalid_argument("Only channels whose branches are drawn without the state (Pauli channels, one-qubit unitary mixtures, "
-                                    "relaxation with T2 <= T1) can be sampled on this pure-state backend; use a density-matrix or MPO backend, "
-                                    "the QCSim or GPU Pauli propagator, or a backend that samples channels (the QCSim path integral, statevector and matrix product "
-                                    "state), for general Kraus channels");
+        throw std::invalid_argument(
+            "Only channels whose branches are drawn without the state (Pauli channels, one-qubit unitary mixtures, "
+            "relaxation with T2 <= T1) can be sampled on this pure-state backend; use a density-matrix or MPO backend, "
+            "the QCSim or GPU Pauli propagator, or a backend that samples channels (the QCSim path integral, statevector and matrix product "
+            "state), for general Kraus channels");
     const auto &factors = channel.GetFactors();
     Channel::ThermalMixture mixture;
     for (const auto &factor : factors)

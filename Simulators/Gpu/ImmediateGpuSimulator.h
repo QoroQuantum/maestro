@@ -112,8 +112,8 @@ class ImmediateGpuSimulator : public ISimulator
 
     // Draw once per source factor on the dedicated channel stream. Keeping
     // the original Kraus sets also preserves the unraveling of composed noise.
-    void ApplyTrajectory(GpuExtensionView api, decltype(GpuApi::MPSApplyKrausTrajectory) GpuApi::*entry,
-                         const Types::qubits_vector &targets, const QuantumChannel &channel)
+    void ApplyTrajectory(GpuExtensionView api, decltype(GpuApi::MPSApplyKrausTrajectory) GpuApi::*entry, const Types::qubits_vector &targets,
+                         const QuantumChannel &channel)
     {
         const auto sites = ChannelSites(targets, channel.GetNumberOfQubits());
         if (!api.Has(entry))
@@ -142,9 +142,15 @@ class ImmediateGpuSimulator : public ISimulator
                     for (int i = 0; i < width; ++i)
                         switch ((selected >> (2 * i)) & 3)
                         {
-                        case 1: ApplyX(local[i]); break;
-                        case 2: ApplyY(local[i]); break;
-                        case 3: ApplyZ(local[i]); break;
+                        case 1:
+                            ApplyX(local[i]);
+                            break;
+                        case 2:
+                            ApplyY(local[i]);
+                            break;
+                        case 3:
+                            ApplyZ(local[i]);
+                            break;
                         }
                 }
                 else

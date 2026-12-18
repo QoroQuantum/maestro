@@ -240,9 +240,7 @@ class GpuDensityMatrixSimulator : public GpuDenseSimulator
 
     std::vector<bool> CollapseSites(const Types::qubits_vector &qubits)
     {
-        return Collapse<int>(qubits, [&](auto &sites, auto &bits) {
-            return densityMatrix->MeasureQubits(sites, bits);
-        });
+        return Collapse<int>(qubits, [&](auto &sites, auto &bits) { return densityMatrix->MeasureQubits(sites, bits); });
     }
 
     std::vector<bool> MeasureMany(const Types::qubits_vector &qubits) override
@@ -283,16 +281,17 @@ class GpuDensityMatrixSimulator : public GpuDenseSimulator
             throw std::runtime_error("GPU superoperators require an initialized backend and an updated plugin");
         // FP32 tiles do not widen very small products as the scalar path
         // does. Leave those maps to the native single-operation kernel.
-        if (collecting && (densityMatrix->IsDoublePrecision() ||
-                           (matrix.cwiseAbs().maxCoeff() <= 2. && (matrix.array().abs() == 0. || matrix.array().abs() > 1.e-18).all())))
+        if (collecting &&
+            (densityMatrix->IsDoublePrecision() || (matrix.cwiseAbs().maxCoeff() <= 2. && (matrix.array().abs() == 0. || matrix.array().abs() > 1.e-18).all())))
         {
             operations.push_back({targets, matrix, true});
             NotifyObservers(targets);
             return;
         }
         FlushBatch();
-        RequireGateSuccess(densityMatrix->Extensions().Call(&GpuApi::DMApplySuperoperator, sites.size(), sites.data(),
-                                                       reinterpret_cast<const double *>(matrix.data())), "superoperator");
+        RequireGateSuccess(
+            densityMatrix->Extensions().Call(&GpuApi::DMApplySuperoperator, sites.size(), sites.data(), reinterpret_cast<const double *>(matrix.data())),
+            "superoperator");
         NotifyObservers(targets);
     }
 
@@ -527,8 +526,8 @@ class GpuDensityMatrixSimulator : public GpuDenseSimulator
         if (!densityMatrix || !densityMatrix->Extensions().Has(&GpuApi::DMApplyUnitary) || !(NormDeviation(gate) <= kNormDeviationTolerance))
             return ApplyQuantumChannel(targets, QuantumChannel({gate}));
         const auto sites = ChannelSites(targets, targets.size());
-        RequireGateSuccess(densityMatrix->Extensions().Call(&GpuApi::DMApplyUnitary, sites.size(), sites.data(),
-                                                           reinterpret_cast<const double *>(gate.data())), "unitary");
+        RequireGateSuccess(densityMatrix->Extensions().Call(&GpuApi::DMApplyUnitary, sites.size(), sites.data(), reinterpret_cast<const double *>(gate.data())),
+                           "unitary");
         NotifyObservers(targets);
     }
 

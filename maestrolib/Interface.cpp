@@ -349,8 +349,7 @@ static bool ConfigureLegacyTuning(Network::INetwork<> &network, const boost::jso
             }
             if (network.GetOptimizeSimulator() && !candidates.empty())
             {
-                if (!std::all_of(candidates.begin(), candidates.end(),
-                                 [&](const auto &pair) { return option.Applies(pair.first, pair.second); }))
+                if (!std::all_of(candidates.begin(), candidates.end(), [&](const auto &pair) { return option.Applies(pair.first, pair.second); }))
                     return false;
             }
             else if (!simulator || !option.Applies(simulator->GetType(), simulator->GetSimulationType()))

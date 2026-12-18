@@ -615,10 +615,10 @@ ShotRecords ExecuteNoisy(const RecordCircuitPtr &circuit, const noise::NoiseMode
     // The GPU executor already runs every trajectory on one device. Reuse its
     // prepared prefix and register just as native execute does. Keep candidate
     // selection and disjoint-cone planning on their own per-realization paths.
-    const bool gpu_channels = config.simulator_type == Simulators::SimulatorType::kGpuSim && policy.runtime_channels &&
-                              !HasCandidateList(config) && !config.enable_sampling_reduction;
-    const bool shared_execution = runtime_circuit && !direct_sessions &&
-                                  (gpu_channels || (RunsOnlyQCSim(config) && !(MaxRealizationBytes(config, budget_qubits) > 0)));
+    const bool gpu_channels = config.simulator_type == Simulators::SimulatorType::kGpuSim && policy.runtime_channels && !HasCandidateList(config) &&
+                              !config.enable_sampling_reduction;
+    const bool shared_execution =
+        runtime_circuit && !direct_sessions && (gpu_channels || (RunsOnlyQCSim(config) && !(MaxRealizationBytes(config, budget_qubits) > 0)));
     // A session owns its counts policy. Uneven batches straddling one shot
     // switch between legacy and batched sampling and need separate setup.
     const bool reuse_gpu_session = gpu_channels && !shared_execution && batches > 1 && (base_batch > 1 || leftover == 0);
