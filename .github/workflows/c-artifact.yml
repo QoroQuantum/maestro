@@ -2,9 +2,24 @@ name: C/C++ artifact
 
 # Builds libmaestro.so with its C headers and bundled runtime libraries for an
 # existing release tag, and attaches the archives to that tag's GitHub release.
-# Run it by hand after the PyPI release is out. It never builds or uploads
-# Python packages, and adding assets does not re-trigger the PyPI workflow.
+# The PyPI workflow calls it to build the release commit and attaches the
+# archives in its github_release job; run it by hand to rebuild an existing tag. It never builds or
+# uploads Python packages, and adding assets does not re-trigger the PyPI workflow.
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag the archives are for (e.g. v0.3.12)"
+        required: true
+        type: string
+      ref:
+        description: "Commit to build, when the tag does not exist yet"
+        type: string
+        default: ""
+      upload:
+        description: "Attach the archives to the release"
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       tag:
@@ -51,10 +66,10 @@ jobs:
         with:
           path: tools
 
-      - name: Check out ${{ inputs.tag }}
+      - name: Check out ${{ inputs.ref || inputs.tag }}
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.ref || inputs.tag }}
           path: src
 
       - name: Check the tag matches its version
@@ -84,7 +99,8 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: maestro-c-${{ matrix.arch }}
+          # Not maestro-*: the PyPI workflow uploads every maestro-* artifact.
+          name: c-archive-${{ matrix.arch }}
           path: out/*.tar.gz
           if-no-files-found: error
 
@@ -102,7 +118,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          pattern: maestro-c-*
+          pattern: c-archive-*
           path: dist
           merge-multiple: true
 

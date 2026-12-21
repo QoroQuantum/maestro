@@ -83,10 +83,24 @@ jobs:
     with:
       release_build: true
 
+  # The C library archives of the release commit, built alongside the wheels.
+  # The tag may not exist yet; github_release attaches them to the release.
+  c_archives:
+    needs: [version]
+    if: always() && !cancelled() && !inputs.from_run_id && needs.version.result == 'success'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/c-artifact.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+      ref: ${{ github.sha }}
+      upload: false
+
   upload_pypi:
     name: Upload to PyPI
-    needs: [ci, build_sdist, build_wheels]
-    if: always() && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.publish) && (inputs.from_run_id != '' || ((needs.ci.result == 'success' || needs.ci.result == 'skipped') && needs.build_sdist.result == 'success' && needs.build_wheels.result == 'success'))
+    needs: [ci, build_sdist, build_wheels, c_archives]
+    # A release publishes only if its C/C++ archives also built.
+    if: always() && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.publish) && (inputs.from_run_id != '' || ((needs.ci.result == 'success' || needs.ci.result == 'skipped') && needs.build_sdist.result == 'success' && needs.build_wheels.result == 'success' && needs.c_archives.result == 'success'))
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -150,17 +164,17 @@ jobs:
   # so this cannot re-enter the publish flow.
   github_release:
     name: Ensure GitHub release exists
-    needs: [version, upload_pypi]
+    needs: [version, upload_pypi, c_archives]
     if: always() && !cancelled() && needs.version.result == 'success' && needs.upload_pypi.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - name: Create release for the published version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.version.outputs.tag }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "$TAG already has a release; nothing to do."
@@ -168,3 +182,20 @@ jobs:
             gh release create "$TAG" --target "$GITHUB_SHA" \
               --title "$TAG" --generate-notes
           fi
+
+      # The C library archives that maestro-local-server and other C/C++
+      # consumers install. A replay with from_run_id builds none.
+      - if: needs.c_archives.result == 'success'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: c-archive-*
+          path: dist
+          merge-multiple: true
+
+      - name: Attach C/C++ archives and checksums
+        if: needs.c_archives.result == 'success'
+        working-directory: dist
+        run: |
+          version="${TAG#v}"
+          sha256sum maestro-c-*.tar.gz > "maestro-c-${version}-SHA256SUMS"
+          gh release upload "$TAG" maestro-c-*.tar.gz "maestro-c-${version}-SHA256SUMS" --clobber
