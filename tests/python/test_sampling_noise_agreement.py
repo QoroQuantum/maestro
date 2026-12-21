@@ -1524,6 +1524,71 @@ def _native_request(request):
     return result
 
 
+# ---- One seed, the same shots through Python and a native request ----------------------
+
+# name: (qubits, classical bits, body)
+_SEEDED_CIRCUITS = {
+    "clifford": (4, 4, "h q[0]; cx q[0],q[1]; cx q[1],q[2]; cx q[2],q[3]; measure q -> c;"),
+    "non_clifford": (4, 4, "ry(0.3) q[0]; ry(0.9) q[1]; cx q[0],q[1]; t q[1]; cx q[1],q[2]; ry(0.5) q[3]; cx q[2],q[3]; measure q -> c;"),
+    "mid_circuit": (4, 4, "h q[0]; measure q[0] -> c[0]; if(c==1) x q[1]; ry(0.7) q[2]; cx q[2],q[3]; measure q -> c;"),
+    "disjoint": (4, 4, "h q[0]; cx q[0],q[1]; ry(0.7) q[2]; cx q[2],q[3]; measure q -> c;"),
+    "wide_register": (3, 70, "h q[0]; cx q[0],q[2]; measure q[0] -> c[0]; measure q[2] -> c[69];"),
+}
+_SEEDED_METHODS = {"statevector": S.Statevector, "matrix_product_state": S.MatrixProductState, "stabilizer": S.Stabilizer}
+
+
+@pytest.mark.parametrize("return_samples", [False, True], ids=["counts", "rows"])
+@pytest.mark.parametrize("kind,method,mode", [
+    ("clifford", "statevector", "fixed"),
+    ("clifford", "statevector", "automatic"),
+    ("clifford", "stabilizer", "fixed"),
+    ("clifford", "statevector", "candidates"),
+    ("clifford", "statevector", "noisy"),
+    ("non_clifford", "statevector", "fixed"),
+    ("non_clifford", "matrix_product_state", "fixed"),
+    ("non_clifford", "statevector", "candidates"),
+    ("non_clifford", "matrix_product_state", "noisy"),
+    ("mid_circuit", "statevector", "fixed"),
+    ("disjoint", "statevector", "reduced"),
+    ("wide_register", "statevector", "fixed"),
+])
+def test_a_seed_gives_the_same_shots_in_python_and_in_a_request(kind, method, mode, return_samples):
+    """Python and a request reach the same sampler with the same seed: frames for the stabilizer or a candidate
+    list holding it, terminal sampling, the network executor after a mid-circuit measurement, disjoint cones under
+    sampling reduction, and noisy trajectories."""
+    shots, realizations = 500, 8
+    qubits, clbits, body = _SEEDED_CIRCUITS[kind]
+    qasm = f'OPENQASM 2.0; include "qelib1.inc"; qreg q[{qubits}]; creg c[{clbits}]; {body}'
+    fixed = mode in ("fixed", "noisy", "reduced")
+    options = {"enable_sampling_reduction": True} if mode == "reduced" else {}
+    simulator = {"backend": "qcsim", "method": method, "selection": "fixed" if fixed else "automatic", "options": options}
+    config = maestro.SimulatorConfig(simulation_type=_SEEDED_METHODS[method], fixed_backend=fixed, seed=1234, **options)
+    if mode == "candidates":
+        simulator["candidates"] = [{"backend": "qcsim", "method": name} for name in ("statevector", "stabilizer")]
+        config.optimization_candidates = [(B.QCSim, S.Statevector), (B.QCSim, S.Stabilizer)]
+    request = {"schema_version": 2, "operation": "execute",
+               "circuit": {"source": qasm, "num_qubits": qubits, "num_clbits": clbits}, "simulator": simulator,
+               "execution": {"seed": 1234, "shots": shots, "return_samples": return_samples}}
+    if mode == "noisy":
+        model = maestro.NoiseModel()
+        model.set_all_depolarizing(qubits, 0.1)
+        request["noise"] = {"seed": 99, "realizations": realizations, "channels": model.native_channels(qubits)}
+        mine = maestro.full_noise_execute(maestro.QasmToCirc().parse_and_translate(qasm), model, config=config, shots=shots,
+                                          noise_realizations=realizations, noise_seed=99, return_samples=return_samples)
+    else:
+        mine = maestro.simple_execute(qasm, config=config, shots=shots, return_samples=return_samples)
+    native = _native_request(request)
+    assert native["ok"], native
+    if return_samples:
+        rows = ["".join(map(str, row)) for row in mine["samples"].tolist()]
+        assert rows == native["samples"], (rows[:8], native["samples"][:8])
+        return
+    assert mine["counts"] == native["counts"], (mine["counts"], native["counts"])
+    if mode == "noisy" and kind == "clifford":
+        # The noise acts: depolarizing errors leave the GHZ support.
+        assert set(native["counts"]) - {"0" * qubits, "1" * qubits}
+
+
 @pytest.mark.parametrize("method,name,options", [
     (S.Statevector, "statevector", {"gpu_tile_qubits": 0}),
     (S.MatrixProductState, "matrix_product_state", {"mps_environment_cache_bytes": 0}),

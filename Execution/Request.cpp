@@ -1742,9 +1742,11 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
     // Eligibility depends on the circuit and policy, not whether the caller
     // supplied the seed or receives one in the result.
     const bool prefer_extended_frames = PreferExtendedFrames(config);
+    const bool noiseless_counts = operation == "execute" && !return_samples && !noise.enabled && !Simulators::IsDistributedGpuSimulator(config.simulator_type);
     // Frame-incompatible suffixes retain the same fast terminal fallback as
     // other requests. Each suffix reports which strategy actually ran.
-    if (((operation == "execute" && !return_samples) || operation == "checkpoint_batch") && shots > 1 && PreferMultinomialCounts(config))
+    const bool prefer_multinomial = shots > 1 && PreferMultinomialCounts(config);
+    if (((operation == "execute" && !return_samples && !noiseless_counts) || operation == "checkpoint_batch") && prefer_multinomial)
         config.counts_policy = "multinomial_v1";
     if (!config.seed)
     {
@@ -1860,8 +1862,8 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
     }
     // Exact channels would keep a calibrated T2 that the trajectories clamp to
     // T1 (thermal_T2_clamped_to_T1), so that window keeps the trajectories.
-    if (operation == "execute" && prefer_frame_counts && (!noise.enabled || noise.realizations >= shots) && noise.mode != "coherent" &&
-        noise.model.inject_noise_covers_model() && !(noise.enabled && noise.model.has_thermal_in_sampled_overdephasing_regime_on(*circuit)))
+    if (operation == "execute" && prefer_frame_counts && noise.enabled && noise.realizations >= shots && noise.mode != "coherent" &&
+        noise.model.inject_noise_covers_model() && !noise.model.has_thermal_in_sampled_overdephasing_regime_on(*circuit))
     {
         auto channels = noise::inject_exact_noise(circuit, noise.model);
         noise::attach_readout_error(channels, noise.model);
@@ -1872,7 +1874,7 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
                 std::cerr << "Warning: " << noise.thermal_approximation_warning << '\n';
             // The noise seed drives channel errors and the request seed the
             // measurements and readout, as on the trajectory path.
-            const ReferenceFrameSampler::Seeds seeds{noise.enabled ? uint64_t(noise.seed) : *config.seed, *config.seed};
+            const ReferenceFrameSampler::Seeds seeds{uint64_t(noise.seed), *config.seed};
             Counts counts;
             for (const auto &[bits, count] : plan->SampleCounts(shots, seeds))
                 counts[Bits(bits, input.clbits)] += count;
@@ -1898,8 +1900,7 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
                                 {"time_taken", std::chrono::duration<double>(Clock::now() - start).count()},
                                 {"count_order", "classical_bit_0_first"},
                                 {"basis_order", "qubit_0_least_significant"}};
-            if (noise.enabled)
-                result["noise"] = NoiseMetadata(noise, std::min(shots, noise.realizations));
+            result["noise"] = NoiseMetadata(noise, std::min(shots, noise.realizations));
             Require(json::serialize(result).size() <= MaxResultBytes, "Result exceeds native result limit");
             return result;
         }
@@ -2169,7 +2170,9 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
         Require(json::serialize(result).size() <= MaxResultBytes, "Result exceeds native result limit");
         return result;
     }
-    if (operation == "execute" && config.enable_sampling_reduction && !Simulators::IsDistributedGpuSimulator(config.simulator_type))
+    // Noiseless counts run here too: SampleCircuit with the request's seed and
+    // policy gives the histogram of Python and C++ SampleCircuit.
+    if (operation == "execute" && (config.enable_sampling_reduction || noiseless_counts) && !Simulators::IsDistributedGpuSimulator(config.simulator_type))
     {
         if (!noise.thermal_approximation_warning.empty())
             std::cerr << "Warning: " << noise.thermal_approximation_warning << '\n';
@@ -2189,8 +2192,10 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
             const auto noisy = runtime_circuit ? runtime_circuit : r == 0 && first_realization ? first_realization : Inject(plan, noise, rng);
             reduction_draws.See(noisy);
             auto local_config = config;
-            local_config.seed = runtime_circuit ? RuntimeNoiseSeed(*config.seed, noise.seed)
-                                                : Simulators::IState::DeriveSeed(ExecutionSeed(*config.seed, noise, reduction_draws), r);
+            if (runtime_circuit)
+                local_config.seed = RuntimeNoiseSeed(*config.seed, noise.seed);
+            else if (noise.enabled)
+                local_config.seed = Simulators::IState::DeriveSeed(ExecutionSeed(*config.seed, noise, reduction_draws), r);
             last = SampleCircuit(noisy, local_config, shots / batches + (r < shots % batches));
             largest = std::max(largest, last.largest_component);
             components = std::max(components, last.components);
@@ -2212,6 +2217,11 @@ json::object Run(const json::object &request, bool validate, unsigned depth, Sho
                             {"basis_order", "qubit_0_least_significant"}};
         if (!last.sampling_strategy.empty())
             result["execution_metadata"].as_object()["sampling_strategy"] = last.sampling_strategy;
+        // Report the policy that ran: with the returned seed it replays this result.
+        if (last.sampling_strategy == "reference_frame_v1")
+            result["execution_metadata"].at("configured_options").as_object()["counts_policy"] = "frame_v1";
+        else if (noiseless_counts && prefer_multinomial)
+            result["execution_metadata"].at("configured_options").as_object()["counts_policy"] = "multinomial_v1";
         if (runtime_circuit)
             realizations = shots; // each shot drew its own noise
         if (noise.enabled)
