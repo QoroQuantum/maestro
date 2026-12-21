@@ -7,15 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.20] - 2026-12-21
+
+### Added
+
+- Tensor and tile tuning options with the same names in Python and C++
+  `SimulatorConfig`, native `simulator.options`, the `SimpleExecute` and
+  `SimpleEstimate` JSON configuration and `ConfigureSimulator`:
+  `keep_nonzero_singular_values`, `tensor_cut_statistics`,
+  `tensor_pair_routing`, `tensor_track_peak_bond`, `mps_use_gram_split`,
+  `mps_environment_cache_bytes`, `mps_stage_independent_gates`,
+  `mpo_sparse_sampling`, `mps_prefix_sampling`, `mps_shot_major_sampling`,
+  `jacobi_svd_limit` and `gpu_tile_qubits`. An explicit value must apply to the
+  selected method, or to every candidate under automatic selection. Native
+  capabilities report each option's bounds.
+- The `tensor_statistics` diagnostic, Python `simulator.tensor_statistics()`,
+  C++ `GetTensorStatistics()` and C `MaestroGetTensorStatistics` report
+  batched gates, the peak bond, cut counts and discarded weights, and the SVD
+  algorithm of the last GPU split.
+- With gate fusion on and `tensor_track_peak_bond=False`, MPS and MPO chains
+  submit adjacent gates in ordered batches. QCSim MPS also needs
+  `mps_stage_independent_gates=True`.
+- Native capabilities list `noise.gpu_plugin_requirements`, the plugin symbols
+  each GPU channel path needs. Request validation checks the installed plugin
+  before selecting those paths.
+
 ### Changed
 
 - QCSim and GPU MPS/MPO users can opt in to early release of fused chain
   branches with `mps_fusion_branch_release=True`. This reduces routing work on
   Anderson impurity circuits, including grouped Trotter layers and closing
   one-qubit rotations. The default retains the existing fusion order.
+- With a current GPU plugin, GPU statevectors and MPS sample Kraus channels as
+  quantum trajectories, exactly for thermal relaxation with `T1 < T2 ≤ 2·T1`,
+  and `terminal_channel_policy` applies to GPU statevectors. The GPU Pauli
+  propagator applies channels exactly, including adjoint one- and two-site
+  channels and resets.
+- Seeded noisy results on GPU differ from 0.3.19. GPU statevector and MPS draw
+  channel branches from a separate random stream. On the GPU Pauli propagator,
+  identical deterministic exact-channel realizations share one evaluation and
+  all shots sample on the stream of a single realization.
+- GPU MPS and MPO routing chooses virtual bond estimates automatically: lookahead
+  enables them when a measurement or reset of a possibly entangled site precedes
+  another multi-site operation, and terminal readout alone keeps the physical
+  cost model. `mps_routing_virtual_bonds=False` or `mps_routing_legacy_cap=True`
+  disables this.
+- Double-precision GPU statevectors run untiled unless `gpu_tile_qubits` is set.
+  Gate batching stays enabled.
+- GPU density matrices and MPOs fuse channels into native superoperators, and
+  GPU collapse, tensor sampling and dense fusion output run in bulk. GPU MPS
+  applies and normalizes a local filter in one call, and gauge repair keeps the
+  retained bond dimensions.
+- The GPU plugin documentation covers cuQuantum 26.12 with cuPauliProp 0.6.0,
+  cuTENSOR 2.9, and plugin builds for glibc 2.28 and 2.35.
+- QCSim is updated. A LAPACKE build of QCSim also needs `zheevd`, `zgeqrf` and
+  `zungqr`. Linux builds use Boost 1.92.0.
 
 ### Fixed
 
+- A noiseless native `execute` request returns the same seeded counts as Python
+  `simple_execute` and C++ `SampleCircuit` with the same configuration, as noisy
+  requests and shot rows already did. Seeded noiseless request counts differ
+  from 0.3.19.
 - Windows C++ consumers can link the prepared-source observable clustering,
   support packing and estimation group tightening functions.
 - GPU MPS and MPO routing with `mps_routing_virtual_bonds` keeps its bond
@@ -1626,7 +1679,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pre-commit hooks with clang-format code formatting
 - `CITATION.cff`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `INSTALL.md`
 
-[Unreleased]: https://github.com/QoroQuantum/maestro/compare/v0.3.19...HEAD
+[Unreleased]: https://github.com/QoroQuantum/maestro/compare/v0.3.20...HEAD
+[0.3.20]: https://github.com/QoroQuantum/maestro/compare/v0.3.19...v0.3.20
 [0.3.19]: https://github.com/QoroQuantum/maestro/compare/v0.3.18...v0.3.19
 [0.3.18]: https://github.com/QoroQuantum/maestro/compare/v0.3.17...v0.3.18
 [0.3.17]: https://github.com/QoroQuantum/maestro/compare/v0.3.16...v0.3.17
